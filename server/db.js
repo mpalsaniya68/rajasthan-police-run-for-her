@@ -51,8 +51,8 @@ function resolveMysqlConfig() {
 
   let host = process.env.MYSQL_HOST || process.env.DB_HOST || "localhost";
   let port = Number(process.env.MYSQL_PORT || process.env.DB_PORT) || 3306;
-  let user = process.env.MYSQL_USER || process.env.DB_USER || "root";
-  let password = process.env.MYSQL_PASSWORD !== undefined ? process.env.MYSQL_PASSWORD : (process.env.DB_PASSWORD !== undefined ? process.env.DB_PASSWORD : "");
+  let user = process.env.MYSQL_USER || process.env.DB_USER || "rajpol_marathon27";
+  let password = process.env.MYSQL_PASSWORD !== undefined ? process.env.MYSQL_PASSWORD : (process.env.DB_PASSWORD !== undefined ? process.env.DB_PASSWORD : "Marathon2025@$#");
   let database = process.env.MYSQL_DATABASE || process.env.DB_NAME || "rajasthan_police_marathon";
 
   if (rawDbUrl && (rawDbUrl.startsWith("mysql://") || rawDbUrl.startsWith("mariadb://"))) {
