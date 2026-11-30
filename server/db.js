@@ -225,6 +225,14 @@ async function ensureDatabaseCreated() {
 }
 
 let isDbInitialized = false;
+let dbInitError = null;
+
+export function getDbStatus() {
+  return {
+    isInitialized: isDbInitialized,
+    error: dbInitError ? (dbInitError.message || String(dbInitError)) : null
+  };
+}
 
 /**
  * Migration: Auto-normalize legacy district-scoped bib numbers
@@ -320,256 +328,274 @@ export async function initDatabase(force = false) {
   if (isDbInitialized && !force) return;
 
   try {
-    // ⚡ Fast Pre-built Schema Detection:
-    // If tables were already created via rajasthan_police_marathon.sql,
-    // skip all CREATE/ALTER DDL statements completely. This allows standard restricted
-    // application users (who only have SELECT, INSERT, UPDATE, DELETE) to run without error.
+    // ⚡ Fast Complete Schema Verification Probe:
+    // If all required tables and view aliases are already present (created via rajasthan_police_marathon.sql),
+    // skip all CREATE/ALTER DDL statements completely. This allows standard restricted application users
+    // (who only have SELECT, INSERT, UPDATE, DELETE) to run without DDL permission failures.
+    let hasCompleteSchema = false;
     if (!force) {
       try {
-        await db.execute("SELECT 1 FROM t_participants LIMIT 1;");
-        console.log("[DB] Pre-built schema detected (t_participants). Skipping all DDL table creation.");
-        isDbInitialized = true;
-        return;
-      } catch (checkErr) {
-        if (checkErr.errno === 1142 || checkErr.code === "ER_TABLEACCESS_DENIED_ERROR") {
-          console.warn("[DB] User lacks CREATE privilege. Running with existing pre-built schema.");
-          isDbInitialized = true;
-          return;
+        const requiredObjects = [
+          "t_participants",
+          "t_timing_scans",
+          "m_admin_users",
+          "m_category_sequences",
+          "t_otp_codes",
+          "t_audit_logs",
+          "m_schema_migrations",
+          "m_race_categories",
+          "m_districts",
+          "participants",
+          "timing_scans",
+          "admin_users",
+          "category_sequences",
+          "otp_codes",
+          "audit_logs",
+          "schema_migrations",
+          "race_categories",
+          "districts"
+        ];
+
+        for (const obj of requiredObjects) {
+          await db.execute(`SELECT 1 FROM \`${obj}\` LIMIT 1;`);
         }
-        try {
-          await db.execute("SELECT 1 FROM participants LIMIT 1;");
-          console.log("[DB] Pre-built schema detected (participants). Skipping all DDL table creation.");
-          isDbInitialized = true;
-          return;
-        } catch (viewCheckErr) {
-          if (viewCheckErr.errno === 1142 || viewCheckErr.code === "ER_TABLEACCESS_DENIED_ERROR") {
-            console.warn("[DB] User lacks CREATE privilege. Running with existing pre-built schema.");
-            isDbInitialized = true;
-            return;
-          }
+        hasCompleteSchema = true;
+        console.log("[DB] Complete schema verified (all required tables and view aliases present). Skipping DDL creation.");
+      } catch (checkErr) {
+        hasCompleteSchema = false;
+        if (checkErr.errno === 1142 || checkErr.code === "ER_TABLEACCESS_DENIED_ERROR" || checkErr.errno === 1044 || checkErr.code === "ER_DBACCESS_DENIED_ERROR") {
+          console.warn(`[DB Schema Probe Notice] Restricted user access-denied error: ${checkErr.message}`);
+          throw checkErr;
         }
       }
     }
 
-    await ensureDatabaseCreated();
+    if (!hasCompleteSchema) {
+      await ensureDatabaseCreated();
 
-    // 1. Migrations Master Table
-    await db.execute(`
-      CREATE TABLE IF NOT EXISTS m_schema_migrations (
-        id VARCHAR(100) NOT NULL,
-        applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        PRIMARY KEY (id)
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-    `);
-
-    // 2. Admin Users Master Table
-    await db.execute(`
-      CREATE TABLE IF NOT EXISTS m_admin_users (
-        id VARCHAR(64) NOT NULL,
-        username VARCHAR(50) NOT NULL,
-        password_hash VARCHAR(255) NOT NULL,
-        role VARCHAR(50) NOT NULL,
-        full_name VARCHAR(120) NOT NULL,
-        mobile VARCHAR(15) DEFAULT '',
-        designation VARCHAR(100) DEFAULT '',
-        counter_id VARCHAR(50) DEFAULT '',
-        counter_name VARCHAR(100) DEFAULT '',
-        district_id VARCHAR(50) DEFAULT 'jaipur_comm',
-        district_name VARCHAR(100) DEFAULT 'जयपुर पुलिस आयुक्तालय',
-        plain_passcode VARCHAR(50) DEFAULT '',
-        status VARCHAR(20) DEFAULT 'ACTIVE',
-        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        PRIMARY KEY (id),
-        UNIQUE KEY uk_m_admin_username (username),
-        KEY idx_m_admin_role (role),
-        KEY idx_m_admin_mobile (mobile)
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-    `);
-
-    // 3. Category Sequences Master Table
-    await db.execute(`
-      CREATE TABLE IF NOT EXISTS m_category_sequences (
-        category_id VARCHAR(20) NOT NULL,
-        last_seq INT UNSIGNED NOT NULL DEFAULT 1000,
-        PRIMARY KEY (category_id)
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-    `);
-
-    // 4. Race Categories Reference
-    await db.execute(`
-      CREATE TABLE IF NOT EXISTS m_race_categories (
-        category_id VARCHAR(20) NOT NULL,
-        category_name_en VARCHAR(100) NOT NULL,
-        category_name_hi VARCHAR(100) NOT NULL,
-        distance_km DECIMAL(5,2) NOT NULL,
-        fee_amount DECIMAL(10,2) NOT NULL DEFAULT 0.00,
-        status VARCHAR(20) DEFAULT 'ACTIVE',
-        PRIMARY KEY (category_id)
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-    `);
-
-    // 5. Districts Reference
-    await db.execute(`
-      CREATE TABLE IF NOT EXISTS m_districts (
-        district_id VARCHAR(50) NOT NULL,
-        district_name_en VARCHAR(100) NOT NULL,
-        district_name_hi VARCHAR(100) NOT NULL,
-        venue_type VARCHAR(30) DEFAULT 'district',
-        status VARCHAR(20) DEFAULT 'ACTIVE',
-        PRIMARY KEY (district_id)
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-    `);
-
-    // 6. Participants Transaction Table
-    await db.execute(`
-      CREATE TABLE IF NOT EXISTS t_participants (
-        id VARCHAR(64) NOT NULL,
-        bib_number VARCHAR(30) NOT NULL,
-        full_name VARCHAR(120) NOT NULL,
-        gender VARCHAR(20) NOT NULL,
-        dob DATE NOT NULL,
-        mobile VARCHAR(15) NOT NULL,
-        masked_mobile VARCHAR(20) NOT NULL,
-        email VARCHAR(150) DEFAULT '',
-        emergency_contact VARCHAR(15) NOT NULL,
-        emergency_relation VARCHAR(50) NOT NULL,
-        blood_group VARCHAR(10) NOT NULL,
-        category_id VARCHAR(20) NOT NULL,
-        category_name VARCHAR(100) NOT NULL,
-        district_id VARCHAR(50) NOT NULL,
-        district_name VARCHAR(100) NOT NULL,
-        venue_type VARCHAR(30) DEFAULT '',
-        tshirt_size VARCHAR(10) NOT NULL,
-        id_type VARCHAR(30) DEFAULT NULL,
-        id_last4 VARCHAR(10) DEFAULT NULL,
-        id_masked VARCHAR(50) DEFAULT '',
-        id_raw VARCHAR(100) DEFAULT '',
-        id_hash VARCHAR(128) DEFAULT '',
-        institution VARCHAR(150) DEFAULT NULL,
-        batch_id VARCHAR(50) DEFAULT NULL,
-        certificate_id VARCHAR(50) NOT NULL,
-        qr_token VARCHAR(120) NOT NULL,
-        medical_condition VARCHAR(50) DEFAULT '',
-        medical_notes TEXT DEFAULT NULL,
-        kit_collected TINYINT(1) DEFAULT 0,
-        kit_collected_at DATETIME DEFAULT NULL,
-        rfid_tag_id VARCHAR(50) DEFAULT '',
-        physical_bib_number VARCHAR(30) DEFAULT '',
-        collected_by VARCHAR(100) DEFAULT '',
-        fee_amount DECIMAL(10, 2) DEFAULT 0.00,
-        payment_status VARCHAR(30) DEFAULT 'FREE',
-        order_id VARCHAR(64) DEFAULT '',
-        transaction_id VARCHAR(100) DEFAULT '',
-        payment_method VARCHAR(50) DEFAULT 'FREE_REGISTRATION',
-        paid_at DATETIME DEFAULT NULL,
-        gate_entered TINYINT(1) DEFAULT 0,
-        gate_entry_time DATETIME DEFAULT NULL,
-        certificate_issued TINYINT(1) DEFAULT 0,
-        certificate_issued_at DATETIME DEFAULT NULL,
-        cert_template_type VARCHAR(30) DEFAULT 'DISTRICT',
-        status VARCHAR(30) DEFAULT 'CONFIRMED',
-        finish_time VARCHAR(30) DEFAULT NULL,
-        overall_rank INT UNSIGNED DEFAULT NULL,
-        gender_rank INT UNSIGNED DEFAULT NULL,
-        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        PRIMARY KEY (id),
-        UNIQUE KEY uk_t_participants_bib (bib_number),
-        UNIQUE KEY uk_t_participants_cert (certificate_id),
-        KEY idx_t_participants_mobile (mobile),
-        KEY idx_t_participants_physical_bib (physical_bib_number),
-        KEY idx_t_participants_qr (qr_token),
-        KEY idx_t_participants_category (category_id),
-        KEY idx_t_participants_district (district_id),
-        KEY idx_t_participants_kit (kit_collected),
-        KEY idx_t_participants_status (status)
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-    `);
-
-    // 7. Timing Scans Transaction Table
-    await db.execute(`
-      CREATE TABLE IF NOT EXISTS t_timing_scans (
-        id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-        bib_number VARCHAR(30) NOT NULL,
-        checkpoint_id VARCHAR(50) NOT NULL,
-        checkpoint_name VARCHAR(100) NOT NULL,
-        km DECIMAL(5, 2) NOT NULL,
-        scan_time VARCHAR(35) NOT NULL,
-        elapsed_seconds INT UNSIGNED NOT NULL,
-        pace VARCHAR(20) DEFAULT NULL,
-        speed_kmh DECIMAL(5, 2) DEFAULT NULL,
-        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        PRIMARY KEY (id),
-        KEY idx_t_timing_bib (bib_number),
-        KEY idx_t_timing_checkpoint (checkpoint_id)
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-    `);
-
-    // 8. OTP Codes Table (Numeric Epoch Expiry)
-    await db.execute(`
-      CREATE TABLE IF NOT EXISTS t_otp_codes (
-        mobile VARCHAR(64) NOT NULL,
-        code VARCHAR(10) NOT NULL,
-        expires_at VARCHAR(64) NOT NULL,
-        attempts INT UNSIGNED DEFAULT 0,
-        sent_at VARCHAR(64) NOT NULL,
-        PRIMARY KEY (mobile)
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-    `);
-
-    // Ensure mobile column is VARCHAR(64) to support prefixed keys (e.g. HANDOVER:RJ-21K-1009)
-    try {
-      await db.execute("ALTER TABLE t_otp_codes MODIFY COLUMN mobile VARCHAR(64) NOT NULL;");
-    } catch (e) {}
-
-    // Clean up any legacy non-numeric HANDOVER expiry records if present
-    try {
-      await db.execute("DELETE FROM t_otp_codes WHERE mobile LIKE 'HANDOVER:%' AND expires_at NOT REGEXP '^[0-9]+$';");
-    } catch (e) {}
-
-    // 9. Audit Logs Table
-    await db.execute(`
-      CREATE TABLE IF NOT EXISTS t_audit_logs (
-        id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-        actor VARCHAR(100) NOT NULL,
-        action VARCHAR(100) NOT NULL,
-        details TEXT DEFAULT NULL,
-        ip VARCHAR(45) DEFAULT NULL,
-        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        PRIMARY KEY (id),
-        KEY idx_t_audit_action (action),
-        KEY idx_t_audit_actor (actor),
-        KEY idx_t_audit_created (created_at)
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-    `);
-
-    // 10. Create Standard View Aliases (Only when absent; avoids requiring DROP privilege)
-    const views = [
-      { name: "participants", sql: "CREATE VIEW `participants` AS SELECT * FROM `t_participants`;" },
-      { name: "admin_users", sql: "CREATE VIEW `admin_users` AS SELECT * FROM `m_admin_users`;" },
-      { name: "timing_scans", sql: "CREATE VIEW `timing_scans` AS SELECT * FROM `t_timing_scans`;" },
-      { name: "category_sequences", sql: "CREATE VIEW `category_sequences` AS SELECT * FROM `m_category_sequences`;" },
-      { name: "otp_codes", sql: "CREATE VIEW `otp_codes` AS SELECT * FROM `t_otp_codes`;" },
-      { name: "audit_logs", sql: "CREATE VIEW `audit_logs` AS SELECT * FROM `t_audit_logs`;" },
-      { name: "schema_migrations", sql: "CREATE VIEW `schema_migrations` AS SELECT * FROM `m_schema_migrations`;" },
-      { name: "race_categories", sql: "CREATE VIEW `race_categories` AS SELECT * FROM `m_race_categories`;" },
-      { name: "districts", sql: "CREATE VIEW `districts` AS SELECT * FROM `m_districts`;" }
-    ];
-
-    for (const v of views) {
       try {
-        const existing = await db.execute({
-          sql: "SELECT table_name FROM information_schema.views WHERE table_schema = ? AND table_name = ? LIMIT 1",
-          args: [mysqlConfig.database, v.name]
-        });
-        if (existing.rows.length === 0) {
-          await db.execute(v.sql);
-        }
-      } catch (viewErr) {
+        // 1. Migrations Master Table
+        await db.execute(`
+          CREATE TABLE IF NOT EXISTS m_schema_migrations (
+            id VARCHAR(100) NOT NULL,
+            applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (id)
+          ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        `);
+
+        // 2. Admin Users Master Table
+        await db.execute(`
+          CREATE TABLE IF NOT EXISTS m_admin_users (
+            id VARCHAR(64) NOT NULL,
+            username VARCHAR(50) NOT NULL,
+            password_hash VARCHAR(255) NOT NULL,
+            role VARCHAR(50) NOT NULL,
+            full_name VARCHAR(120) NOT NULL,
+            mobile VARCHAR(15) DEFAULT '',
+            designation VARCHAR(100) DEFAULT '',
+            counter_id VARCHAR(50) DEFAULT '',
+            counter_name VARCHAR(100) DEFAULT '',
+            district_id VARCHAR(50) DEFAULT 'jaipur_comm',
+            district_name VARCHAR(100) DEFAULT 'जयपुर पुलिस आयुक्तालय',
+            plain_passcode VARCHAR(50) DEFAULT '',
+            status VARCHAR(20) DEFAULT 'ACTIVE',
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (id),
+            UNIQUE KEY uk_m_admin_username (username),
+            KEY idx_m_admin_role (role),
+            KEY idx_m_admin_mobile (mobile)
+          ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        `);
+
+        // 3. Category Sequences Master Table
+        await db.execute(`
+          CREATE TABLE IF NOT EXISTS m_category_sequences (
+            category_id VARCHAR(20) NOT NULL,
+            last_seq INT UNSIGNED NOT NULL DEFAULT 1000,
+            PRIMARY KEY (category_id)
+          ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        `);
+
+        // 4. Race Categories Reference
+        await db.execute(`
+          CREATE TABLE IF NOT EXISTS m_race_categories (
+            category_id VARCHAR(20) NOT NULL,
+            category_name_en VARCHAR(100) NOT NULL,
+            category_name_hi VARCHAR(100) NOT NULL,
+            distance_km DECIMAL(5,2) NOT NULL,
+            fee_amount DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+            status VARCHAR(20) DEFAULT 'ACTIVE',
+            PRIMARY KEY (category_id)
+          ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        `);
+
+        // 5. Districts Reference
+        await db.execute(`
+          CREATE TABLE IF NOT EXISTS m_districts (
+            district_id VARCHAR(50) NOT NULL,
+            district_name_en VARCHAR(100) NOT NULL,
+            district_name_hi VARCHAR(100) NOT NULL,
+            venue_type VARCHAR(30) DEFAULT 'district',
+            status VARCHAR(20) DEFAULT 'ACTIVE',
+            PRIMARY KEY (district_id)
+          ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        `);
+
+        // 6. Participants Transaction Table
+        await db.execute(`
+          CREATE TABLE IF NOT EXISTS t_participants (
+            id VARCHAR(64) NOT NULL,
+            bib_number VARCHAR(30) NOT NULL,
+            full_name VARCHAR(120) NOT NULL,
+            gender VARCHAR(20) NOT NULL,
+            dob DATE NOT NULL,
+            mobile VARCHAR(15) NOT NULL,
+            masked_mobile VARCHAR(20) NOT NULL,
+            email VARCHAR(150) DEFAULT '',
+            emergency_contact VARCHAR(15) NOT NULL,
+            emergency_relation VARCHAR(50) NOT NULL,
+            blood_group VARCHAR(10) NOT NULL,
+            category_id VARCHAR(20) NOT NULL,
+            category_name VARCHAR(100) NOT NULL,
+            district_id VARCHAR(50) NOT NULL,
+            district_name VARCHAR(100) NOT NULL,
+            venue_type VARCHAR(30) DEFAULT '',
+            tshirt_size VARCHAR(10) NOT NULL,
+            id_type VARCHAR(30) DEFAULT NULL,
+            id_last4 VARCHAR(10) DEFAULT NULL,
+            id_masked VARCHAR(50) DEFAULT '',
+            id_raw VARCHAR(100) DEFAULT '',
+            id_hash VARCHAR(128) DEFAULT '',
+            institution VARCHAR(150) DEFAULT NULL,
+            batch_id VARCHAR(50) DEFAULT NULL,
+            certificate_id VARCHAR(50) NOT NULL,
+            qr_token VARCHAR(120) NOT NULL,
+            medical_condition VARCHAR(50) DEFAULT '',
+            medical_notes TEXT DEFAULT NULL,
+            kit_collected TINYINT(1) DEFAULT 0,
+            kit_collected_at DATETIME DEFAULT NULL,
+            rfid_tag_id VARCHAR(50) DEFAULT '',
+            physical_bib_number VARCHAR(30) DEFAULT '',
+            collected_by VARCHAR(100) DEFAULT '',
+            fee_amount DECIMAL(10, 2) DEFAULT 0.00,
+            payment_status VARCHAR(30) DEFAULT 'FREE',
+            order_id VARCHAR(64) DEFAULT '',
+            transaction_id VARCHAR(100) DEFAULT '',
+            payment_method VARCHAR(50) DEFAULT 'FREE_REGISTRATION',
+            paid_at DATETIME DEFAULT NULL,
+            gate_entered TINYINT(1) DEFAULT 0,
+            gate_entry_time DATETIME DEFAULT NULL,
+            certificate_issued TINYINT(1) DEFAULT 0,
+            certificate_issued_at DATETIME DEFAULT NULL,
+            cert_template_type VARCHAR(30) DEFAULT 'DISTRICT',
+            status VARCHAR(30) DEFAULT 'CONFIRMED',
+            finish_time VARCHAR(30) DEFAULT NULL,
+            overall_rank INT UNSIGNED DEFAULT NULL,
+            gender_rank INT UNSIGNED DEFAULT NULL,
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (id),
+            UNIQUE KEY uk_t_participants_bib (bib_number),
+            UNIQUE KEY uk_t_participants_cert (certificate_id),
+            KEY idx_t_participants_mobile (mobile),
+            KEY idx_t_participants_physical_bib (physical_bib_number),
+            KEY idx_t_participants_qr (qr_token),
+            KEY idx_t_participants_category (category_id),
+            KEY idx_t_participants_district (district_id),
+            KEY idx_t_participants_kit (kit_collected),
+            KEY idx_t_participants_status (status)
+          ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        `);
+
+        // 7. Timing Scans Transaction Table
+        await db.execute(`
+          CREATE TABLE IF NOT EXISTS t_timing_scans (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            bib_number VARCHAR(30) NOT NULL,
+            checkpoint_id VARCHAR(50) NOT NULL,
+            checkpoint_name VARCHAR(100) NOT NULL,
+            km DECIMAL(5, 2) NOT NULL,
+            scan_time VARCHAR(35) NOT NULL,
+            elapsed_seconds INT UNSIGNED NOT NULL,
+            pace VARCHAR(20) DEFAULT NULL,
+            speed_kmh DECIMAL(5, 2) DEFAULT NULL,
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (id),
+            KEY idx_t_timing_bib (bib_number),
+            KEY idx_t_timing_checkpoint (checkpoint_id)
+          ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        `);
+
+        // 8. OTP Codes Table (Numeric Epoch Expiry)
+        await db.execute(`
+          CREATE TABLE IF NOT EXISTS t_otp_codes (
+            mobile VARCHAR(64) NOT NULL,
+            code VARCHAR(10) NOT NULL,
+            expires_at VARCHAR(64) NOT NULL,
+            attempts INT UNSIGNED DEFAULT 0,
+            sent_at VARCHAR(64) NOT NULL,
+            PRIMARY KEY (mobile)
+          ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        `);
+
+        // Ensure mobile column is VARCHAR(64) to support prefixed keys (e.g. HANDOVER:RJ-21K-1009)
         try {
-          await db.execute(v.sql);
-        } catch (e) {
-          if (e.errno !== 1050 && e.code !== "ER_TABLE_EXISTS_ERROR") {
-            console.warn(`[DB] View alias check note (${v.name}):`, e.message);
+          await db.execute("ALTER TABLE t_otp_codes MODIFY COLUMN mobile VARCHAR(64) NOT NULL;");
+        } catch (e) {}
+
+        // Clean up any legacy non-numeric HANDOVER expiry records if present
+        try {
+          await db.execute("DELETE FROM t_otp_codes WHERE mobile LIKE 'HANDOVER:%' AND expires_at NOT REGEXP '^[0-9]+$';");
+        } catch (e) {}
+
+        // 9. Audit Logs Table
+        await db.execute(`
+          CREATE TABLE IF NOT EXISTS t_audit_logs (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            actor VARCHAR(100) NOT NULL,
+            action VARCHAR(100) NOT NULL,
+            details TEXT DEFAULT NULL,
+            ip VARCHAR(45) DEFAULT NULL,
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (id),
+            KEY idx_t_audit_action (action),
+            KEY idx_t_audit_actor (actor),
+            KEY idx_t_audit_created (created_at)
+          ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        `);
+      } catch (ddlErr) {
+        if (ddlErr.errno === 1142 || ddlErr.code === "ER_TABLEACCESS_DENIED_ERROR") {
+          console.warn(`[DB DDL Notice] DDL creation skipped for restricted user: ${ddlErr.message}`);
+        } else {
+          throw ddlErr;
+        }
+      }
+      // 10. Create Standard View Aliases (Only when absent; avoids requiring DROP privilege)
+      const views = [
+        { name: "participants", sql: "CREATE VIEW `participants` AS SELECT * FROM `t_participants`;" },
+        { name: "admin_users", sql: "CREATE VIEW `admin_users` AS SELECT * FROM `m_admin_users`;" },
+        { name: "timing_scans", sql: "CREATE VIEW `timing_scans` AS SELECT * FROM `t_timing_scans`;" },
+        { name: "category_sequences", sql: "CREATE VIEW `category_sequences` AS SELECT * FROM `m_category_sequences`;" },
+        { name: "otp_codes", sql: "CREATE VIEW `otp_codes` AS SELECT * FROM `t_otp_codes`;" },
+        { name: "audit_logs", sql: "CREATE VIEW `audit_logs` AS SELECT * FROM `t_audit_logs`;" },
+        { name: "schema_migrations", sql: "CREATE VIEW `schema_migrations` AS SELECT * FROM `m_schema_migrations`;" },
+        { name: "race_categories", sql: "CREATE VIEW `race_categories` AS SELECT * FROM `m_race_categories`;" },
+        { name: "districts", sql: "CREATE VIEW `districts` AS SELECT * FROM `m_districts`;" }
+      ];
+
+      for (const v of views) {
+        try {
+          await db.execute(`SELECT 1 FROM \`${v.name}\` LIMIT 1;`);
+        } catch (viewCheckErr) {
+          try {
+            await db.execute(v.sql);
+          } catch (e) {
+            if (e.errno !== 1050 && e.code !== "ER_TABLE_EXISTS_ERROR") {
+              if (e.errno === 1142 || e.code === "ER_TABLEACCESS_DENIED_ERROR") {
+                console.warn(`[DB] Cannot create view '${v.name}': restricted DDL privilege.`);
+              } else {
+                throw e;
+              }
+            }
           }
         }
       }
@@ -732,12 +758,19 @@ export async function initDatabase(force = false) {
     // 16. Run pending bib normalization migration
     await runBibNormalizationMigration();
 
+    // Mark completion marker in m_schema_migrations if table exists
+    try {
+      await db.execute("INSERT IGNORE INTO m_schema_migrations (id) VALUES ('schema_init_completed_v1');");
+    } catch {}
+
     isDbInitialized = true;
+    dbInitError = null;
     console.log(`[DB] MySQL Schema & Views initialized successfully.`);
   } catch (err) {
+    isDbInitialized = false;
+    dbInitError = err;
     if (err.errno === 1142 || err.code === "ER_TABLEACCESS_DENIED_ERROR" || err.errno === 1044 || err.code === "ER_DBACCESS_DENIED_ERROR") {
-      console.log(`[DB] Restricted MySQL user permissions detected (${err.message}). Using pre-built schema.`);
-      isDbInitialized = true;
+      console.warn(`[DB] Access-denied error encountered during initialization: ${err.message}. Schema setup is incomplete.`);
       return;
     }
     console.error("[DB Init Error]:", err);

@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { db, isProductionTurso, isProductionMysql } from "./db.js";
+import { db, isProductionTurso, isProductionMysql, getDbStatus } from "./db.js";
 import {
   registrationSchema,
   bulkRegistrationSchema,
@@ -519,21 +519,47 @@ export async function handleApiRequest(req, res) {
   try {
     // 1. Health & Status Check
     if ((pathname === "/health" || pathname === "/") && method === "GET") {
+      const dbStatus = getDbStatus();
+      if (!dbStatus.isInitialized) {
+        return json({
+          status: "NOT_READY",
+          ready: false,
+          error: dbStatus.error || "Database initialization is pending or incomplete",
+          organization: "Rajasthan Police Headquarters, Jaipur",
+          event: "Rajasthan Police Marathon 2027 - RUN FOR HER",
+          storageMode: "MYSQL_DATABASE",
+          isPersistent: false,
+          serverTime: new Date().toISOString()
+        }, 503);
+      }
+
       let count = 0;
       try {
         const countRes = await db.execute("SELECT count(*) as count FROM participants;");
         count = Number(countRes.rows[0]?.count) || 0;
-      } catch (e) {}
+      } catch (e) {
+        return json({
+          status: "UNHEALTHY",
+          ready: false,
+          error: e.message,
+          organization: "Rajasthan Police Headquarters, Jaipur",
+          event: "Rajasthan Police Marathon 2027 - RUN FOR HER",
+          storageMode: "MYSQL_DATABASE",
+          isPersistent: false,
+          serverTime: new Date().toISOString()
+        }, 503);
+      }
 
       return json({
         status: "HEALTHY",
+        ready: true,
         organization: "Rajasthan Police Headquarters, Jaipur",
         event: "Rajasthan Police Marathon 2027 - RUN FOR HER",
         storageMode: "MYSQL_DATABASE",
         isPersistent: true,
         totalParticipants: count,
         serverTime: new Date().toISOString()
-      });
+      }, 200);
     }
 
     

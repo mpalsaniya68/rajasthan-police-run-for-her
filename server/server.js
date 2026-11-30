@@ -98,8 +98,8 @@ async function startServer() {
     const parsedUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
     const pathname = parsedUrl.pathname;
 
-    // Route /api/* requests to Centralized API Router
-    if (pathname.startsWith("/api")) {
+    // Route /api/* and /health requests to Centralized API Router
+    if (pathname.startsWith("/api") || pathname === "/health") {
       handleApiRequest(req, res);
       return;
     }
