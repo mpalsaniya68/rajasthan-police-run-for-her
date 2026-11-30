@@ -150,6 +150,16 @@ async function startServer() {
     serveStaticFile(req, res, pathname);
   });
 
+  server.on("error", (err) => {
+    if (err.code === "EADDRINUSE") {
+      console.error(`\n❌ [PORT CONFLICT]: Port ${PORT} is already in use by another running process.`);
+      console.error(`   To free port ${PORT} on Linux, run:\n     fuser -k ${PORT}/tcp\n   or:\n     kill -9 $(lsof -t -i:${PORT})\n`);
+    } else {
+      console.error("\n❌ [HTTP Server Error]:", err);
+    }
+    process.exit(1);
+  });
+
   server.listen(PORT, HOST, () => {
     console.log(`
 ╔════════════════════════════════════════════════════════════════════════╗

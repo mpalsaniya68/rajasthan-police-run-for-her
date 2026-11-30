@@ -6,9 +6,9 @@ let initialized = false;
 export default async function handler(req, res) {
   if (!initialized) {
     try {
-      await initDatabase();
+      const resInit = await initDatabase();
       const status = getDbStatus();
-      if (status.isInitialized) {
+      if ((resInit?.success || status.isInitialized) && status.isInitialized) {
         initialized = true;
       }
     } catch (err) {

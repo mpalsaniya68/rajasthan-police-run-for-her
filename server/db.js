@@ -795,6 +795,7 @@ export async function initDatabase(force = false) {
     isDbInitialized = true;
     dbInitError = null;
     console.log(`[DB] MySQL Schema & Views initialized successfully.`);
+    return { success: true };
   } catch (err) {
     isDbInitialized = false;
     dbInitError = err;
