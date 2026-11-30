@@ -9,7 +9,7 @@ export function FAQSection({ onNavigate }) {
   const faqsHi = [
     {
       q: "राजस्थान पुलिस मैराथन 2027 में भाग लेने की क्या प्रक्रिया व सुविधाएं हैं?",
-      a: "राजस्थान पुलिस मैराथन 2027 ('Run for Her' अभियान) में राज्य का कोई भी नागरिक, महिला, युवा एवं धावक पोर्टल पर ऑनलाइन पंजीकरण करके सीधे भाग ले सकता है। पंजीकृत प्रतिभागियों को ड्राई-फिट टी-शर्ट, RFID टाइमिंग चिप बिब, फिनिशर मेडल, DGP हस्ताक्षरित डिजिटल ई-सर्टिफिकेट, हाइड्रेशन एवं पोस्ट-रन रिफ्रेशमेंट्स प्रदान किए जाएंगे।"
+      a: "राजस्थान पुलिस मैराथन 2027 ('Run for Her' अभियान) में देश या विदेश, कहीं का भी कोई भी नागरिक, महिला, युवा एवं धावक पोर्टल पर ऑनलाइन पंजीकरण करके सीधे भाग ले सकता है। पंजीकृत प्रतिभागियों को ड्राई-फिट टी-शर्ट, RFID टाइमिंग चिप बिब, फिनिशर मेडल, DGP हस्ताक्षरित डिजिटल ई-सर्टिफिकेट, हाइड्रेशन एवं पोस्ट-रन रिफ्रेशमेंट्स प्रदान किए जाएंगे।"
     },
     {
       q: "रनिंग किट, टी-शर्ट और RFID बिब कब और कहाँ से प्राप्त होंगे?",
@@ -44,7 +44,7 @@ export function FAQSection({ onNavigate }) {
   const faqsEn = [
     {
       q: "What is the procedure to participate in Rajasthan Police Marathon 2027 and what perks are included?",
-      a: "Any citizen, woman, youth, and runner can participate directly by registering online on this portal for the 'Run for Her' marathon. Registered runners receive a dry-fit running t-shirt, RFID timing chip bib, official finisher medal, DGP-signed digital e-certificate, hydration on course, and post-run refreshments."
+      a: "Any citizen from anywhere (across India or internationally - women, youth, and runners) can participate directly by registering online on this portal for the 'Run for Her' marathon. Registered runners receive a dry-fit running t-shirt, RFID timing chip bib, official finisher medal, DGP-signed digital e-certificate, hydration on course, and post-run refreshments."
     },
     {
       q: "When and where will the running kit, T-shirt, and RFID bib be distributed?",
