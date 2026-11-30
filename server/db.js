@@ -12,6 +12,7 @@ import mysql from "mysql2/promise";
 import fs from "fs";
 import path from "path";
 import { hashPassword } from "./security.js";
+import { runSqliteToMysqlMigration } from "../scripts/migrate_sqlite_to_mysql.js";
 
 // Auto-load .env or .env.local file if present
 try {
@@ -58,15 +59,24 @@ function resolveMysqlConfig() {
   if (rawDbUrl && (rawDbUrl.startsWith("mysql://") || rawDbUrl.startsWith("mariadb://"))) {
     try {
       const parsed = new URL(rawDbUrl);
-      host = parsed.hostname || host;
-      port = Number(parsed.port) || port;
-      user = decodeURIComponent(parsed.username || user);
-      password = decodeURIComponent(parsed.password || password);
-      if (parsed.pathname && parsed.pathname.length > 1) {
-        database = decodeURIComponent(parsed.pathname.slice(1));
-      }
+
+      // Validate all URL overrides before applying any of them
+      let candidateHost = parsed.hostname ? parsed.hostname.replace(/^\[|\]$/g, "").trim() : "";
+      let candidatePort = parsed.port ? Number(parsed.port) : null;
+      let candidateUser = parsed.username ? decodeURIComponent(parsed.username) : null;
+      let candidatePassword = parsed.password ? decodeURIComponent(parsed.password) : null;
+      let candidateDatabase = (parsed.pathname && parsed.pathname.length > 1)
+        ? decodeURIComponent(parsed.pathname.slice(1))
+        : null;
+
+      // Only assign when whole URL parsed and decoded without error
+      if (candidateHost) host = candidateHost;
+      if (candidatePort && !isNaN(candidatePort)) port = candidatePort;
+      if (candidateUser !== null) user = candidateUser;
+      if (candidatePassword !== null) password = candidatePassword;
+      if (candidateDatabase) database = candidateDatabase;
     } catch (e) {
-      console.warn("[DB] Could not parse DATABASE_URL as URL, falling back to individual env variables.");
+      console.warn("[DB] Could not parse DATABASE_URL as URL; preserving original environment settings.");
     }
   }
 
@@ -179,20 +189,27 @@ export const db = {
  * Auto-create MySQL database if it does not already exist
  */
 async function ensureDatabaseCreated() {
+  let rootConn;
   try {
-    const rootConn = await mysql.createConnection({
+    rootConn = await mysql.createConnection({
       host: mysqlConfig.host,
       port: mysqlConfig.port,
       user: mysqlConfig.user,
       password: mysqlConfig.password
     });
+    const escapedDbName = mysqlConfig.database.replace(/`/g, "``");
     await rootConn.query(
-      `CREATE DATABASE IF NOT EXISTS \`${mysqlConfig.database}\` DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;`
+      `CREATE DATABASE IF NOT EXISTS \`${escapedDbName}\` DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;`
     );
-    await rootConn.end();
     console.log(`[DB] Database '${mysqlConfig.database}' ensured in MySQL.`);
   } catch (err) {
     console.warn(`[DB] Note on database creation check: ${err.message}`);
+  } finally {
+    if (rootConn) {
+      try {
+        await rootConn.end();
+      } catch {}
+    }
   }
 }
 
@@ -441,7 +458,7 @@ export async function initDatabase(force = false) {
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
 
-    // 8. OTP Codes Table
+    // 8. OTP Codes Table (Numeric Epoch Expiry)
     await db.execute(`
       CREATE TABLE IF NOT EXISTS t_otp_codes (
         mobile VARCHAR(64) NOT NULL,
@@ -452,6 +469,16 @@ export async function initDatabase(force = false) {
         PRIMARY KEY (mobile)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
+
+    // Ensure mobile column is VARCHAR(64) to support prefixed keys (e.g. HANDOVER:RJ-21K-1009)
+    try {
+      await db.execute("ALTER TABLE t_otp_codes MODIFY COLUMN mobile VARCHAR(64) NOT NULL;");
+    } catch (e) {}
+
+    // Clean up any legacy non-numeric HANDOVER expiry records if present
+    try {
+      await db.execute("DELETE FROM t_otp_codes WHERE mobile LIKE 'HANDOVER:%' AND expires_at NOT REGEXP '^[0-9]+$';");
+    } catch (e) {}
 
     // 9. Audit Logs Table
     await db.execute(`
@@ -469,18 +496,40 @@ export async function initDatabase(force = false) {
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
 
-    // 10. Create Standard View Aliases (Direct backwards compatibility for all queries)
-    await db.execute(`CREATE OR REPLACE VIEW participants AS SELECT * FROM t_participants;`);
-    await db.execute(`CREATE OR REPLACE VIEW admin_users AS SELECT * FROM m_admin_users;`);
-    await db.execute(`CREATE OR REPLACE VIEW timing_scans AS SELECT * FROM t_timing_scans;`);
-    await db.execute(`CREATE OR REPLACE VIEW category_sequences AS SELECT * FROM m_category_sequences;`);
-    await db.execute(`CREATE OR REPLACE VIEW otp_codes AS SELECT * FROM t_otp_codes;`);
-    await db.execute(`CREATE OR REPLACE VIEW audit_logs AS SELECT * FROM t_audit_logs;`);
-    await db.execute(`CREATE OR REPLACE VIEW schema_migrations AS SELECT * FROM m_schema_migrations;`);
-    await db.execute(`CREATE OR REPLACE VIEW race_categories AS SELECT * FROM m_race_categories;`);
-    await db.execute(`CREATE OR REPLACE VIEW districts AS SELECT * FROM m_districts;`);
+    // 10. Create Standard View Aliases (Only when absent; avoids requiring DROP privilege)
+    const views = [
+      { name: "participants", sql: "CREATE VIEW `participants` AS SELECT * FROM `t_participants`;" },
+      { name: "admin_users", sql: "CREATE VIEW `admin_users` AS SELECT * FROM `m_admin_users`;" },
+      { name: "timing_scans", sql: "CREATE VIEW `timing_scans` AS SELECT * FROM `t_timing_scans`;" },
+      { name: "category_sequences", sql: "CREATE VIEW `category_sequences` AS SELECT * FROM `m_category_sequences`;" },
+      { name: "otp_codes", sql: "CREATE VIEW `otp_codes` AS SELECT * FROM `t_otp_codes`;" },
+      { name: "audit_logs", sql: "CREATE VIEW `audit_logs` AS SELECT * FROM `t_audit_logs`;" },
+      { name: "schema_migrations", sql: "CREATE VIEW `schema_migrations` AS SELECT * FROM `m_schema_migrations`;" },
+      { name: "race_categories", sql: "CREATE VIEW `race_categories` AS SELECT * FROM `m_race_categories`;" },
+      { name: "districts", sql: "CREATE VIEW `districts` AS SELECT * FROM `m_districts`;" }
+    ];
 
-    // Seed category sequences if missing
+    for (const v of views) {
+      try {
+        const existing = await db.execute({
+          sql: "SELECT table_name FROM information_schema.views WHERE table_schema = ? AND table_name = ? LIMIT 1",
+          args: [mysqlConfig.database, v.name]
+        });
+        if (existing.rows.length === 0) {
+          await db.execute(v.sql);
+        }
+      } catch (viewErr) {
+        try {
+          await db.execute(v.sql);
+        } catch (e) {
+          if (e.errno !== 1050 && e.code !== "ER_TABLE_EXISTS_ERROR") {
+            console.warn(`[DB] View alias check note (${v.name}):`, e.message);
+          }
+        }
+      }
+    }
+
+    // 11. Seed category sequences if missing (Initialize last_seq to highest bib issued)
     const categories = ['21k', '10k', '5k', '2k'];
     for (const catId of categories) {
       const seqCheck = await db.execute({
@@ -488,14 +537,23 @@ export async function initDatabase(force = false) {
         args: [catId]
       });
       if (seqCheck.rows.length === 0) {
-        const pCountRes = await db.execute({
-          sql: "SELECT count(*) as count FROM t_participants WHERE category_id = ?",
-          args: [catId]
+        const bibRows = await db.execute({
+          sql: "SELECT bib_number FROM t_participants WHERE category_id = ? OR bib_number LIKE ?",
+          args: [catId, `%${catId.toUpperCase()}%`]
         });
-        const startSeq = (Number(pCountRes.rows[0]?.count) || 0) + 1000;
+        let maxSeq = 1000;
+        for (const r of bibRows.rows) {
+          const m = String(r.bib_number || "").match(/(\d{4,})$/);
+          if (m) {
+            const val = parseInt(m[1], 10);
+            if (!isNaN(val) && val > maxSeq) {
+              maxSeq = val;
+            }
+          }
+        }
         await db.execute({
           sql: "INSERT IGNORE INTO m_category_sequences (category_id, last_seq) VALUES (?, ?)",
-          args: [catId, startSeq]
+          args: [catId, maxSeq]
         });
       }
     }
@@ -509,64 +567,123 @@ export async function initDatabase(force = false) {
       ('2k',  'Children & Senior Citizens Run (2 KM)', 'बाल एवं वरिष्ठ नागरिक रन (2 किमी)', 2.00, 0.00, 'ACTIVE');
     `);
 
-    // Bootstrap Super Admin Account from .env credentials if none exists
-    const bootstrapUsername = process.env.ADMIN_BOOTSTRAP_USERNAME?.trim() || (process.env.NODE_ENV !== 'test' ? 'phq_admin' : '');
-    const bootstrapPassword = process.env.ADMIN_BOOTSTRAP_PASSWORD || (process.env.NODE_ENV !== 'test' ? 'RajPol@PHQ#2027' : '');
-    const defaultAdminMobile = process.env.ADMIN_BOOTSTRAP_MOBILE?.trim() || '7023233248';
+    // 12. Bootstrap Super Admin Account: Determine whether a SUPER_ADMIN exists
+    const superAdminCheck = await db.execute("SELECT count(*) as count FROM m_admin_users WHERE role = 'SUPER_ADMIN';");
+    const hasSuperAdmin = Number(superAdminCheck.rows[0]?.count) > 0;
 
-    const adminCheck = await db.execute("SELECT count(*) as count FROM m_admin_users;");
-    if (Number(adminCheck.rows[0]?.count) === 0 && bootstrapUsername && bootstrapPassword) {
-      await db.execute({
-        sql: `INSERT INTO m_admin_users (id, username, password_hash, role, full_name, mobile, district_id, district_name, created_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
-        args: [
-          `admin-${Date.now().toString(36)}`,
-          bootstrapUsername,
-          hashPassword(bootstrapPassword),
-          'SUPER_ADMIN',
-          'Police State Nodal Officer',
-          defaultAdminMobile,
-          'ALL',
-          'समस्त राजस्थान (PHQ)'
-        ]
-      });
-      console.log("[DB] Provisioned initial admin account from configured bootstrap credentials in MySQL.");
+    if (!hasSuperAdmin) {
+      // Require explicit environment variables; do NOT use source-defined fallback passwords
+      const bootstrapUsername = process.env.ADMIN_BOOTSTRAP_USERNAME?.trim() || "";
+      const bootstrapPassword = process.env.ADMIN_BOOTSTRAP_PASSWORD || "";
+      const defaultAdminMobile = process.env.ADMIN_BOOTSTRAP_MOBILE?.trim() || "7023233248";
+
+      if (bootstrapUsername && bootstrapPassword) {
+        // Explicitly check for username conflict with existing non-superadmin accounts
+        const conflictCheck = await db.execute({
+          sql: "SELECT id, role FROM m_admin_users WHERE username = ? LIMIT 1",
+          args: [bootstrapUsername]
+        });
+
+        if (conflictCheck.rows.length > 0) {
+          console.error(`[DB Bootstrap Conflict] Cannot provision super-admin: username '${bootstrapUsername}' is already taken by role '${conflictCheck.rows[0].role}'.`);
+        } else {
+          try {
+            await db.execute({
+              sql: `INSERT INTO m_admin_users (id, username, password_hash, role, full_name, mobile, district_id, district_name, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
+              args: [
+                `admin-${Date.now().toString(36)}`,
+                bootstrapUsername,
+                hashPassword(bootstrapPassword),
+                'SUPER_ADMIN',
+                'Police State Nodal Officer',
+                defaultAdminMobile,
+                'ALL',
+                'समस्त राजस्थान (PHQ)'
+              ]
+            });
+            console.log("[DB] Provisioned initial super-admin account from configured bootstrap credentials in MySQL.");
+          } catch (err) {
+            // Handle duplicate-key safely across concurrent instances
+            if (err.code === "ER_DUP_ENTRY" || err.errno === 1062) {
+              const verifySuper = await db.execute("SELECT count(*) as count FROM m_admin_users WHERE role = 'SUPER_ADMIN';");
+              if (Number(verifySuper.rows[0]?.count) === 0) {
+                throw err;
+              }
+            } else {
+              throw err;
+            }
+          }
+        }
+      } else {
+        console.log("[DB] No SUPER_ADMIN exists and no explicit ADMIN_BOOTSTRAP_USERNAME / ADMIN_BOOTSTRAP_PASSWORD provided in environment. Skipping super-admin provisioning.");
+      }
     }
 
-    // Ensure core expo volunteer account (ROHAN) exists
+    // 13. Ensure core expo volunteer account (ROHAN) exists with concurrency safeguard
     const rohanCheck = await db.execute({
       sql: "SELECT count(*) as count FROM m_admin_users WHERE username = 'vol_rohan_3248' OR mobile = '7023233248';",
       args: []
     });
     if (Number(rohanCheck.rows[0]?.count) === 0) {
-      await db.execute({
-        sql: `INSERT INTO m_admin_users (id, username, password_hash, role, full_name, mobile, district_id, district_name, counter_id, counter_name, designation, status, created_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
-        args: [
-          'vol-mwesytzg-1025',
-          'vol_rohan_3248',
-          'aa0fd805f03c38fd02fdc24363db6d273fcf1ecf41d468174fa42991912876b4',
-          'EXPO_VOLUNTEER',
-          'ROHAN',
-          '7023233248',
-          'jaipur_comm',
-          'जयपुर पुलिस आयुक्तालय',
-          'counter_01',
-          'काउंटर-01 (21KM हाफ मैराथन - पुरुष)',
-          'कांस्टेबल (Constable)',
-          'ACTIVE'
-        ]
-      });
+      try {
+        await db.execute({
+          sql: `INSERT INTO m_admin_users (id, username, password_hash, role, full_name, mobile, district_id, district_name, counter_id, counter_name, designation, status, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
+          args: [
+            'vol-mwesytzg-1025',
+            'vol_rohan_3248',
+            'aa0fd805f03c38fd02fdc24363db6d273fcf1ecf41d468174fa42991912876b4',
+            'EXPO_VOLUNTEER',
+            'ROHAN',
+            '7023233248',
+            'jaipur_comm',
+            'जयपुर पुलिस आयुक्तालय',
+            'counter_01',
+            'काउंटर-01 (21KM हाफ मैराथन - पुरुष)',
+            'कांस्टेबल (Constable)',
+            'ACTIVE'
+          ]
+        });
+      } catch (err) {
+        if (err.code === "ER_DUP_ENTRY" || err.errno === 1062) {
+          const verifyVol = await db.execute({
+            sql: "SELECT count(*) as count FROM m_admin_users WHERE username = 'vol_rohan_3248';",
+            args: []
+          });
+          if (Number(verifyVol.rows[0]?.count) === 0) {
+            throw err;
+          }
+        } else {
+          throw err;
+        }
+      }
     }
 
-    // Seed initial demo participants if empty
-    const countRes = await db.execute("SELECT count(*) as count FROM t_participants;");
-    if (Number(countRes.rows[0]?.count) === 0) {
-      await seedInitialParticipants();
+    // 14. Check SQLite Cutover Migration (Transfers legacy SQLite data to MySQL if present)
+    const cutoverCheck = await db.execute({
+      sql: "SELECT count(*) as count FROM m_schema_migrations WHERE id = 'sqlite_mysql_cutover_transfer';",
+      args: []
+    });
+    if (Number(cutoverCheck.rows[0]?.count) === 0 && fs.existsSync("data/rajasthan_police_marathon.db")) {
+      try {
+        await runSqliteToMysqlMigration("data/rajasthan_police_marathon.db");
+      } catch (migErr) {
+        console.warn("[DB] Note on automatic SQLite cutover transfer:", migErr.message);
+      }
+    }
+
+    // 15. Atomic Seed: Initial Demo Participants & Timing Scans
+    const seedCheck = await db.execute({
+      sql: "SELECT count(*) as count FROM m_schema_migrations WHERE id = 'seed_initial_participants_v1';",
+      args: []
+    });
+    if (Number(seedCheck.rows[0]?.count) === 0) {
+      await seedInitialParticipantsAtomically();
     }
     await syncCoreParticipants();
 
-    // Run pending bib normalization migration
+    // 16. Run pending bib normalization migration
     await runBibNormalizationMigration();
 
     isDbInitialized = true;
@@ -577,7 +694,10 @@ export async function initDatabase(force = false) {
   }
 }
 
-async function seedInitialParticipants() {
+/**
+ * Seed Initial Participants & Timing Scans within a single atomic transaction
+ */
+async function seedInitialParticipantsAtomically() {
   const samples = [
     {
       id: "P-2fdfdd3a",
@@ -647,22 +767,6 @@ async function seedInitialParticipants() {
     }
   ];
 
-  for (const s of samples) {
-    await db.execute({
-      sql: `INSERT IGNORE INTO t_participants (
-        id, bib_number, full_name, gender, dob, mobile, masked_mobile, emergency_contact, emergency_relation, blood_group,
-        category_id, category_name, district_id, district_name, tshirt_size, certificate_id, qr_token, status,
-        overall_rank, gender_rank, finish_time, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
-      args: [
-        s.id, s.bib, s.name, s.gender, s.dob, s.mobile, s.masked, s.emergency, s.relation, s.blood,
-        s.catId, s.catName, s.distId, s.distName, s.tshirt, s.certId, `SEC-TOKEN-${s.bib}`, s.status,
-        s.overallRank, s.genderRank, s.finishTime
-      ]
-    });
-  }
-
-  // Seed sample timing scans for live tracker
   const scans = [
     { bib: "RJ-21K-1009", cp: "start", name: "Albert Hall Start Gantry", km: 0.0, time: "06:00:00 AM", el: 0, pace: "0:00", speed: 0 },
     { bib: "RJ-21K-1009", cp: "birla_mandir", name: "Birla Mandir", km: 2.5, time: "06:11:20 AM", el: 680, pace: "4:26 min/km", speed: 13.5 },
@@ -675,23 +779,51 @@ async function seedInitialParticipants() {
     { bib: "RJ-05K-3042", cp: "finish", name: "Albert Hall Grand Finish Line", km: 5.0, time: "07:12:45 AM", el: 1662, pace: "5:32 min/km", speed: 10.8 }
   ];
 
-  for (const sc of scans) {
-    await db.execute({
-      sql: `INSERT INTO t_timing_scans (bib_number, checkpoint_id, checkpoint_name, km, scan_time, elapsed_seconds, pace, speed_kmh, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
-      args: [sc.bib, sc.cp, sc.name, sc.km, sc.time, sc.el, sc.pace, sc.speed]
-    });
-  }
-
+  const conn = await pool.getConnection();
   try {
-    await db.execute(`
+    await conn.beginTransaction();
+
+    for (const s of samples) {
+      await conn.query(
+        `INSERT IGNORE INTO t_participants (
+          id, bib_number, full_name, gender, dob, mobile, masked_mobile, emergency_contact, emergency_relation, blood_group,
+          category_id, category_name, district_id, district_name, tshirt_size, certificate_id, qr_token, status,
+          overall_rank, gender_rank, finish_time, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
+        [
+          s.id, s.bib, s.name, s.gender, s.dob, s.mobile, s.masked, s.emergency, s.relation, s.blood,
+          s.catId, s.catName, s.distId, s.distName, s.tshirt, s.certId, `SEC-TOKEN-${s.bib}`, s.status,
+          s.overallRank, s.genderRank, s.finishTime
+        ]
+      );
+    }
+
+    for (const sc of scans) {
+      await conn.query(
+        `INSERT INTO t_timing_scans (bib_number, checkpoint_id, checkpoint_name, km, scan_time, elapsed_seconds, pace, speed_kmh, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
+        [sc.bib, sc.cp, sc.name, sc.km, sc.time, sc.el, sc.pace, sc.speed]
+      );
+    }
+
+    await conn.query(`
       UPDATE t_participants 
       SET certificate_issued = 1, gate_entered = 1, certificate_issued_at = COALESCE(certificate_issued_at, created_at)
       WHERE bib_number IN ('RJ-21K-1009', 'RJ-10K-3419', 'RJ-05K-3042');
     `);
-  } catch (e) {}
 
-  console.log(`[DB] Seeded initial participant & timing records in MySQL.`);
+    // Record migration in the same transaction
+    await conn.query("INSERT IGNORE INTO m_schema_migrations (id, applied_at) VALUES ('seed_initial_participants_v1', NOW());");
+
+    await conn.commit();
+    console.log(`[DB] Seeded initial participant & timing records atomically in MySQL.`);
+  } catch (err) {
+    await conn.rollback();
+    console.error("[DB Atomic Seed Error]:", err);
+    throw err;
+  } finally {
+    conn.release();
+  }
 }
 
 async function syncCoreParticipants() {

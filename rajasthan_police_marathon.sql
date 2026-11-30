@@ -159,7 +159,7 @@ CREATE TABLE IF NOT EXISTS `t_timing_scans` (
 
 -- 8. Transaction: OTP Codes (मोबाइल लॉगिन सत्यापन)
 CREATE TABLE IF NOT EXISTS `t_otp_codes` (
-  `mobile` VARCHAR(15) NOT NULL,
+  `mobile` VARCHAR(64) NOT NULL,
   `code` VARCHAR(10) NOT NULL,
   `expires_at` BIGINT NOT NULL,
   `attempts` INT UNSIGNED DEFAULT 0,

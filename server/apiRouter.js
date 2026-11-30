@@ -2467,8 +2467,8 @@ export async function handleApiRequest(req, res) {
 
       // Generate 6-digit random code
       const code = String(crypto.randomInt(100000, 999999));
-      const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString(); // 10 minutes
-      const sentAt = new Date().toISOString();
+      const expiresAt = Date.now() + 10 * 60 * 1000; // 10 minutes in epoch ms
+      const sentAt = Date.now();
       const otpKey = `HANDOVER:${runner.bib_number.toUpperCase()}`;
 
       await db.execute({
@@ -2515,7 +2515,9 @@ export async function handleApiRequest(req, res) {
 
       const { code: savedCode, expires_at: expiresAt, attempts } = otpRow.rows[0];
 
-      if (new Date() > new Date(expiresAt)) {
+      const expNum = Number(expiresAt);
+      const expiryTime = Number.isFinite(expNum) ? expNum : Date.parse(expiresAt);
+      if (!Number.isFinite(expiryTime) || Date.now() > expiryTime) {
         await db.execute({ sql: "DELETE FROM otp_codes WHERE mobile = ?", args: [otpKey] });
         return error("OTP की समय सीमा समाप्त (Expired) हो चुकी है। कृपया नया OTP प्राप्त करें।", 400);
       }
