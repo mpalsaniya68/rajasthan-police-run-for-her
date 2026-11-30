@@ -53,7 +53,7 @@ function resolveMysqlConfig() {
   let host = process.env.MYSQL_HOST || process.env.DB_HOST || "localhost";
   let port = Number(process.env.MYSQL_PORT || process.env.DB_PORT) || 3306;
   let user = process.env.MYSQL_USER || process.env.DB_USER || "root";
-  let password = process.env.MYSQL_PASSWORD || process.env.DB_PASSWORD || "";
+  let password = process.env.MYSQL_PASSWORD !== undefined ? process.env.MYSQL_PASSWORD : (process.env.DB_PASSWORD !== undefined ? process.env.DB_PASSWORD : "");
   let database = process.env.MYSQL_DATABASE || process.env.DB_NAME || "rajasthan_police_marathon";
 
   if (rawDbUrl && (rawDbUrl.startsWith("mysql://") || rawDbUrl.startsWith("mariadb://"))) {
@@ -69,16 +69,23 @@ function resolveMysqlConfig() {
         ? decodeURIComponent(parsed.pathname.slice(1))
         : null;
 
-      // Only assign when whole URL parsed and decoded without error
       if (candidateHost) host = candidateHost;
       if (candidatePort && !isNaN(candidatePort)) port = candidatePort;
-      if (candidateUser !== null) user = candidateUser;
-      if (candidatePassword !== null) password = candidatePassword;
-      if (candidateDatabase) database = candidateDatabase;
+      // Only override user/password from URL if not already explicitly configured in env
+      if (candidateUser && !process.env.MYSQL_USER) user = candidateUser;
+      if (candidatePassword !== null && process.env.MYSQL_PASSWORD === undefined) password = candidatePassword;
+      if (candidateDatabase && !process.env.MYSQL_DATABASE) database = candidateDatabase;
     } catch (e) {
       console.warn("[DB] Could not parse DATABASE_URL as URL; preserving original environment settings.");
     }
   }
+
+  // Explicit env variables always take final precedence
+  if (process.env.MYSQL_USER) user = process.env.MYSQL_USER;
+  if (process.env.MYSQL_PASSWORD !== undefined) password = process.env.MYSQL_PASSWORD;
+  if (process.env.MYSQL_HOST) host = process.env.MYSQL_HOST;
+  if (process.env.MYSQL_PORT) port = Number(process.env.MYSQL_PORT);
+  if (process.env.MYSQL_DATABASE) database = process.env.MYSQL_DATABASE;
 
   return { host, port, user, password, database };
 }
