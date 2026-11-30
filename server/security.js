@@ -37,8 +37,8 @@ export const registrationSchema = z.object({
   idLast4: z.string().optional(),
   orderId: z.string().optional().default(""),
   transactionId: z.string().optional().default(""),
-  paymentMethod: z.string().optional().default("UPI"),
-  feeAmount: z.number().optional(),
+  paymentMethod: z.string().optional().default("FREE_ENTRY"),
+  feeAmount: z.number().optional().default(0),
   otpVerificationToken: z.string().optional(),
   botTrap: z.string().optional()
 });
