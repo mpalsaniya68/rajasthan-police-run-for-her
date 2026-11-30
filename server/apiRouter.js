@@ -1217,7 +1217,7 @@ export async function handleApiRequest(req, res) {
       const certificateId = generateCertificateId();
       const qrToken = generateSecureQrToken(bibNumber, certificateId);
       const participantId = `P-${crypto.randomBytes(4).toString("hex")}`;
-      const now = new Date().toISOString();
+      const now = new Date().toISOString().slice(0, 19).replace("T", " ");
       const catName = CATEGORY_NAMES[data.categoryId] || data.categoryId.toUpperCase();
       const distName = DISTRICT_NAMES[data.districtId] || data.districtId;
       const isJaipur = isJaipurDistrict(data.districtId, distName);
@@ -1445,7 +1445,7 @@ export async function handleApiRequest(req, res) {
         return error("bibNumber (अथवा वैध rfidTagId) एवं checkpointId आवश्यक है।", 400);
       }
 
-      const now = new Date().toISOString();
+      const now = new Date().toISOString().slice(0, 19).replace("T", " ");
       await db.execute({
         sql: `INSERT INTO timing_scans (bib_number, checkpoint_id, checkpoint_name, km, scan_time, elapsed_seconds, pace, speed_kmh, created_at)
               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,

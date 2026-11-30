@@ -166,15 +166,57 @@ function rewriteTableReferencesInCode(code) {
   return transformed;
 }
 
+export const ISO_DATETIME_REGEX = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?$/i;
+
 /**
- * Normalize and translate SQL dialect quirks and table aliases seamlessly
+ * Format a Date or ISO timestamp string into standard MySQL DATETIME: 'YYYY-MM-DD HH:MM:SS'
+ */
+export function toMysqlDatetime(val) {
+  if (val instanceof Date) {
+    if (isNaN(val.getTime())) return null;
+    return val.toISOString().slice(0, 19).replace("T", " ");
+  }
+  if (typeof val === "string" && ISO_DATETIME_REGEX.test(val.trim())) {
+    const d = new Date(val.trim());
+    if (!isNaN(d.getTime())) {
+      return d.toISOString().slice(0, 19).replace("T", " ");
+    }
+  }
+  return val;
+}
+
+export function normalizeQueryArg(val) {
+  if (val === undefined) return null;
+  return toMysqlDatetime(val);
+}
+
+export function normalizeQueryArgs(args) {
+  if (!Array.isArray(args)) return args;
+  return args.map(normalizeQueryArg);
+}
+
+/**
+ * Normalize and translate SQL dialect quirks, table aliases, and ISO datetime literals seamlessly
  * using SQL-aware tokenization to preserve string literals and result aliases.
  */
 export function normalizeQuerySql(sql) {
   if (typeof sql !== "string") return sql;
   const parts = sql.split(LITERAL_OR_COMMENT_REGEX);
-  for (let i = 0; i < parts.length; i += 2) {
-    parts[i] = rewriteTableReferencesInCode(parts[i]);
+  for (let i = 0; i < parts.length; i++) {
+    if (i % 2 === 0) {
+      // Code segment: rewrite table references
+      parts[i] = rewriteTableReferencesInCode(parts[i]);
+    } else {
+      // Literal segment: normalize inline ISO datetime strings
+      const part = parts[i];
+      if ((part.startsWith("'") && part.endsWith("'")) || (part.startsWith('"') && part.endsWith('"'))) {
+        const quote = part[0];
+        const inner = part.slice(1, -1);
+        if (ISO_DATETIME_REGEX.test(inner.trim())) {
+          parts[i] = quote + toMysqlDatetime(inner.trim()) + quote;
+        }
+      }
+    }
   }
   return parts.join("");
 }
@@ -193,6 +235,7 @@ export const db = {
       : (Array.isArray(maybeArgs) ? maybeArgs : []);
 
     sql = normalizeQuerySql(sql);
+    args = normalizeQueryArgs(args);
 
     try {
       const [result] = await pool.query(sql, args);
@@ -237,6 +280,7 @@ export const db = {
         let args = typeof stmt === "object" && Array.isArray(stmt.args) ? stmt.args : [];
 
         sql = normalizeQuerySql(sql);
+        args = normalizeQueryArgs(args);
 
         await conn.query(sql, args);
       }
