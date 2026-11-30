@@ -5,10 +5,18 @@ import { PoliceEmblem, OfficialGoldSeal, RunForHerBadge } from './Emblems';
 import QRCode from 'qrcode';
 import { useLanguage } from '../context/LanguageContext';
 import { formatLocalizedName, formatLocalizedDistrict, formatLocalizedCategory, formatBibNumber, toTitleCase } from '../utils/localization';
+import { INITIAL_REGISTRATIONS } from '../data/mockData';
 
 export function CertificateHub({ registrations = [] }) {
   const { t, isHindi } = useLanguage();
-  const [selectedRunner, setSelectedRunner] = useState(registrations[0] || null);
+
+  // Permanently lock the Canonical Sample Certificate to Madan Palsaniya
+  const madanRunner = registrations.find(
+    r => r.id === 'P-2fdfdd3a' || r.bibNumber === 'RJ-21K-1009' || (r.fullName && r.fullName.toLowerCase().includes('madan'))
+  ) || INITIAL_REGISTRATIONS[0];
+
+  const [selectedRunner, setSelectedRunner] = useState(madanRunner);
+  const [isSearchedResult, setIsSearchedResult] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [qrCodeUrl, setQrCodeUrl] = useState("");
   const [isSearching, setIsSearching] = useState(false);
@@ -35,6 +43,7 @@ export function CertificateHub({ registrations = [] }) {
           setIsSearching(false);
           if (res && res.success && res.certificate) {
             setSelectedRunner(res.certificate);
+            setIsSearchedResult(true);
             setSearchFeedback({
               type: 'success',
               message: isHindi
@@ -48,10 +57,10 @@ export function CertificateHub({ registrations = [] }) {
   }, []);
 
   useEffect(() => {
-    if (registrations.length > 0 && !selectedRunner) {
-      setSelectedRunner(registrations[0]);
+    if (!selectedRunner) {
+      setSelectedRunner(madanRunner);
     }
-  }, [registrations]);
+  }, [madanRunner]);
 
   useEffect(() => {
     if (selectedRunner) {
@@ -81,16 +90,16 @@ export function CertificateHub({ registrations = [] }) {
 
     const onRunnerFound = (runner) => {
       setSelectedRunner(runner);
+      setIsSearchedResult(true);
       if (!checkRunnerIssued(runner)) {
         openNotIssuedPopup();
       } else {
         setSearchFeedback({
           type: 'success',
           message: isHindi
-            ? `✓ प्रमाण पत्र प्राप्त हुआ (${runner.certificateId || runner.bibNumber}) - डाउनलोड शुरू हो रहा है...`
-            : `✓ Certificate found (${runner.certificateId || runner.bibNumber}) - Downloading...`
+            ? `✓ प्रमाण पत्र प्राप्त हुआ (${runner.certificateId || runner.bibNumber}) - अब आप दाईं ओर से डाउनलोड कर सकते हैं।`
+            : `✓ Certificate found (${runner.certificateId || runner.bibNumber}) - Download unlocked.`
         });
-        handleDownloadCertificatePNG(runner);
       }
     };
 
@@ -579,30 +588,33 @@ export function CertificateHub({ registrations = [] }) {
           flexWrap: 'wrap',
           gap: '12px'
         }}>
-          {/* Quick Select Buttons (Only 1 Sample Certificate - Madan Palsaniya) */}
+          {/* Quick Select Buttons (Only 1 Sample Certificate - Permanently Locked to Madan Palsaniya) */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
             <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 700 }}>
               {isHindi ? 'नमूना प्रमाण पत्र:' : 'Sample Certificate:'}
             </span>
-            {registrations.slice(0, 1).map(r => (
-              <button
-                key={r.id}
-                type="button"
-                onClick={() => setSelectedRunner(r)}
-                style={{
-                  padding: '5px 12px',
-                  borderRadius: '4px',
-                  fontSize: '0.78rem',
-                  fontWeight: 700,
-                  background: selectedRunner.id === r.id ? 'var(--police-navy-800)' : 'var(--police-navy-50)',
-                  color: selectedRunner.id === r.id ? '#ffffff' : 'var(--text-body)',
-                  border: '1px solid var(--border-subtle)',
-                  cursor: 'pointer'
-                }}
-              >
-                {r.fullName} ({r.category.toUpperCase()})
-              </button>
-            ))}
+            <button
+              key={madanRunner.id || 'madan'}
+              type="button"
+              onClick={() => {
+                setSelectedRunner(madanRunner);
+                setIsSearchedResult(false);
+                setSearchFeedback(null);
+                setSearchQuery("");
+              }}
+              style={{
+                padding: '5px 12px',
+                borderRadius: '4px',
+                fontSize: '0.78rem',
+                fontWeight: 700,
+                background: !isSearchedResult && (selectedRunner?.bibNumber === madanRunner.bibNumber) ? 'var(--police-navy-800)' : 'var(--police-navy-50)',
+                color: !isSearchedResult && (selectedRunner?.bibNumber === madanRunner.bibNumber) ? '#ffffff' : 'var(--text-body)',
+                border: '1px solid var(--border-subtle)',
+                cursor: 'pointer'
+              }}
+            >
+              Madan Palsaniya ({madanRunner.category ? madanRunner.category.toUpperCase() : '21K'})
+            </button>
           </div>
 
           {/* Search by Registration No. or Phone to Self-Download */}
@@ -640,10 +652,10 @@ export function CertificateHub({ registrations = [] }) {
                 cursor: 'pointer'
               }}
             >
-              <Download size={15} color="#fde68a" />
+              <Search size={15} color="#fde68a" />
               {isSearching
-                ? (isHindi ? "डाउनलोड हो रहा है..." : "Downloading...")
-                : (isHindi ? "सर्टिफिकेट डाउनलोड करें" : "Download Certificate")}
+                ? (isHindi ? "सर्टिफिकेट खोजा जा रहा है..." : "Searching...")
+                : (isHindi ? "सर्टिफिकेट खोजें" : "Search Certificate")}
             </button>
           </form>
 
@@ -956,12 +968,16 @@ export function CertificateHub({ registrations = [] }) {
             </div>
           </div>
 
-          {/* RIGHT SIDE: DOWNLOAD & ACTIONS CONTROLS (Shown only when certificate is issued) */}
-          {isIssued && (
-            <div className="cert-dispatch-controls no-print" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-              <div className="gov-card" style={{ padding: '18px' }}>
-                <div style={{ fontSize: '0.8rem', fontWeight: 800, color: 'var(--police-navy-900)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '12px' }}>
-                  सर्टिफिकेट डाउनलोड व शेयर
+          {/* RIGHT SIDE: DOWNLOAD & ACTIONS CONTROLS */}
+          <div className="cert-dispatch-controls no-print" style={{ display: 'flex', flexDirection: 'column', gap: '14px', minWidth: '270px' }}>
+            {isSearchedResult && isIssued ? (
+              /* REAL SEARCHED PARTICIPANT: Active Download Options */
+              <div className="gov-card" style={{ padding: '18px', border: '1.5px solid var(--police-gold-500)', boxShadow: '0 4px 14px rgba(10, 28, 61, 0.12)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '12px' }}>
+                  <CheckCircle2 size={16} color="var(--success-500)" />
+                  <div style={{ fontSize: '0.82rem', fontWeight: 800, color: 'var(--police-navy-900)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                    {isHindi ? 'सर्टिफिकेट डाउनलोड व शेयर' : 'Download & Share'}
+                  </div>
                 </div>
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -983,7 +999,7 @@ export function CertificateHub({ registrations = [] }) {
                       cursor: isDownloadingCert ? 'wait' : 'pointer'
                     }}
                   >
-                    <Download size={16} color="var(--police-gold-400)" /> {isDownloadingCert ? "सर्टिफिकेट तैयार हो रहा है..." : "Download HD Certificate (PNG)"}
+                    <Download size={16} color="var(--police-gold-400)" /> {isDownloadingCert ? (isHindi ? "सर्टिफिकेट तैयार हो रहा है..." : "Generating...") : "Download HD Certificate (PNG)"}
                   </button>
 
                   <button
@@ -1008,15 +1024,51 @@ export function CertificateHub({ registrations = [] }) {
                       alignItems: 'center',
                       justifyContent: 'center',
                       gap: '6px',
-                      border: 'none'
+                      border: 'none',
+                      cursor: 'pointer'
                     }}
                   >
                     <Share2 size={15} /> WhatsApp पर शेयर करें
                   </button>
                 </div>
               </div>
-            </div>
-          )}
+            ) : (
+              /* DEMO PREVIEW MODE: Download disabled, clear search guidance */
+              <div className="gov-card" style={{ padding: '18px', background: 'var(--police-navy-50)', border: '1.5px dashed var(--police-navy-300)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '10px' }}>
+                  <Award size={18} color="var(--police-navy-900)" />
+                  <span style={{ fontSize: '0.82rem', fontWeight: 800, color: 'var(--police-navy-900)', textTransform: 'uppercase' }}>
+                    {isHindi ? 'प्रमाण पत्र पूर्वावलोकन (डेमो)' : 'Certificate Preview (Demo)'}
+                  </span>
+                </div>
+
+                <p style={{ fontSize: '0.8rem', color: 'var(--text-body)', lineHeight: 1.5, margin: '0 0 12px 0' }}>
+                  {isHindi
+                    ? 'यह केवल प्रदर्शन (डेमो) हेतु नमूना प्रमाण पत्र है। इस नमूने के लिए डाउनलोड विकल्प उपलब्ध नहीं है।'
+                    : 'This is a sample demo preview. Download is disabled for this sample.'}
+                </p>
+
+                <div style={{
+                  background: '#ffffff',
+                  padding: '12px',
+                  borderRadius: 'var(--radius-sm)',
+                  border: '1px solid var(--border-subtle)',
+                  fontSize: '0.78rem',
+                  color: 'var(--police-navy-900)',
+                  lineHeight: 1.5
+                }}>
+                  <div style={{ fontWeight: 800, marginBottom: '6px', color: 'var(--crimson-700)', display: 'flex', alignItems: 'center', gap: '5px' }}>
+                    <Search size={14} /> {isHindi ? 'अपना सर्टिफिकेट डाउनलोड करें:' : 'Download Your Certificate:'}
+                  </div>
+                  <div>
+                    {isHindi
+                      ? 'ऊपर दिए गए सर्च बॉक्स में अपनी पंजीकरण संख्या (BIB) या पंजीकृत मोबाइल नंबर डालकर खोजें। सही रिकॉर्ड मिलने पर डाउनलोड बटन स्वतः चालू हो जाएंगे।'
+                      : 'Enter your Registration No. (BIB) or registered Mobile in the search box above. Once verified, download options will unlock automatically.'}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 

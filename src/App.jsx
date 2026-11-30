@@ -99,7 +99,12 @@ export default function App() {
       const saved = localStorage.getItem('rpm_registrations');
       if (saved) {
         const parsed = JSON.parse(saved);
-        return parsed.map(r => (r.id === 'P-2fdfdd3a' || r.bibNumber === 'RJ-21K-1009') ? { ...r, fullName: 'Madan Palsaniya', email: 'madan.palsaniya@rajasthanpolice.gov.in' } : r);
+        const madan = parsed.find(r => r.id === 'P-2fdfdd3a' || r.bibNumber === 'RJ-21K-1009' || (r.fullName && r.fullName.toLowerCase().includes('madan')));
+        const others = parsed.filter(r => r.id !== 'P-2fdfdd3a' && r.bibNumber !== 'RJ-21K-1009' && r.bibNumber !== 'RJ-21K-1017' && r.fullName?.toLowerCase() !== 'fgbdtyjhny');
+        const madanClean = madan 
+          ? { ...madan, fullName: 'Madan Palsaniya', email: 'madan.palsaniya@rajasthanpolice.gov.in' } 
+          : INITIAL_REGISTRATIONS[0];
+        return [madanClean, ...others];
       }
       return INITIAL_REGISTRATIONS;
     } catch (e) {
@@ -267,9 +272,12 @@ export default function App() {
   }, [registrations]);
 
   const handleRegisterSuccess = (newRecord) => {
-
-    setRegistrations(prev => [newRecord, ...prev]);
-
+    // Keep Madan Palsaniya permanently pinned at index 0, place new test registration right after
+    setRegistrations(prev => {
+      const madan = prev.find(r => r.id === 'P-2fdfdd3a' || r.bibNumber === 'RJ-21K-1009') || INITIAL_REGISTRATIONS[0];
+      const others = prev.filter(r => r.id !== 'P-2fdfdd3a' && r.bibNumber !== 'RJ-21K-1009' && r.id !== newRecord.id);
+      return [madan, newRecord, ...others];
+    });
   };
 
   const handleUpdateRegistration = (updatedRecord) => {

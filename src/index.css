@@ -1334,3 +1334,39 @@ textarea[aria-invalid="true"] {
     justify-content: center;
   }
 }
+
+/* 12. Full Width Patron Desk Section */
+.patron-desk-wrapper {
+  width: 100%;
+  max-width: 100%;
+  padding: 0 16px;
+  margin: 0 auto;
+}
+
+@media (min-width: 768px) {
+  .patron-desk-wrapper {
+    padding: 0 24px;
+  }
+}
+
+@media (min-width: 1400px) {
+  .patron-desk-wrapper {
+    padding: 0 32px;
+  }
+}
+
+.patron-desk-grid {
+  display: grid;
+  grid-template-columns: 350px 1fr;
+  gap: 36px;
+  align-items: center;
+  padding: clamp(24px, 3vw, 44px);
+}
+
+@media (max-width: 992px) {
+  .patron-desk-grid {
+    grid-template-columns: 1fr;
+    gap: 24px;
+    padding: 20px;
+  }
+}
