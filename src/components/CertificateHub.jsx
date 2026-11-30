@@ -1033,39 +1033,29 @@ export function CertificateHub({ registrations = [] }) {
                 </div>
               </div>
             ) : (
-              /* DEMO PREVIEW MODE: Download disabled, clear search guidance */
-              <div className="gov-card" style={{ padding: '18px', background: 'var(--police-navy-50)', border: '1.5px dashed var(--police-navy-300)' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '10px' }}>
-                  <Award size={18} color="var(--police-navy-900)" />
-                  <span style={{ fontSize: '0.82rem', fontWeight: 800, color: 'var(--police-navy-900)', textTransform: 'uppercase' }}>
-                    {isHindi ? 'प्रमाण पत्र पूर्वावलोकन (डेमो)' : 'Certificate Preview (Demo)'}
-                  </span>
-                </div>
-
-                <p style={{ fontSize: '0.8rem', color: 'var(--text-body)', lineHeight: 1.5, margin: '0 0 12px 0' }}>
-                  {isHindi
-                    ? 'यह केवल प्रदर्शन (डेमो) हेतु नमूना प्रमाण पत्र है। इस नमूने के लिए डाउनलोड विकल्प उपलब्ध नहीं है।'
-                    : 'This is a sample demo preview. Download is disabled for this sample.'}
-                </p>
-
+              /* DEMO PREVIEW MODE: Simple normal guidance */
+              <div className="gov-card" style={{ padding: '22px 18px', background: '#ffffff', border: '1px solid var(--border-subtle)', textAlign: 'center' }}>
                 <div style={{
-                  background: '#ffffff',
-                  padding: '12px',
-                  borderRadius: 'var(--radius-sm)',
-                  border: '1px solid var(--border-subtle)',
-                  fontSize: '0.78rem',
+                  width: '44px',
+                  height: '44px',
+                  borderRadius: '50%',
+                  background: 'var(--police-navy-50)',
                   color: 'var(--police-navy-900)',
-                  lineHeight: 1.5
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  margin: '0 auto 12px auto'
                 }}>
-                  <div style={{ fontWeight: 800, marginBottom: '6px', color: 'var(--crimson-700)', display: 'flex', alignItems: 'center', gap: '5px' }}>
-                    <Search size={14} /> {isHindi ? 'अपना सर्टिफिकेट डाउनलोड करें:' : 'Download Your Certificate:'}
-                  </div>
-                  <div>
-                    {isHindi
-                      ? 'ऊपर दिए गए सर्च बॉक्स में अपनी पंजीकरण संख्या (BIB) या पंजीकृत मोबाइल नंबर डालकर खोजें। सही रिकॉर्ड मिलने पर डाउनलोड बटन स्वतः चालू हो जाएंगे।'
-                      : 'Enter your Registration No. (BIB) or registered Mobile in the search box above. Once verified, download options will unlock automatically.'}
-                  </div>
+                  <Search size={20} />
                 </div>
+                <div style={{ fontSize: '0.92rem', fontWeight: 700, color: 'var(--police-navy-900)', marginBottom: '8px' }}>
+                  {isHindi ? 'सर्टिफिकेट डाउनलोड' : 'Download Certificate'}
+                </div>
+                <p style={{ fontSize: '0.84rem', color: '#64748b', margin: 0, lineHeight: 1.5 }}>
+                  {isHindi
+                    ? 'अपना सर्टिफिकेट डाउनलोड करने के लिए ऊपर रजिस्ट्रेशन नंबर या मोबाइल नंबर डालकर सर्च करें।'
+                    : 'Enter your Registration No. or Mobile number in the search box above to download your certificate.'}
+                </p>
               </div>
             )}
           </div>
