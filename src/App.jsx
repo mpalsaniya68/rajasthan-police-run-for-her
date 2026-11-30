@@ -99,8 +99,8 @@ export default function App() {
       const saved = localStorage.getItem('rpm_registrations');
       if (saved) {
         const parsed = JSON.parse(saved);
-        const madan = parsed.find(r => r.id === 'P-2fdfdd3a' || r.bibNumber === 'RJ-21K-1009' || (r.fullName && r.fullName.toLowerCase().includes('madan')));
-        const others = parsed.filter(r => r.id !== 'P-2fdfdd3a' && r.bibNumber !== 'RJ-21K-1009' && r.bibNumber !== 'RJ-21K-1017' && r.fullName?.toLowerCase() !== 'fgbdtyjhny');
+        const madan = parsed.find(r => r.id === 'P-2fdfdd3a' || r.bibNumber === 'RJ-21K-1009');
+        const others = parsed.filter(r => r.id !== 'P-2fdfdd3a' && r.bibNumber !== 'RJ-21K-1009');
         const madanClean = madan 
           ? { ...madan, fullName: 'Madan Palsaniya', email: 'madan.palsaniya@rajasthanpolice.gov.in' } 
           : INITIAL_REGISTRATIONS[0];

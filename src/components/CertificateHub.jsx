@@ -12,7 +12,7 @@ export function CertificateHub({ registrations = [] }) {
 
   // Permanently lock the Canonical Sample Certificate to Madan Palsaniya
   const madanRunner = registrations.find(
-    r => r.id === 'P-2fdfdd3a' || r.bibNumber === 'RJ-21K-1009' || (r.fullName && r.fullName.toLowerCase().includes('madan'))
+    r => r.id === 'P-2fdfdd3a' || r.bibNumber === 'RJ-21K-1009'
   ) || INITIAL_REGISTRATIONS[0];
 
   const [selectedRunner, setSelectedRunner] = useState(madanRunner);
