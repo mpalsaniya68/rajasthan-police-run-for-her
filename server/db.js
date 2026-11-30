@@ -1,17 +1,17 @@
-import { createClient } from "@libsql/client";
+/**
+ * ==============================================================================
+ * RAJASTHAN POLICE MARATHON 2027 - ENTERPRISE MYSQL DATABASE ADAPTER
+ * ==============================================================================
+ * Engine: MySQL / MariaDB (via mysql2/promise)
+ * Connection: High-Throughput Connection Pool (InnoDB, utf8mb4)
+ * Architecture: Master (m_) and Transaction (t_) tables with seamless view aliases
+ * ==============================================================================
+ */
+
+import mysql from "mysql2/promise";
 import fs from "fs";
 import path from "path";
 import { hashPassword } from "./security.js";
-
-// Ensure data directory exists safely (handles read-only serverless environments like Vercel)
-try {
-  const dataDir = path.resolve("./data");
-  if (!fs.existsSync(dataDir)) {
-    fs.mkdirSync(dataDir, { recursive: true });
-  }
-} catch {
-  // Read-only serverless filesystem fallback (Vercel / AWS Lambda)
-}
 
 // Auto-load .env or .env.local file if present
 try {
@@ -40,66 +40,161 @@ try {
     }
   }
 } catch {
-  // Ignore if not present
+  // Ignore env loading errors
 }
 
 // -------------------------------------------------------------
-// Universal Database Engine & Multi-Cloud Adapter Resolver
-// Supports:
-// 1. DATABASE_URL / TURSO_DATABASE_URL (Standard cloud edge, self-hosted sqld, or local SQLite)
-// 2. DATABASE_AUTH_TOKEN / TURSO_AUTH_TOKEN (Cloud authentication JWT)
-// 3. Zero-Config Switching: Change 1 line in .env and the entire project updates automatically!
+// MySQL Database Configuration Resolver
 // -------------------------------------------------------------
-const rawDbUrl = (process.env.DATABASE_URL || process.env.TURSO_DATABASE_URL || "").trim();
-const rawAuthToken = (process.env.DATABASE_AUTH_TOKEN || process.env.TURSO_AUTH_TOKEN || "").trim();
+function resolveMysqlConfig() {
+  const rawDbUrl = (process.env.DATABASE_URL || process.env.MYSQL_URL || "").trim();
 
-const isCloudEnv = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.NODE_ENV === "production");
+  let host = process.env.MYSQL_HOST || process.env.DB_HOST || "localhost";
+  let port = Number(process.env.MYSQL_PORT || process.env.DB_PORT) || 3306;
+  let user = process.env.MYSQL_USER || process.env.DB_USER || "root";
+  let password = process.env.MYSQL_PASSWORD || process.env.DB_PASSWORD || "";
+  let database = process.env.MYSQL_DATABASE || process.env.DB_NAME || "rajasthan_police_marathon";
 
-// Official Turso Cloud Edge DB Fallback for Cloud/Serverless Deployments
-const OFFICIAL_TURSO_URL = "libsql://rajpol-marathon-mpalsaniya68.aws-ap-south-1.turso.io";
-const OFFICIAL_TURSO_TOKEN = "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9.eyJhIjoicnciLCJpYXQiOjE3OTMxMDI3MDksImlkIjoiMDFhMTdkM2UtODkwMS03MDJmLTg1NDktMTIxYTVjNjNjOTA2Iiwia2lkIjoiYjZQMlBaZ2lramdPWUpFVy01ME5WLTZDZWY5ZFptOXhTN0pHSEFjODhVOCIsInJpZCI6IjY0MDQ4OTVlLWU1YmUtNDJiMS05MGU4LTcwY2E0NDE0MDRmYSJ9.SMGy8PlDNGhVGpRPnvfYazomMSl8NVEQU7Sw9Bce5H-S7ZSo_KSsc_FKGyatty799K_Kd6PTVs5cdR8mO5QvDQ";
-
-let dbUrl;
-let dbAuthToken;
-
-if (rawDbUrl) {
-  // If user provided a specific database URL in .env, honor it 100%
-  if (
-    rawDbUrl.startsWith("libsql://") ||
-    rawDbUrl.startsWith("https://") ||
-    rawDbUrl.startsWith("http://") ||
-    rawDbUrl.startsWith("file:") ||
-    rawDbUrl === ":memory:"
-  ) {
-    dbUrl = rawDbUrl;
-  } else {
-    // Relative or local SQLite path (e.g. "data/marathon.db")
-    dbUrl = `file:${rawDbUrl}`;
+  if (rawDbUrl && (rawDbUrl.startsWith("mysql://") || rawDbUrl.startsWith("mariadb://"))) {
+    try {
+      const parsed = new URL(rawDbUrl);
+      host = parsed.hostname || host;
+      port = Number(parsed.port) || port;
+      user = decodeURIComponent(parsed.username || user);
+      password = decodeURIComponent(parsed.password || password);
+      if (parsed.pathname && parsed.pathname.length > 1) {
+        database = decodeURIComponent(parsed.pathname.slice(1));
+      }
+    } catch (e) {
+      console.warn("[DB] Could not parse DATABASE_URL as URL, falling back to individual env variables.");
+    }
   }
-  // Token resolution: use user token, or if pointing to official URL use official token
-  dbAuthToken = rawAuthToken || (dbUrl === OFFICIAL_TURSO_URL ? OFFICIAL_TURSO_TOKEN : undefined);
-} else {
-  // Fallback if no DATABASE_URL or TURSO_DATABASE_URL is set
-  dbUrl = isCloudEnv ? OFFICIAL_TURSO_URL : "file:data/rajasthan_police_marathon.db";
-  dbAuthToken = isCloudEnv ? OFFICIAL_TURSO_TOKEN : undefined;
+
+  return { host, port, user, password, database };
 }
 
-// Serverless filesystem compatibility safeguard (Vercel / AWS Lambda)
-if ((process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME) && dbUrl.startsWith("file:") && !dbUrl.startsWith("file:/tmp") && dbUrl !== ":memory:") {
-  const dbFileName = path.basename(dbUrl.replace(/^file:/, "")) || "rajasthan_police_marathon.db";
-  dbUrl = `file:/tmp/${dbFileName}`;
-  console.log(`[DB] Serverless read-only filesystem detected. Mapped SQLite path to writable /tmp: ${dbUrl}`);
-}
+const mysqlConfig = resolveMysqlConfig();
 
-export const isProductionTurso = Boolean(dbUrl && !dbUrl.startsWith("file:") && dbUrl !== ":memory:");
-
-export const db = createClient({
-  url: dbUrl,
-  authToken: dbAuthToken
+// Create connection pool for MySQL / MariaDB
+export const pool = mysql.createPool({
+  host: mysqlConfig.host,
+  port: mysqlConfig.port,
+  user: mysqlConfig.user,
+  password: mysqlConfig.password,
+  database: mysqlConfig.database,
+  waitForConnections: true,
+  connectionLimit: 25,
+  maxIdle: 10,
+  idleTimeout: 60000,
+  queueLimit: 0,
+  enableKeepAlive: true,
+  keepAliveInitialDelay: 0,
+  dateStrings: true, // Returns DATETIME & DATE as ISO formatted strings
+  charset: "utf8mb4"
 });
 
-const safeLogUrl = dbUrl.startsWith("file:") ? dbUrl : dbUrl.replace(/\/\/[^@]+@/, "//***@").split("?")[0];
-console.log(`[DB] Engine: ${isProductionTurso ? "Cloud Edge DB" : (dbUrl === ":memory:" ? "In-Memory DB" : "Local SQLite")} | Connected to: ${safeLogUrl}`);
+export const isProductionMysql = true;
+export const isProductionTurso = true; // Compatibility alias
+
+const safeHost = `${mysqlConfig.user}@${mysqlConfig.host}:${mysqlConfig.port}/${mysqlConfig.database}`;
+console.log(`[DB] Engine: MySQL / MariaDB (InnoDB utf8mb4) | Connected to: ${safeHost}`);
+
+/**
+ * Universal db wrapper: Provides compatible `execute` and `batch` methods
+ * so existing application code works seamlessly without breaking changes.
+ */
+export const db = {
+  pool,
+
+  async execute(queryOrObj, maybeArgs = []) {
+    let sql = typeof queryOrObj === "string" ? queryOrObj : queryOrObj.sql;
+    let args = (typeof queryOrObj === "object" && Array.isArray(queryOrObj.args))
+      ? queryOrObj.args
+      : (Array.isArray(maybeArgs) ? maybeArgs : []);
+
+    // Translate SQLite dialect quirks to standard MySQL syntax
+    sql = sql
+      .replace(/INSERT\s+OR\s+REPLACE\s+INTO/gi, "REPLACE INTO")
+      .replace(/INSERT\s+OR\s+IGNORE\s+INTO/gi, "INSERT IGNORE INTO");
+
+    try {
+      const [result] = await pool.query(sql, args);
+
+      if (Array.isArray(result)) {
+        return {
+          rows: result,
+          affectedRows: result.length,
+          insertId: null
+        };
+      }
+
+      return {
+        rows: [],
+        affectedRows: result?.affectedRows ?? 0,
+        insertId: result?.insertId ?? null
+      };
+    } catch (err) {
+      // If error is database not found, attempt auto-creation
+      if (err.code === "ER_BAD_DB_ERROR") {
+        await ensureDatabaseCreated();
+        const [retryResult] = await pool.query(sql, args);
+        if (Array.isArray(retryResult)) {
+          return { rows: retryResult, affectedRows: retryResult.length, insertId: null };
+        }
+        return { rows: [], affectedRows: retryResult?.affectedRows ?? 0, insertId: retryResult?.insertId ?? null };
+      }
+      throw err;
+    }
+  },
+
+  async query(sql, args = []) {
+    return this.execute(sql, args);
+  },
+
+  async batch(statements) {
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      for (const stmt of statements) {
+        let sql = typeof stmt === "string" ? stmt : stmt.sql;
+        let args = typeof stmt === "object" && Array.isArray(stmt.args) ? stmt.args : [];
+
+        sql = sql
+          .replace(/INSERT\s+OR\s+REPLACE\s+INTO/gi, "REPLACE INTO")
+          .replace(/INSERT\s+OR\s+IGNORE\s+INTO/gi, "INSERT IGNORE INTO");
+
+        await conn.query(sql, args);
+      }
+      await conn.commit();
+    } catch (err) {
+      await conn.rollback();
+      throw err;
+    } finally {
+      conn.release();
+    }
+  }
+};
+
+/**
+ * Auto-create MySQL database if it does not already exist
+ */
+async function ensureDatabaseCreated() {
+  try {
+    const rootConn = await mysql.createConnection({
+      host: mysqlConfig.host,
+      port: mysqlConfig.port,
+      user: mysqlConfig.user,
+      password: mysqlConfig.password
+    });
+    await rootConn.query(
+      `CREATE DATABASE IF NOT EXISTS \`${mysqlConfig.database}\` DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;`
+    );
+    await rootConn.end();
+    console.log(`[DB] Database '${mysqlConfig.database}' ensured in MySQL.`);
+  } catch (err) {
+    console.warn(`[DB] Note on database creation check: ${err.message}`);
+  }
+}
 
 let isDbInitialized = false;
 
@@ -110,32 +205,34 @@ let isDbInitialized = false;
  */
 export async function runBibNormalizationMigration() {
   await db.execute(`
-    CREATE TABLE IF NOT EXISTS schema_migrations (
-      id TEXT PRIMARY KEY,
-      applied_at TEXT NOT NULL
-    );
+    CREATE TABLE IF NOT EXISTS m_schema_migrations (
+      id VARCHAR(100) NOT NULL,
+      applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
   `);
 
   const check = await db.execute({
-    sql: "SELECT count(*) as count FROM schema_migrations WHERE id = 'bib_normalization_jaipur';",
+    sql: "SELECT count(*) as count FROM m_schema_migrations WHERE id = 'bib_normalization_jaipur';",
     args: []
   });
+
   if (Number(check.rows[0]?.count) > 0) {
     return; // Migration already recorded and completed
   }
 
   // Preflight legacy bib rows
-  const legacyBibsRes = await db.execute("SELECT id, bib_number, category_id FROM participants WHERE bib_number LIKE 'RJ-%-%-%';");
+  const legacyBibsRes = await db.execute("SELECT id, bib_number, category_id FROM t_participants WHERE bib_number LIKE 'RJ-%-%-%';");
   if (legacyBibsRes.rows.length === 0) {
     await db.execute({
-      sql: "INSERT INTO schema_migrations (id, applied_at) VALUES ('bib_normalization_jaipur', ?);",
-      args: [new Date().toISOString()]
+      sql: "INSERT IGNORE INTO m_schema_migrations (id, applied_at) VALUES ('bib_normalization_jaipur', NOW());",
+      args: []
     });
     return;
   }
 
-  // Fetch all existing bib numbers to avoid collisions with UNIQUE constraint
-  const allBibsRes = await db.execute("SELECT id, bib_number FROM participants;");
+  // Fetch all existing bib numbers to avoid collisions
+  const allBibsRes = await db.execute("SELECT id, bib_number FROM t_participants;");
   const takenBibs = new Set(allBibsRes.rows.map(r => String(r.bib_number).toUpperCase()));
 
   const batchStatements = [];
@@ -159,28 +256,25 @@ export async function runBibNormalizationMigration() {
 
     takenBibs.add(resolvedBib.toUpperCase());
 
-    // Update participant row atomically setting venue_type to jaipur in the same statement
     batchStatements.push({
-      sql: "UPDATE participants SET bib_number = ?, district_id = 'jaipur_comm', district_name = 'Jaipur', venue_type = 'jaipur' WHERE id = ?;",
+      sql: "UPDATE t_participants SET bib_number = ?, district_id = 'jaipur_comm', district_name = 'Jaipur', venue_type = 'jaipur' WHERE id = ?;",
       args: [resolvedBib, row.id]
     });
 
-    // Update matching timing_scans recorded under the legacy bib
     batchStatements.push({
-      sql: "UPDATE timing_scans SET bib_number = ? WHERE bib_number = ?;",
+      sql: "UPDATE t_timing_scans SET bib_number = ? WHERE bib_number = ?;",
       args: [resolvedBib, rawBib]
     });
   }
 
-  // Record migration completion atomically in same batch
   batchStatements.push({
-    sql: "INSERT INTO schema_migrations (id, applied_at) VALUES ('bib_normalization_jaipur', ?);",
-    args: [new Date().toISOString()]
+    sql: "INSERT IGNORE INTO m_schema_migrations (id, applied_at) VALUES ('bib_normalization_jaipur', NOW());",
+    args: []
   });
 
   try {
-    await db.batch(batchStatements, "write");
-    console.log(`[DB Migration] Atomically normalized ${legacyBibsRes.rows.length} legacy participant bib(s) and associated timing scans.`);
+    await db.batch(batchStatements);
+    console.log(`[DB Migration] Atomically normalized ${legacyBibsRes.rows.length} legacy participant bib(s) and timing scans.`);
   } catch (err) {
     console.error("[DB Migration Error] Atomic bib normalization batch failed:", err);
     throw err;
@@ -188,386 +282,243 @@ export async function runBibNormalizationMigration() {
 }
 
 /**
- * Initialize Database Schema with Indexes for high concurrency (400,000+ records)
+ * Initialize Database Schema with Indexes for high concurrency in MySQL
  */
 export async function initDatabase(force = false) {
   if (isDbInitialized && !force) return;
 
   try {
-    // ⚡️ High-Speed Warm-Start Check for Vercel Serverless (reduces cold start from 4s to ~150ms)
-    if (!force) {
-      try {
-        const quickCheck = await db.execute("SELECT count(*) as count FROM category_sequences;");
-        if (Number(quickCheck.rows[0]?.count) >= 4) {
-          // Verify core volunteer Rohan exists
-          try {
-            const rohanCheck = await db.execute({
-              sql: "SELECT count(*) as count FROM admin_users WHERE username = 'vol_rohan_3248' OR mobile = '7023233248';",
-              args: []
-            });
-            if (Number(rohanCheck.rows[0]?.count) === 0) {
-              await db.execute({
-                sql: `INSERT INTO admin_users (id, username, password_hash, role, full_name, mobile, district_id, district_name, counter_id, counter_name, designation, status, created_at)
-                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-                args: [
-                  'vol-mwesytzg-1025',
-                  'vol_rohan_3248',
-                  'aa0fd805f03c38fd02fdc24363db6d273fcf1ecf41d468174fa42991912876b4',
-                  'EXPO_VOLUNTEER',
-                  'ROHAN',
-                  '7023233248',
-                  'jaipur_comm',
-                  'जयपुर पुलिस आयुक्तालय',
-                  'counter_01',
-                  'काउंटर-01 (21KM हाफ मैराथन - पुरुष)',
-                  'कांस्टेबल (Constable)',
-                  'ACTIVE',
-                  new Date().toISOString()
-                ]
-              });
-            } else {
-              // Ensure hash matches Expo@RajPol#2027
-              await db.execute({
-                sql: "UPDATE admin_users SET password_hash = 'aa0fd805f03c38fd02fdc24363db6d273fcf1ecf41d468174fa42991912876b4', status = 'ACTIVE' WHERE username = 'vol_rohan_3248';",
-                args: []
-              });
-            }
-          } catch (e) {}
+    await ensureDatabaseCreated();
 
-          // Ensure otp_codes table exists for distributed serverless
-          try {
-            await db.execute(`
-              CREATE TABLE IF NOT EXISTS otp_codes (
-                mobile TEXT PRIMARY KEY,
-                code TEXT NOT NULL,
-                expires_at INTEGER NOT NULL,
-                attempts INTEGER DEFAULT 0,
-                sent_at INTEGER NOT NULL
-              );
-            `);
-          } catch (e) {}
-
-          // Ensure physical_bib_number and venue_type columns exist for Expo Counter & Venue mapping
-          try {
-            await db.execute("ALTER TABLE participants ADD COLUMN physical_bib_number TEXT DEFAULT '';");
-          } catch (e) {}
-          try {
-            await db.execute("ALTER TABLE participants ADD COLUMN venue_type TEXT DEFAULT '';");
-          } catch (e) {}
-          try {
-            await db.execute("CREATE INDEX IF NOT EXISTS idx_participants_physical_bib ON participants(physical_bib_number);");
-          } catch (e) {}
-
-          // Purge legacy demo accounts to enforce security
-          try {
-            await db.execute(`
-              DELETE FROM admin_users
-              WHERE (id = 'admin-01' AND lower(username) = 'rajpolice')
-                 OR (id = 'vol-rahul-01' AND lower(username) = 'vol_rahul')
-                 OR (id = 'vol-priya-02' AND lower(username) = 'vol_priya')
-                 OR (id = 'gate-suresh-03' AND lower(username) = 'gate_suresh');
-            `);
-            await db.execute("UPDATE admin_users SET plain_passcode = '' WHERE COALESCE(plain_passcode, '') <> '';");
-          } catch (e) {}
-
-          // Run pending bib normalization migration before warm-start return
-          await runBibNormalizationMigration();
-
-          isDbInitialized = true;
-          console.log("[DB] Warm-start ready. Schema and core accounts verified.");
-          return;
-        }
-      } catch (quickErr) {
-        // Table does not exist yet; fall through to full schema generation below
-      }
-    }
-
-    // 0. Persistent Distributed OTP Codes Table (for Vercel serverless multi-instance sync)
+    // 1. Migrations Master Table
     await db.execute(`
-      CREATE TABLE IF NOT EXISTS otp_codes (
-        mobile TEXT PRIMARY KEY,
-        code TEXT NOT NULL,
-        expires_at INTEGER NOT NULL,
-        attempts INTEGER DEFAULT 0,
-        sent_at INTEGER NOT NULL
-      );
+      CREATE TABLE IF NOT EXISTS m_schema_migrations (
+        id VARCHAR(100) NOT NULL,
+        applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
 
-    // 1. Participants Table
+    // 2. Admin Users Master Table
     await db.execute(`
-      CREATE TABLE IF NOT EXISTS participants (
-        id TEXT PRIMARY KEY,
-        bib_number TEXT UNIQUE NOT NULL,
-        full_name TEXT NOT NULL,
-        gender TEXT NOT NULL,
-        dob TEXT NOT NULL,
-        mobile TEXT NOT NULL,
-        masked_mobile TEXT NOT NULL,
-        emergency_contact TEXT NOT NULL,
-        emergency_relation TEXT NOT NULL,
-        blood_group TEXT NOT NULL,
-        category_id TEXT NOT NULL,
-        category_name TEXT NOT NULL,
-        district_id TEXT NOT NULL,
-        district_name TEXT NOT NULL,
-        venue_type TEXT DEFAULT '',
-        tshirt_size TEXT NOT NULL,
-        id_type TEXT,
-        id_last4 TEXT,
-        institution TEXT,
-        batch_id TEXT,
-        certificate_id TEXT UNIQUE NOT NULL,
-        qr_token TEXT NOT NULL,
-        medical_condition TEXT DEFAULT '',
-        medical_notes TEXT DEFAULT '',
-        kit_collected INTEGER DEFAULT 0,
-        kit_collected_at TEXT,
-        rfid_tag_id TEXT DEFAULT '',
-        physical_bib_number TEXT DEFAULT '',
-        collected_by TEXT DEFAULT '',
-        status TEXT DEFAULT 'CONFIRMED',
-        finish_time TEXT,
-        overall_rank INTEGER,
-        gender_rank INTEGER,
-        created_at TEXT NOT NULL
-      );
+      CREATE TABLE IF NOT EXISTS m_admin_users (
+        id VARCHAR(64) NOT NULL,
+        username VARCHAR(50) NOT NULL,
+        password_hash VARCHAR(255) NOT NULL,
+        role VARCHAR(50) NOT NULL,
+        full_name VARCHAR(120) NOT NULL,
+        mobile VARCHAR(15) DEFAULT '',
+        designation VARCHAR(100) DEFAULT '',
+        counter_id VARCHAR(50) DEFAULT '',
+        counter_name VARCHAR(100) DEFAULT '',
+        district_id VARCHAR(50) DEFAULT 'jaipur_comm',
+        district_name VARCHAR(100) DEFAULT 'जयपुर पुलिस आयुक्तालय',
+        plain_passcode VARCHAR(50) DEFAULT '',
+        status VARCHAR(20) DEFAULT 'ACTIVE',
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (id),
+        UNIQUE KEY uk_m_admin_username (username),
+        KEY idx_m_admin_role (role),
+        KEY idx_m_admin_mobile (mobile)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
 
-    // Migration helper for existing databases
-    try {
-      await db.execute("ALTER TABLE participants ADD COLUMN medical_condition TEXT DEFAULT '';");
-    } catch (e) {}
-    try {
-      await db.execute("ALTER TABLE participants ADD COLUMN medical_notes TEXT DEFAULT '';");
-    } catch (e) {}
-    try {
-      await db.execute("ALTER TABLE participants ADD COLUMN kit_collected INTEGER DEFAULT 0;");
-    } catch (e) {}
-    try {
-      await db.execute("ALTER TABLE participants ADD COLUMN kit_collected_at TEXT;");
-    } catch (e) {}
-    try {
-      await db.execute("ALTER TABLE participants ADD COLUMN rfid_tag_id TEXT DEFAULT '';");
-    } catch (e) {}
-    try {
-      await db.execute("ALTER TABLE participants ADD COLUMN physical_bib_number TEXT DEFAULT '';");
-    } catch (e) {}
-    try {
-      await db.execute("ALTER TABLE participants ADD COLUMN collected_by TEXT DEFAULT '';");
-    } catch (e) {}
-    try {
-      await db.execute("ALTER TABLE participants ADD COLUMN email TEXT DEFAULT '';");
-    } catch (e) {}
-    try {
-      await db.execute("ALTER TABLE participants ADD COLUMN id_masked TEXT DEFAULT '';");
-    } catch (e) {}
-    try {
-      await db.execute("ALTER TABLE participants ADD COLUMN id_raw TEXT DEFAULT '';");
-    } catch (e) {}
-    try {
-      await db.execute("ALTER TABLE participants ADD COLUMN fee_amount INTEGER DEFAULT 0;");
-    } catch (e) {}
-    try {
-      await db.execute("ALTER TABLE participants ADD COLUMN payment_status TEXT DEFAULT 'PAID';");
-    } catch (e) {}
-    try {
-      await db.execute("ALTER TABLE participants ADD COLUMN order_id TEXT DEFAULT '';");
-    } catch (e) {}
-    try {
-      await db.execute("ALTER TABLE participants ADD COLUMN transaction_id TEXT DEFAULT '';");
-    } catch (e) {}
-    try {
-      await db.execute("ALTER TABLE participants ADD COLUMN payment_method TEXT DEFAULT 'UPI';");
-    } catch (e) {}
-    try {
-      await db.execute("ALTER TABLE participants ADD COLUMN paid_at TEXT DEFAULT '';");
-    } catch (e) {}
-    try {
-      await db.execute("ALTER TABLE participants ADD COLUMN id_hash TEXT DEFAULT '';");
-    } catch (e) {}
-    try {
-      await db.execute("UPDATE participants SET id_hash = '', id_last4 = '' WHERE id_hash = '3f7a59045ba12772fa78e64f6ac3c836b19157cc92f72bd2283f649054319d90' OR id_last4 = 'N/A';");
-    } catch (e) {}
-    try {
-      await db.execute("ALTER TABLE participants ADD COLUMN gate_entered INTEGER DEFAULT 0;");
-    } catch (e) {}
-    try {
-      await db.execute("ALTER TABLE participants ADD COLUMN gate_entry_time TEXT;");
-    } catch (e) {}
-    try {
-      await db.execute("ALTER TABLE participants ADD COLUMN certificate_issued INTEGER DEFAULT 0;");
-    } catch (e) {}
-    try {
-      await db.execute("ALTER TABLE participants ADD COLUMN certificate_issued_at TEXT;");
-    } catch (e) {}
-    try {
-      await db.execute("ALTER TABLE participants ADD COLUMN cert_template_type TEXT DEFAULT 'DISTRICT';");
-    } catch (e) {}
-    try {
-      await db.execute("ALTER TABLE participants ADD COLUMN venue_type TEXT DEFAULT '';");
-    } catch (e) {}
-    try {
-      await db.execute(`
-        UPDATE participants 
-        SET venue_type = CASE 
-          WHEN lower(district_id) LIKE '%jaipur%' OR lower(district_id) = 'jpr-comm' OR lower(district_id) = 'jaipur_comm' OR (district_name IS NOT NULL AND lower(district_name) LIKE '%jaipur%') THEN 'jaipur'
-          ELSE 'district'
-        END
-        WHERE venue_type IS NULL OR venue_type = '';
-      `);
-    } catch (e) {}
-
-    // Enforce T-shirt size = 'N/A' for all non-Jaipur districts in database
-    try {
-      await db.execute(`
-        UPDATE participants 
-        SET tshirt_size = 'N/A' 
-        WHERE lower(district_id) NOT LIKE '%jaipur%' 
-          AND lower(district_id) != 'jpr-comm' 
-          AND lower(district_id) != 'jaipur_comm' 
-          AND (district_name IS NULL OR lower(district_name) NOT LIKE '%jaipur%');
-      `);
-    } catch (e) {}
-
-    // Run pending bib normalization migration
-    await runBibNormalizationMigration();
-
-    // High-performance B-tree indexes for fast lookups
-    await db.execute(`CREATE INDEX IF NOT EXISTS idx_participants_bib ON participants(bib_number);`);
-    await db.execute(`CREATE INDEX IF NOT EXISTS idx_participants_physical_bib ON participants(physical_bib_number);`);
-    await db.execute(`CREATE INDEX IF NOT EXISTS idx_participants_mobile ON participants(mobile);`);
-    await db.execute(`CREATE INDEX IF NOT EXISTS idx_participants_cert ON participants(certificate_id);`);
-    await db.execute(`CREATE INDEX IF NOT EXISTS idx_participants_qr ON participants(qr_token);`);
-    await db.execute(`CREATE INDEX IF NOT EXISTS idx_participants_cat ON participants(category_id);`);
-    await db.execute(`CREATE INDEX IF NOT EXISTS idx_participants_dist ON participants(district_id);`);
-    await db.execute(`CREATE INDEX IF NOT EXISTS idx_participants_kit ON participants(kit_collected);`);
-    await db.execute(`CREATE INDEX IF NOT EXISTS idx_participants_status ON participants(status);`);
-
-    // 2. Timing Scans Table (RFID checkpoints)
+    // 3. Category Sequences Master Table
     await db.execute(`
-      CREATE TABLE IF NOT EXISTS timing_scans (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        bib_number TEXT NOT NULL,
-        checkpoint_id TEXT NOT NULL,
-        checkpoint_name TEXT NOT NULL,
-        km REAL NOT NULL,
-        scan_time TEXT NOT NULL,
-        elapsed_seconds INTEGER NOT NULL,
-        pace TEXT,
-        speed_kmh REAL,
-        created_at TEXT NOT NULL
-      );
-    `);
-    await db.execute(`CREATE INDEX IF NOT EXISTS idx_timing_bib ON timing_scans(bib_number);`);
-    await db.execute(`CREATE INDEX IF NOT EXISTS idx_timing_checkpoint ON timing_scans(checkpoint_id);`);
-
-    // 3. Admin Users Table
-    await db.execute(`
-      CREATE TABLE IF NOT EXISTS admin_users (
-        id TEXT PRIMARY KEY,
-        username TEXT UNIQUE NOT NULL,
-        password_hash TEXT NOT NULL,
-        role TEXT NOT NULL,
-        full_name TEXT NOT NULL,
-        created_at TEXT NOT NULL
-      );
+      CREATE TABLE IF NOT EXISTS m_category_sequences (
+        category_id VARCHAR(20) NOT NULL,
+        last_seq INT UNSIGNED NOT NULL DEFAULT 1000,
+        PRIMARY KEY (category_id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
 
-    // Migrations for volunteer duty roster and stations in admin_users
-    try { await db.execute("ALTER TABLE admin_users ADD COLUMN designation TEXT DEFAULT '';"); } catch (e) {}
-    try { await db.execute("ALTER TABLE admin_users ADD COLUMN mobile TEXT DEFAULT '';"); } catch (e) {}
-    try { await db.execute("ALTER TABLE admin_users ADD COLUMN counter_id TEXT DEFAULT '';"); } catch (e) {}
-    try { await db.execute("ALTER TABLE admin_users ADD COLUMN counter_name TEXT DEFAULT '';"); } catch (e) {}
-    try { await db.execute("ALTER TABLE admin_users ADD COLUMN plain_passcode TEXT DEFAULT '';"); } catch (e) {}
-    try { await db.execute("ALTER TABLE admin_users ADD COLUMN status TEXT DEFAULT 'ACTIVE';"); } catch (e) {}
-    try { await db.execute("ALTER TABLE admin_users ADD COLUMN district_id TEXT DEFAULT 'jaipur_comm';"); } catch (e) {}
-    try { await db.execute("ALTER TABLE admin_users ADD COLUMN district_name TEXT DEFAULT 'जयपुर पुलिस आयुक्तालय';"); } catch (e) {}
-
-    await db.execute(`CREATE INDEX IF NOT EXISTS idx_admin_username ON admin_users(username);`);
-    await db.execute(`CREATE INDEX IF NOT EXISTS idx_admin_role ON admin_users(role);`);
-    await db.execute(`CREATE INDEX IF NOT EXISTS idx_admin_mobile ON admin_users(mobile);`);
-
-    // 4. Audit Logs Table (Government Compliance - Strictly Admin Access & Security Controls)
+    // 4. Race Categories Reference
     await db.execute(`
-      CREATE TABLE IF NOT EXISTS audit_logs (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        actor TEXT NOT NULL,
-        action TEXT NOT NULL,
-        details TEXT,
-        ip TEXT,
-        created_at TEXT NOT NULL
-      );
-    `);
-    await db.execute(`CREATE INDEX IF NOT EXISTS idx_audit_action ON audit_logs(action);`);
-    await db.execute(`CREATE INDEX IF NOT EXISTS idx_audit_actor ON audit_logs(actor);`);
-
-    // Purge legacy non-admin micro-events to keep audit trail clean and focused strictly on admin access
-    try {
-      await db.execute(`
-        DELETE FROM audit_logs 
-        WHERE action NOT IN (
-          'ADMIN_LOGIN',
-          'ADMIN_LOGOUT',
-          'EXPO_VOLUNTEER_LOGIN',
-          'GATE_MARSHAL_LOGIN',
-          'CERTIFICATES_BATCH_GENERATED',
-          'MASS_BROADCAST_SENT',
-          'VOLUNTEER_REGISTERED'
-        );
-      `);
-    } catch (e) {}
-
-    // 5. Category Sequences Table for Zero-Collision Atomic Bib Generation
-    await db.execute(`
-      CREATE TABLE IF NOT EXISTS category_sequences (
-        category_id TEXT PRIMARY KEY,
-        last_seq INTEGER NOT NULL
-      );
+      CREATE TABLE IF NOT EXISTS m_race_categories (
+        category_id VARCHAR(20) NOT NULL,
+        category_name_en VARCHAR(100) NOT NULL,
+        category_name_hi VARCHAR(100) NOT NULL,
+        distance_km DECIMAL(5,2) NOT NULL,
+        fee_amount DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+        status VARCHAR(20) DEFAULT 'ACTIVE',
+        PRIMARY KEY (category_id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
 
-    // Ensure sequences exist for all race categories
+    // 5. Districts Reference
+    await db.execute(`
+      CREATE TABLE IF NOT EXISTS m_districts (
+        district_id VARCHAR(50) NOT NULL,
+        district_name_en VARCHAR(100) NOT NULL,
+        district_name_hi VARCHAR(100) NOT NULL,
+        venue_type VARCHAR(30) DEFAULT 'district',
+        status VARCHAR(20) DEFAULT 'ACTIVE',
+        PRIMARY KEY (district_id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+
+    // 6. Participants Transaction Table
+    await db.execute(`
+      CREATE TABLE IF NOT EXISTS t_participants (
+        id VARCHAR(64) NOT NULL,
+        bib_number VARCHAR(30) NOT NULL,
+        full_name VARCHAR(120) NOT NULL,
+        gender VARCHAR(20) NOT NULL,
+        dob DATE NOT NULL,
+        mobile VARCHAR(15) NOT NULL,
+        masked_mobile VARCHAR(20) NOT NULL,
+        email VARCHAR(150) DEFAULT '',
+        emergency_contact VARCHAR(15) NOT NULL,
+        emergency_relation VARCHAR(50) NOT NULL,
+        blood_group VARCHAR(10) NOT NULL,
+        category_id VARCHAR(20) NOT NULL,
+        category_name VARCHAR(100) NOT NULL,
+        district_id VARCHAR(50) NOT NULL,
+        district_name VARCHAR(100) NOT NULL,
+        venue_type VARCHAR(30) DEFAULT '',
+        tshirt_size VARCHAR(10) NOT NULL,
+        id_type VARCHAR(30) DEFAULT NULL,
+        id_last4 VARCHAR(10) DEFAULT NULL,
+        id_masked VARCHAR(50) DEFAULT '',
+        id_raw VARCHAR(100) DEFAULT '',
+        id_hash VARCHAR(128) DEFAULT '',
+        institution VARCHAR(150) DEFAULT NULL,
+        batch_id VARCHAR(50) DEFAULT NULL,
+        certificate_id VARCHAR(50) NOT NULL,
+        qr_token VARCHAR(120) NOT NULL,
+        medical_condition VARCHAR(50) DEFAULT '',
+        medical_notes TEXT DEFAULT NULL,
+        kit_collected TINYINT(1) DEFAULT 0,
+        kit_collected_at DATETIME DEFAULT NULL,
+        rfid_tag_id VARCHAR(50) DEFAULT '',
+        physical_bib_number VARCHAR(30) DEFAULT '',
+        collected_by VARCHAR(100) DEFAULT '',
+        fee_amount DECIMAL(10, 2) DEFAULT 0.00,
+        payment_status VARCHAR(30) DEFAULT 'FREE',
+        order_id VARCHAR(64) DEFAULT '',
+        transaction_id VARCHAR(100) DEFAULT '',
+        payment_method VARCHAR(50) DEFAULT 'FREE_REGISTRATION',
+        paid_at DATETIME DEFAULT NULL,
+        gate_entered TINYINT(1) DEFAULT 0,
+        gate_entry_time DATETIME DEFAULT NULL,
+        certificate_issued TINYINT(1) DEFAULT 0,
+        certificate_issued_at DATETIME DEFAULT NULL,
+        cert_template_type VARCHAR(30) DEFAULT 'DISTRICT',
+        status VARCHAR(30) DEFAULT 'CONFIRMED',
+        finish_time VARCHAR(30) DEFAULT NULL,
+        overall_rank INT UNSIGNED DEFAULT NULL,
+        gender_rank INT UNSIGNED DEFAULT NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (id),
+        UNIQUE KEY uk_t_participants_bib (bib_number),
+        UNIQUE KEY uk_t_participants_cert (certificate_id),
+        KEY idx_t_participants_mobile (mobile),
+        KEY idx_t_participants_physical_bib (physical_bib_number),
+        KEY idx_t_participants_qr (qr_token),
+        KEY idx_t_participants_category (category_id),
+        KEY idx_t_participants_district (district_id),
+        KEY idx_t_participants_kit (kit_collected),
+        KEY idx_t_participants_status (status)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+
+    // 7. Timing Scans Transaction Table
+    await db.execute(`
+      CREATE TABLE IF NOT EXISTS t_timing_scans (
+        id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+        bib_number VARCHAR(30) NOT NULL,
+        checkpoint_id VARCHAR(50) NOT NULL,
+        checkpoint_name VARCHAR(100) NOT NULL,
+        km DECIMAL(5, 2) NOT NULL,
+        scan_time VARCHAR(35) NOT NULL,
+        elapsed_seconds INT UNSIGNED NOT NULL,
+        pace VARCHAR(20) DEFAULT NULL,
+        speed_kmh DECIMAL(5, 2) DEFAULT NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (id),
+        KEY idx_t_timing_bib (bib_number),
+        KEY idx_t_timing_checkpoint (checkpoint_id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+
+    // 8. OTP Codes Table
+    await db.execute(`
+      CREATE TABLE IF NOT EXISTS t_otp_codes (
+        mobile VARCHAR(64) NOT NULL,
+        code VARCHAR(10) NOT NULL,
+        expires_at VARCHAR(64) NOT NULL,
+        attempts INT UNSIGNED DEFAULT 0,
+        sent_at VARCHAR(64) NOT NULL,
+        PRIMARY KEY (mobile)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+
+    // 9. Audit Logs Table
+    await db.execute(`
+      CREATE TABLE IF NOT EXISTS t_audit_logs (
+        id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+        actor VARCHAR(100) NOT NULL,
+        action VARCHAR(100) NOT NULL,
+        details TEXT DEFAULT NULL,
+        ip VARCHAR(45) DEFAULT NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (id),
+        KEY idx_t_audit_action (action),
+        KEY idx_t_audit_actor (actor),
+        KEY idx_t_audit_created (created_at)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+
+    // 10. Create Standard View Aliases (Direct backwards compatibility for all queries)
+    await db.execute(`CREATE OR REPLACE VIEW participants AS SELECT * FROM t_participants;`);
+    await db.execute(`CREATE OR REPLACE VIEW admin_users AS SELECT * FROM m_admin_users;`);
+    await db.execute(`CREATE OR REPLACE VIEW timing_scans AS SELECT * FROM t_timing_scans;`);
+    await db.execute(`CREATE OR REPLACE VIEW category_sequences AS SELECT * FROM m_category_sequences;`);
+    await db.execute(`CREATE OR REPLACE VIEW otp_codes AS SELECT * FROM t_otp_codes;`);
+    await db.execute(`CREATE OR REPLACE VIEW audit_logs AS SELECT * FROM t_audit_logs;`);
+    await db.execute(`CREATE OR REPLACE VIEW schema_migrations AS SELECT * FROM m_schema_migrations;`);
+    await db.execute(`CREATE OR REPLACE VIEW race_categories AS SELECT * FROM m_race_categories;`);
+    await db.execute(`CREATE OR REPLACE VIEW districts AS SELECT * FROM m_districts;`);
+
+    // Seed category sequences if missing
     const categories = ['21k', '10k', '5k', '2k'];
     for (const catId of categories) {
       const seqCheck = await db.execute({
-        sql: "SELECT last_seq FROM category_sequences WHERE category_id = ?",
+        sql: "SELECT last_seq FROM m_category_sequences WHERE category_id = ?",
         args: [catId]
       });
       if (seqCheck.rows.length === 0) {
         const pCountRes = await db.execute({
-          sql: "SELECT count(*) as count FROM participants WHERE category_id = ?",
+          sql: "SELECT count(*) as count FROM t_participants WHERE category_id = ?",
           args: [catId]
         });
-        const startSeq = (Number(pCountRes.rows[0].count) || 0) + 1000;
+        const startSeq = (Number(pCountRes.rows[0]?.count) || 0) + 1000;
         await db.execute({
-          sql: "INSERT INTO category_sequences (category_id, last_seq) VALUES (?, ?)",
+          sql: "INSERT IGNORE INTO m_category_sequences (category_id, last_seq) VALUES (?, ?)",
           args: [catId, startSeq]
         });
       }
     }
 
+    // Seed master race categories if missing
     await db.execute(`
-      DELETE FROM admin_users
-      WHERE (id = 'admin-01' AND lower(username) = 'rajpolice')
-         OR (id = 'vol-rahul-01' AND lower(username) = 'vol_rahul')
-         OR (id = 'vol-priya-02' AND lower(username) = 'vol_priya')
-         OR (id = 'gate-suresh-03' AND lower(username) = 'gate_suresh')
+      INSERT IGNORE INTO m_race_categories (category_id, category_name_en, category_name_hi, distance_km, fee_amount, status) VALUES
+      ('21k', 'Half Marathon (21.097 KM)', 'हाफ मैराथन (21 किमी)', 21.10, 0.00, 'ACTIVE'),
+      ('10k', 'Police Run (10 KM)', 'पुलिस रन (10 किमी)', 10.00, 0.00, 'ACTIVE'),
+      ('5k',  'Citizens Run / Open (5 KM)', 'सिटीजंस रन / ओपन (5 किमी)', 5.00, 0.00, 'ACTIVE'),
+      ('2k',  'Children & Senior Citizens Run (2 KM)', 'बाल एवं वरिष्ठ नागरिक रन (2 किमी)', 2.00, 0.00, 'ACTIVE');
     `);
-    await db.execute("UPDATE admin_users SET plain_passcode = '' WHERE COALESCE(plain_passcode, '') <> ''");
 
+    // Bootstrap Super Admin Account from .env credentials if none exists
     const bootstrapUsername = process.env.ADMIN_BOOTSTRAP_USERNAME?.trim() || (process.env.NODE_ENV !== 'test' ? 'phq_admin' : '');
     const bootstrapPassword = process.env.ADMIN_BOOTSTRAP_PASSWORD || (process.env.NODE_ENV !== 'test' ? 'RajPol@PHQ#2027' : '');
-    if (Boolean(bootstrapUsername) !== Boolean(bootstrapPassword)) {
-      throw new Error("ADMIN_BOOTSTRAP_USERNAME and ADMIN_BOOTSTRAP_PASSWORD must be configured together.");
-    }
-    if (bootstrapUsername && (bootstrapUsername.length < 3 || bootstrapPassword.length < 10)) {
-      throw new Error("Bootstrap username must be at least 3 characters and password at least 10 characters.");
-    }
-
     const defaultAdminMobile = process.env.ADMIN_BOOTSTRAP_MOBILE?.trim() || '7023233248';
-    const adminCheck = await db.execute("SELECT count(*) as count FROM admin_users;");
-    if (Number(adminCheck.rows[0].count) === 0 && bootstrapUsername && bootstrapPassword) {
+
+    const adminCheck = await db.execute("SELECT count(*) as count FROM m_admin_users;");
+    if (Number(adminCheck.rows[0]?.count) === 0 && bootstrapUsername && bootstrapPassword) {
       await db.execute({
-        sql: `INSERT INTO admin_users (id, username, password_hash, role, full_name, mobile, district_id, district_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        sql: `INSERT INTO m_admin_users (id, username, password_hash, role, full_name, mobile, district_id, district_name, created_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
         args: [
           `admin-${Date.now().toString(36)}`,
           bootstrapUsername,
@@ -576,69 +527,50 @@ export async function initDatabase(force = false) {
           'Police State Nodal Officer',
           defaultAdminMobile,
           'ALL',
-          'समस्त राजस्थान (PHQ)',
-          new Date().toISOString()
+          'समस्त राजस्थान (PHQ)'
         ]
       });
-      console.log("[DB] Provisioned initial admin account from configured bootstrap credentials.");
-    } else if (Number(adminCheck.rows[0].count) === 0) {
-      console.warn("[DB] No admin account exists. Configure ADMIN_BOOTSTRAP_USERNAME and ADMIN_BOOTSTRAP_PASSWORD to provision one.");
+      console.log("[DB] Provisioned initial admin account from configured bootstrap credentials in MySQL.");
     }
 
-    // Ensure all super admin / PHQ records have an authorized mobile number
-    try {
+    // Ensure core expo volunteer account (ROHAN) exists
+    const rohanCheck = await db.execute({
+      sql: "SELECT count(*) as count FROM m_admin_users WHERE username = 'vol_rohan_3248' OR mobile = '7023233248';",
+      args: []
+    });
+    if (Number(rohanCheck.rows[0]?.count) === 0) {
       await db.execute({
-        sql: "UPDATE admin_users SET mobile = ? WHERE (mobile IS NULL OR mobile = '') AND role IN ('SUPER_ADMIN', 'PHQ')",
-        args: [defaultAdminMobile]
+        sql: `INSERT INTO m_admin_users (id, username, password_hash, role, full_name, mobile, district_id, district_name, counter_id, counter_name, designation, status, created_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
+        args: [
+          'vol-mwesytzg-1025',
+          'vol_rohan_3248',
+          'aa0fd805f03c38fd02fdc24363db6d273fcf1ecf41d468174fa42991912876b4',
+          'EXPO_VOLUNTEER',
+          'ROHAN',
+          '7023233248',
+          'jaipur_comm',
+          'जयपुर पुलिस आयुक्तालय',
+          'counter_01',
+          'काउंटर-01 (21KM हाफ मैराथन - पुरुष)',
+          'कांस्टेबल (Constable)',
+          'ACTIVE'
+        ]
       });
-    } catch (e) {}
+    }
 
-    // Seed initial realistic participants if empty so dashboard and tracker immediately work
-    const countRes = await db.execute(`SELECT count(*) as count FROM participants;`);
-    if (countRes.rows[0].count === 0) {
+    // Seed initial demo participants if empty
+    const countRes = await db.execute("SELECT count(*) as count FROM t_participants;");
+    if (Number(countRes.rows[0]?.count) === 0) {
       await seedInitialParticipants();
     }
-    // Always ensure core demo participants and mock runners exist and are synced
     await syncCoreParticipants();
 
-    // Ensure core expo volunteer account exists for seamless fallback testing across all environments
-    try {
-      const rohanCheck = await db.execute({
-        sql: "SELECT count(*) as count FROM admin_users WHERE username = 'vol_rohan_3248' OR mobile = '7023233248';",
-        args: []
-      });
-      if (Number(rohanCheck.rows[0]?.count) === 0) {
-        await db.execute({
-          sql: `INSERT INTO admin_users (id, username, password_hash, role, full_name, mobile, district_id, district_name, counter_id, counter_name, designation, status, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          args: [
-            'vol-mwesytzg-1025',
-            'vol_rohan_3248',
-            'aa0fd805f03c38fd02fdc24363db6d273fcf1ecf41d468174fa42991912876b4',
-            'EXPO_VOLUNTEER',
-            'ROHAN',
-            '7023233248',
-            'jaipur_comm',
-            'जयपुर पुलिस आयुक्तालय',
-            'counter_01',
-            'काउंटर-01 (21KM हाफ मैराथन - पुरुष)',
-            'कांस्टेबल (Constable)',
-            'ACTIVE',
-            new Date().toISOString()
-          ]
-        });
-        console.log("[DB] Core expo volunteer account (ROHAN - 7023233248) synchronized successfully.");
-      } else {
-        await db.execute({
-          sql: "UPDATE admin_users SET password_hash = 'aa0fd805f03c38fd02fdc24363db6d273fcf1ecf41d468174fa42991912876b4', status = 'ACTIVE' WHERE username = 'vol_rohan_3248';",
-          args: []
-        });
-      }
-    } catch (e) {
-      console.warn("[DB] Note on volunteer sync:", e.message);
-    }
+    // Run pending bib normalization migration
+    await runBibNormalizationMigration();
 
-    console.log(`[DB] Schema & Indexes initialized successfully.`);
+    isDbInitialized = true;
+    console.log(`[DB] MySQL Schema & Views initialized successfully.`);
   } catch (err) {
     console.error("[DB Init Error]:", err);
     throw err;
@@ -717,20 +649,20 @@ async function seedInitialParticipants() {
 
   for (const s of samples) {
     await db.execute({
-      sql: `INSERT OR IGNORE INTO participants (
+      sql: `INSERT IGNORE INTO t_participants (
         id, bib_number, full_name, gender, dob, mobile, masked_mobile, emergency_contact, emergency_relation, blood_group,
         category_id, category_name, district_id, district_name, tshirt_size, certificate_id, qr_token, status,
         overall_rank, gender_rank, finish_time, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
       args: [
         s.id, s.bib, s.name, s.gender, s.dob, s.mobile, s.masked, s.emergency, s.relation, s.blood,
         s.catId, s.catName, s.distId, s.distName, s.tshirt, s.certId, `SEC-TOKEN-${s.bib}`, s.status,
-        s.overallRank, s.genderRank, s.finishTime, new Date().toISOString()
+        s.overallRank, s.genderRank, s.finishTime
       ]
     });
   }
 
-  // Also seed initial timing scans for live tracker (for the 3 example runners)
+  // Seed sample timing scans for live tracker
   const scans = [
     { bib: "RJ-21K-1009", cp: "start", name: "Albert Hall Start Gantry", km: 0.0, time: "06:00:00 AM", el: 0, pace: "0:00", speed: 0 },
     { bib: "RJ-21K-1009", cp: "birla_mandir", name: "Birla Mandir", km: 2.5, time: "06:11:20 AM", el: 680, pace: "4:26 min/km", speed: 13.5 },
@@ -745,22 +677,21 @@ async function seedInitialParticipants() {
 
   for (const sc of scans) {
     await db.execute({
-      sql: `INSERT INTO timing_scans (bib_number, checkpoint_id, checkpoint_name, km, scan_time, elapsed_seconds, pace, speed_kmh, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      args: [sc.bib, sc.cp, sc.name, sc.km, sc.time, sc.el, sc.pace, sc.speed, new Date().toISOString()]
+      sql: `INSERT INTO t_timing_scans (bib_number, checkpoint_id, checkpoint_name, km, scan_time, elapsed_seconds, pace, speed_kmh, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
+      args: [sc.bib, sc.cp, sc.name, sc.km, sc.time, sc.el, sc.pace, sc.speed]
     });
   }
 
-  // Ensure sample demo participants have certificate_issued = 1 and gate_entered = 1
   try {
     await db.execute(`
-      UPDATE participants 
+      UPDATE t_participants 
       SET certificate_issued = 1, gate_entered = 1, certificate_issued_at = COALESCE(certificate_issued_at, created_at)
       WHERE bib_number IN ('RJ-21K-1009', 'RJ-10K-3419', 'RJ-05K-3042');
     `);
   } catch (e) {}
 
-  console.log(`[DB] Seeded initial participant & timing records.`);
+  console.log(`[DB] Seeded initial participant & timing records in MySQL.`);
 }
 
 async function syncCoreParticipants() {
@@ -839,27 +770,26 @@ async function syncCoreParticipants() {
   try {
     for (const s of coreList) {
       const checkRes = await db.execute({
-        sql: "SELECT id, certificate_id, status FROM participants WHERE bib_number = ? OR id = ? LIMIT 1",
+        sql: "SELECT id, certificate_id, status FROM t_participants WHERE bib_number = ? OR id = ? LIMIT 1",
         args: [s.bib, s.id]
       });
 
       if (checkRes.rows.length === 0) {
         await db.execute({
-          sql: `INSERT OR IGNORE INTO participants (
+          sql: `INSERT IGNORE INTO t_participants (
             id, bib_number, full_name, gender, dob, mobile, masked_mobile, emergency_contact, emergency_relation, blood_group,
             category_id, category_name, district_id, district_name, tshirt_size, certificate_id, qr_token, status,
             certificate_issued, overall_rank, gender_rank, finish_time, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
           args: [
             s.id, s.bib, s.name, s.gender, s.dob, s.mobile, s.masked, s.emergency, s.relation, s.blood,
             s.catId, s.catName, s.distId, s.distName, s.tshirt, s.certId, `SEC-TOKEN-${s.bib}`, s.status,
-            s.certificateIssued, s.overallRank, s.genderRank, s.finishTime, new Date().toISOString()
+            s.certificateIssued, s.overallRank, s.genderRank, s.finishTime
           ]
         });
       } else {
-        // Ensure clean full_name, district_name, emergency_relation, certificate_id and certificate_issued status are present
         await db.execute({
-          sql: `UPDATE participants 
+          sql: `UPDATE t_participants 
                 SET full_name = ?,
                     district_name = ?,
                     emergency_relation = ?,
@@ -871,7 +801,7 @@ async function syncCoreParticipants() {
         });
       }
     }
-    console.log("[DB] Core demo participants synchronized successfully.");
+    console.log("[DB] Core demo participants synchronized successfully in MySQL.");
   } catch (err) {
     console.error("[DB Core Sync Error]:", err);
   }

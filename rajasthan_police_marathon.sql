@@ -183,7 +183,23 @@ CREATE TABLE IF NOT EXISTS `t_audit_logs` (
 
 
 -- ========================================================
--- SECTION C: NON-DESTRUCTIVE INITIAL SEED DATA
+-- SECTION C: COMPATIBILITY VIEWS (DIRECT QUERY ALIASES)
+-- Seamlessly maps direct table queries to underlying m_/t_ tables
+-- ========================================================
+
+CREATE OR REPLACE VIEW `participants` AS SELECT * FROM `t_participants`;
+CREATE OR REPLACE VIEW `admin_users` AS SELECT * FROM `m_admin_users`;
+CREATE OR REPLACE VIEW `timing_scans` AS SELECT * FROM `t_timing_scans`;
+CREATE OR REPLACE VIEW `category_sequences` AS SELECT * FROM `m_category_sequences`;
+CREATE OR REPLACE VIEW `otp_codes` AS SELECT * FROM `t_otp_codes`;
+CREATE OR REPLACE VIEW `audit_logs` AS SELECT * FROM `t_audit_logs`;
+CREATE OR REPLACE VIEW `schema_migrations` AS SELECT * FROM `m_schema_migrations`;
+CREATE OR REPLACE VIEW `race_categories` AS SELECT * FROM `m_race_categories`;
+CREATE OR REPLACE VIEW `districts` AS SELECT * FROM `m_districts`;
+
+
+-- ========================================================
+-- SECTION D: NON-DESTRUCTIVE INITIAL SEED DATA
 -- Safe idempotent inserts: existing rows are never overwritten
 -- ========================================================
 

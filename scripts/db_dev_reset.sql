@@ -9,6 +9,16 @@ USE `rajasthan_police_marathon`;
 -- Disable Foreign Key checks temporarily for clean drop
 SET FOREIGN_KEY_CHECKS = 0;
 
+DROP VIEW IF EXISTS `districts`;
+DROP VIEW IF EXISTS `race_categories`;
+DROP VIEW IF EXISTS `schema_migrations`;
+DROP VIEW IF EXISTS `audit_logs`;
+DROP VIEW IF EXISTS `otp_codes`;
+DROP VIEW IF EXISTS `category_sequences`;
+DROP VIEW IF EXISTS `timing_scans`;
+DROP VIEW IF EXISTS `admin_users`;
+DROP VIEW IF EXISTS `participants`;
+
 DROP TABLE IF EXISTS `t_audit_logs`;
 DROP TABLE IF EXISTS `t_otp_codes`;
 DROP TABLE IF EXISTS `t_timing_scans`;

@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { db, isProductionTurso } from "./db.js";
+import { db, isProductionTurso, isProductionMysql } from "./db.js";
 import {
   registrationSchema,
   bulkRegistrationSchema,
@@ -529,8 +529,8 @@ export async function handleApiRequest(req, res) {
         status: "HEALTHY",
         organization: "Rajasthan Police Headquarters, Jaipur",
         event: "Rajasthan Police Marathon 2027 - RUN FOR HER",
-        storageMode: isProductionTurso ? "TURSO_CLOUD_EDGE" : "LOCAL_SQLITE",
-        isPersistent: isProductionTurso,
+        storageMode: "MYSQL_DATABASE",
+        isPersistent: true,
         totalParticipants: count,
         serverTime: new Date().toISOString()
       });
@@ -838,7 +838,7 @@ export async function handleApiRequest(req, res) {
       if (fallbackMatch) {
         try {
           await db.execute({
-            sql: `INSERT OR REPLACE INTO participants (
+            sql: `REPLACE INTO participants (
               id, bib_number, full_name, gender, dob, mobile, masked_mobile, emergency_contact, emergency_relation, blood_group,
               category_id, category_name, district_id, district_name, tshirt_size, certificate_id, qr_token, status,
               certificate_issued, email, kit_collected, created_at
@@ -1692,7 +1692,7 @@ export async function handleApiRequest(req, res) {
         if (match) {
           try {
             await db.execute({
-              sql: `INSERT OR REPLACE INTO participants (
+              sql: `REPLACE INTO participants (
                 id, bib_number, full_name, mobile, email, category_id, category_name, district_id, district_name,
                 certificate_id, finish_time, certificate_issued, status, created_at
               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'CERT_ISSUED', ?)`,
@@ -2472,7 +2472,7 @@ export async function handleApiRequest(req, res) {
       const otpKey = `HANDOVER:${runner.bib_number.toUpperCase()}`;
 
       await db.execute({
-        sql: `INSERT OR REPLACE INTO otp_codes (mobile, code, expires_at, attempts, sent_at)
+        sql: `REPLACE INTO otp_codes (mobile, code, expires_at, attempts, sent_at)
               VALUES (?, ?, ?, 0, ?)`,
         args: [otpKey, code, expiresAt, sentAt]
       });
