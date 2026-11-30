@@ -116,6 +116,25 @@ const safeHost = `${mysqlConfig.user}@${mysqlConfig.host}:${mysqlConfig.port}/${
 console.log(`[DB] Engine: MySQL / MariaDB (InnoDB utf8mb4) | Connected to: ${safeHost}`);
 
 /**
+ * Normalize and translate SQL dialect quirks and table aliases seamlessly
+ */
+export function normalizeQuerySql(sql) {
+  if (typeof sql !== "string") return sql;
+  return sql
+    .replace(/INSERT\s+OR\s+REPLACE\s+INTO/gi, "REPLACE INTO")
+    .replace(/INSERT\s+OR\s+IGNORE\s+INTO/gi, "INSERT IGNORE INTO")
+    .replace(/\bparticipants\b/g, "t_participants")
+    .replace(/\btiming_scans\b/g, "t_timing_scans")
+    .replace(/\badmin_users\b/g, "m_admin_users")
+    .replace(/\bcategory_sequences\b/g, "m_category_sequences")
+    .replace(/\botp_codes\b/g, "t_otp_codes")
+    .replace(/\baudit_logs\b/g, "t_audit_logs")
+    .replace(/\bschema_migrations\b/g, "m_schema_migrations")
+    .replace(/\brace_categories\b/g, "m_race_categories")
+    .replace(/\bdistricts\b/g, "m_districts");
+}
+
+/**
  * Universal db wrapper: Provides compatible `execute` and `batch` methods
  * so existing application code works seamlessly without breaking changes.
  */
@@ -128,10 +147,7 @@ export const db = {
       ? queryOrObj.args
       : (Array.isArray(maybeArgs) ? maybeArgs : []);
 
-    // Translate SQLite dialect quirks to standard MySQL syntax
-    sql = sql
-      .replace(/INSERT\s+OR\s+REPLACE\s+INTO/gi, "REPLACE INTO")
-      .replace(/INSERT\s+OR\s+IGNORE\s+INTO/gi, "INSERT IGNORE INTO");
+    sql = normalizeQuerySql(sql);
 
     try {
       const [result] = await pool.query(sql, args);
@@ -175,9 +191,7 @@ export const db = {
         let sql = typeof stmt === "string" ? stmt : stmt.sql;
         let args = typeof stmt === "object" && Array.isArray(stmt.args) ? stmt.args : [];
 
-        sql = sql
-          .replace(/INSERT\s+OR\s+REPLACE\s+INTO/gi, "REPLACE INTO")
-          .replace(/INSERT\s+OR\s+IGNORE\s+INTO/gi, "INSERT IGNORE INTO");
+        sql = normalizeQuerySql(sql);
 
         await conn.query(sql, args);
       }
