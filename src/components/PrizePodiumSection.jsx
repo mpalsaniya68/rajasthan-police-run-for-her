@@ -49,9 +49,6 @@ export function PrizePodiumSection({ onOpenRegister }) {
                 <h3 style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--police-navy-950)', margin: 0 }}>
                   {isHindi ? '21 KM हाफ मैराथन' : '21 KM Half Marathon'}
                 </h3>
-                <span style={{ fontSize: '0.74rem', fontWeight: 700, background: '#fef3c7', color: '#92400e', padding: '3px 10px', borderRadius: '4px' }}>
-                  {isHindi ? 'प्रमुख रेस' : 'Timed Run'}
-                </span>
               </div>
 
               {/* Podium Breakdown */}
@@ -131,9 +128,6 @@ export function PrizePodiumSection({ onOpenRegister }) {
                 <h3 style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--police-navy-950)', margin: 0 }}>
                   {isHindi ? '10 KM स्पीड रन' : '10 KM Speed Run'}
                 </h3>
-                <span style={{ fontSize: '0.74rem', fontWeight: 700, background: '#f1f5f9', color: '#475569', padding: '3px 10px', borderRadius: '4px' }}>
-                  {isHindi ? 'स्पीड रन' : 'Timed Run'}
-                </span>
               </div>
 
               {/* Podium Breakdown */}
@@ -213,9 +207,6 @@ export function PrizePodiumSection({ onOpenRegister }) {
                 <h3 style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--police-navy-950)', margin: 0 }}>
                   {isHindi ? '5 KM व 2 KM फन रन' : '5K & 2K Fun Run'}
                 </h3>
-                <span style={{ fontSize: '0.74rem', fontWeight: 700, background: '#ffedd5', color: '#9a3412', padding: '3px 10px', borderRadius: '4px' }}>
-                  {isHindi ? 'कम्युनिटी वॉक' : 'Open for All'}
-                </span>
               </div>
 
               {/* Perks Highlights Box */}
