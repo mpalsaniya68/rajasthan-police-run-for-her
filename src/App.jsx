@@ -97,7 +97,11 @@ export default function App() {
   const [registrations, setRegistrations] = useState(() => {
     try {
       const saved = localStorage.getItem('rpm_registrations');
-      return saved ? JSON.parse(saved) : INITIAL_REGISTRATIONS;
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        return parsed.map(r => (r.id === 'P-2fdfdd3a' || r.bibNumber === 'RJ-21K-1009') ? { ...r, fullName: 'Madan Palsaniya', email: 'madan.palsaniya@rajasthanpolice.gov.in' } : r);
+      }
+      return INITIAL_REGISTRATIONS;
     } catch (e) {
       return INITIAL_REGISTRATIONS;
     }

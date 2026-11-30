@@ -18,7 +18,7 @@ export function CertificateHub({ registrations = [] }) {
 
   const checkRunnerIssued = (runner) => {
     if (!runner) return false;
-    const isDemoRunner = ['RJ-21K-1005', 'RJ-10K-2018', 'RJ-05K-3042', 'RJ-05K-9901'].includes(runner.bibNumber);
+    const isDemoRunner = ['RJ-21K-1009', 'RJ-21K-1005', 'RJ-10K-2018', 'RJ-05K-3042', 'RJ-05K-9901'].includes(runner.bibNumber);
     return Boolean(isDemoRunner || runner.isIssued || runner.status === 'CERT_ISSUED' || runner.status === 'FINISHED');
   };
 
@@ -579,12 +579,12 @@ export function CertificateHub({ registrations = [] }) {
           flexWrap: 'wrap',
           gap: '12px'
         }}>
-          {/* Quick Select Buttons (Only 2 Sample Certificates) */}
+          {/* Quick Select Buttons (Only 1 Sample Certificate - Madan Palsaniya) */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
             <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 700 }}>
-              {isHindi ? 'नमूना प्रमाण पत्र (2):' : 'Sample Certificates (2):'}
+              {isHindi ? 'नमूना प्रमाण पत्र:' : 'Sample Certificate:'}
             </span>
-            {registrations.slice(0, 2).map(r => (
+            {registrations.slice(0, 1).map(r => (
               <button
                 key={r.id}
                 type="button"

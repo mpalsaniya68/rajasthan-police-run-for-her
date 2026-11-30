@@ -187,11 +187,11 @@ export const INITIAL_REGISTRATIONS = [
     id: "P-2fdfdd3a",
     bibNumber: "RJ-21K-1009",
     certificateId: "RJ-POL-2027-03ABE3",
-    fullName: "Rajesh Kumar",
+    fullName: "Madan Palsaniya",
     gender: "Male",
     age: 26,
     mobile: "9829012345",
-    email: "runner.demo@rajasthanpolice.gov.in",
+    email: "madan.palsaniya@rajasthanpolice.gov.in",
     category: "21k",
     categoryName: "21 KM Half Marathon",
     venueType: "jaipur",
@@ -288,7 +288,7 @@ export const TRACKING_CHECKPOINTS = [
 export const INITIAL_TRACKING_PROFILES = [
   {
     bibNumber: "RJ-21K-1009",
-    fullName: "Rajesh Kumar",
+    fullName: "Madan Palsaniya",
     category: "21k",
     categoryName: "21 KM Half Marathon",
     totalCourseKm: 21.097,
