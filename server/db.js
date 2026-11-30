@@ -432,28 +432,6 @@ export async function initDatabase(force = false) {
     // Run pending bib normalization migration
     await runBibNormalizationMigration();
 
-    // Payments Table for Government Revenue & Treasury Audit Trail
-    await db.execute(`
-      CREATE TABLE IF NOT EXISTS payments (
-        id TEXT PRIMARY KEY,
-        order_id TEXT UNIQUE NOT NULL,
-        participant_id TEXT,
-        bib_number TEXT,
-        category_id TEXT NOT NULL,
-        category_name TEXT NOT NULL,
-        amount INTEGER NOT NULL,
-        status TEXT NOT NULL,
-        payment_method TEXT,
-        transaction_ref TEXT,
-        payer_name TEXT,
-        payer_mobile TEXT,
-        client_ip TEXT,
-        created_at TEXT NOT NULL
-      );
-    `);
-    await db.execute(`CREATE INDEX IF NOT EXISTS idx_payments_order ON payments(order_id);`);
-    await db.execute(`CREATE INDEX IF NOT EXISTS idx_payments_txn ON payments(transaction_ref);`);
-
     // High-performance B-tree indexes for fast lookups
     await db.execute(`CREATE INDEX IF NOT EXISTS idx_participants_bib ON participants(bib_number);`);
     await db.execute(`CREATE INDEX IF NOT EXISTS idx_participants_physical_bib ON participants(physical_bib_number);`);

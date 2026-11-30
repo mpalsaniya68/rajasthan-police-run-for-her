@@ -1259,34 +1259,6 @@ export async function handleApiRequest(req, res) {
         ]
       });
 
-      // Insert into Payments Ledger Table
-      try {
-        await db.execute({
-          sql: `INSERT INTO payments (
-            id, order_id, participant_id, bib_number, category_id, category_name,
-            amount, status, payment_method, transaction_ref, payer_name, payer_mobile, client_ip, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          args: [
-            `PAY-${crypto.randomBytes(4).toString("hex")}`,
-            orderId,
-            participantId,
-            bibNumber,
-            data.categoryId,
-            catName,
-            feeAmount,
-            paymentStatus,
-            paymentMethod,
-            transactionId,
-            data.fullName,
-            data.mobile,
-            clientIp,
-            now
-          ]
-        });
-      } catch (payErr) {
-        console.error("[Payments Ledger Error]:", payErr);
-      }
-
       // Automated Notification Dispatch (SMS / WhatsApp / Email)
       await sendRegistrationNotification({
         fullName: data.fullName,
