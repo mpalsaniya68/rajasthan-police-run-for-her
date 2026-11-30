@@ -166,6 +166,15 @@ function rewriteTableReferencesInCode(code) {
   return transformed;
 }
 
+export const DATETIME_COLUMNS = new Set([
+  "paid_at",
+  "created_at",
+  "applied_at",
+  "kit_collected_at",
+  "gate_entry_time",
+  "certificate_issued_at"
+]);
+
 export const ISO_DATETIME_REGEX = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?$/i;
 
 /**
@@ -185,40 +194,164 @@ export function toMysqlDatetime(val) {
   return val;
 }
 
-export function normalizeQueryArg(val) {
-  if (val === undefined) return null;
-  return toMysqlDatetime(val);
+/**
+ * Extracts datetime column associations for parameter placeholders (?) and literals.
+ */
+export function getDatetimeAssociations(sql) {
+  const datetimeParamIndices = new Set();
+  if (typeof sql !== "string") return { datetimeParamIndices, normalizeLiterals: (s) => s };
+
+  // 1. INSERT queries: INSERT INTO table (col1, col2, ...) VALUES (val1, val2, ...)
+  const insertMatch = sql.match(/INSERT\s+(?:IGNORE\s+|OR\s+REPLACE\s+INTO\s+|OR\s+IGNORE\s+INTO\s+)?(?:INTO\s+)?(?:`?[a-zA-Z0-9_]+`?\.)?`?([a-zA-Z0-9_]+)`?\s*\(([\s\S]*?)\)\s*VALUES\s*\(([\s\S]*?)\)/i);
+  if (insertMatch) {
+    const cols = insertMatch[2].split(',').map(c => c.trim().replace(/[`"'\s]/g, '').replace(/^.*?\./, '').toLowerCase());
+    const valString = insertMatch[3];
+
+    const valTokens = [];
+    let current = "";
+    let inQuote = null;
+    for (let i = 0; i < valString.length; i++) {
+      const ch = valString[i];
+      if (inQuote) {
+        current += ch;
+        if (ch === inQuote && valString[i - 1] !== '\\') {
+          inQuote = null;
+        }
+      } else if (ch === "'" || ch === '"') {
+        inQuote = ch;
+        current += ch;
+      } else if (ch === ',') {
+        valTokens.push(current.trim());
+        current = "";
+      } else {
+        current += ch;
+      }
+    }
+    if (current.trim()) valTokens.push(current.trim());
+
+    let paramIdx = 0;
+    const literalReplacements = [];
+
+    for (let i = 0; i < valTokens.length && i < cols.length; i++) {
+      const token = valTokens[i];
+      const isDatetimeCol = DATETIME_COLUMNS.has(cols[i]);
+      if (token === '?') {
+        if (isDatetimeCol) {
+          datetimeParamIndices.add(paramIdx);
+        }
+        paramIdx++;
+      } else if (isDatetimeCol && ((token.startsWith("'") && token.endsWith("'")) || (token.startsWith('"') && token.endsWith('"')))) {
+        const quote = token[0];
+        const inner = token.slice(1, -1);
+        if (ISO_DATETIME_REGEX.test(inner.trim())) {
+          literalReplacements.push({
+            original: token,
+            replacement: quote + toMysqlDatetime(inner.trim()) + quote
+          });
+        }
+      }
+    }
+
+    return {
+      datetimeParamIndices,
+      normalizeLiterals: (s) => {
+        let res = s;
+        for (const rep of literalReplacements) {
+          res = res.replace(rep.original, rep.replacement);
+        }
+        return res;
+      }
+    };
+  }
+
+  // 2. UPDATE queries: UPDATE table SET col1 = ?, col2 = '...', col3 = COALESCE(col3, ?) ...
+  const updateMatch = sql.match(/UPDATE\s+[\s\S]*?\bSET\b([\s\S]*?)(?:\bWHERE\b|$)/i);
+  if (updateMatch) {
+    const setClause = updateMatch[1];
+    const assignmentRegex = /([a-zA-Z0-9_`]+)\s*=\s*(?:COALESCE\s*\([^,]+,\s*)?(\?|'[^']*'|"[^"]*")/gi;
+    let match;
+    const beforeSet = sql.slice(0, sql.indexOf(setClause));
+    let paramCounter = (beforeSet.match(/\?/g) || []).length;
+    let lastIdx = 0;
+    const literalReplacements = [];
+
+    while ((match = assignmentRegex.exec(setClause)) !== null) {
+      const col = match[1].replace(/[`"'\s]/g, '').replace(/^.*?\./, '').toLowerCase();
+      const rhs = match[2];
+      const segmentBefore = setClause.slice(lastIdx, match.index);
+      paramCounter += (segmentBefore.match(/\?/g) || []).length;
+      lastIdx = match.index + match[0].length;
+
+      const isDatetimeCol = DATETIME_COLUMNS.has(col);
+      if (rhs === '?') {
+        if (isDatetimeCol) {
+          datetimeParamIndices.add(paramCounter);
+        }
+        paramCounter++;
+      } else if (isDatetimeCol && ((rhs.startsWith("'") && rhs.endsWith("'")) || (rhs.startsWith('"') && rhs.endsWith('"')))) {
+        const quote = rhs[0];
+        const inner = rhs.slice(1, -1);
+        if (ISO_DATETIME_REGEX.test(inner.trim())) {
+          literalReplacements.push({
+            original: rhs,
+            replacement: quote + toMysqlDatetime(inner.trim()) + quote
+          });
+        }
+      }
+    }
+
+    return {
+      datetimeParamIndices,
+      normalizeLiterals: (s) => {
+        let res = s;
+        for (const rep of literalReplacements) {
+          res = res.replace(rep.original, rep.replacement);
+        }
+        return res;
+      }
+    };
+  }
+
+  return {
+    datetimeParamIndices,
+    normalizeLiterals: (s) => s
+  };
 }
 
-export function normalizeQueryArgs(args) {
+export function normalizeQueryArg(val, isExplicitDatetime = false) {
+  if (val === undefined) return null;
+  if (val instanceof Date) {
+    return toMysqlDatetime(val);
+  }
+  if (isExplicitDatetime) {
+    return toMysqlDatetime(val);
+  }
+  return val;
+}
+
+export function normalizeQueryArgs(args, sql = "") {
   if (!Array.isArray(args)) return args;
-  return args.map(normalizeQueryArg);
+  const { datetimeParamIndices } = getDatetimeAssociations(sql);
+  return args.map((val, idx) => {
+    const isExplicitDatetime = datetimeParamIndices.has(idx);
+    return normalizeQueryArg(val, isExplicitDatetime);
+  });
 }
 
 /**
- * Normalize and translate SQL dialect quirks, table aliases, and ISO datetime literals seamlessly
- * using SQL-aware tokenization to preserve string literals and result aliases.
+ * Normalize and translate SQL dialect quirks and table aliases seamlessly
+ * using SQL-aware tokenization to preserve string literals and result aliases,
+ * converting only explicitly identified datetime literals.
  */
 export function normalizeQuerySql(sql) {
   if (typeof sql !== "string") return sql;
   const parts = sql.split(LITERAL_OR_COMMENT_REGEX);
-  for (let i = 0; i < parts.length; i++) {
-    if (i % 2 === 0) {
-      // Code segment: rewrite table references
-      parts[i] = rewriteTableReferencesInCode(parts[i]);
-    } else {
-      // Literal segment: normalize inline ISO datetime strings
-      const part = parts[i];
-      if ((part.startsWith("'") && part.endsWith("'")) || (part.startsWith('"') && part.endsWith('"'))) {
-        const quote = part[0];
-        const inner = part.slice(1, -1);
-        if (ISO_DATETIME_REGEX.test(inner.trim())) {
-          parts[i] = quote + toMysqlDatetime(inner.trim()) + quote;
-        }
-      }
-    }
+  for (let i = 0; i < parts.length; i += 2) {
+    parts[i] = rewriteTableReferencesInCode(parts[i]);
   }
-  return parts.join("");
+  const transformedSql = parts.join("");
+  const { normalizeLiterals } = getDatetimeAssociations(transformedSql);
+  return normalizeLiterals(transformedSql);
 }
 
 /**
@@ -235,7 +368,7 @@ export const db = {
       : (Array.isArray(maybeArgs) ? maybeArgs : []);
 
     sql = normalizeQuerySql(sql);
-    args = normalizeQueryArgs(args);
+    args = normalizeQueryArgs(args, sql);
 
     try {
       const [result] = await pool.query(sql, args);
@@ -280,7 +413,7 @@ export const db = {
         let args = typeof stmt === "object" && Array.isArray(stmt.args) ? stmt.args : [];
 
         sql = normalizeQuerySql(sql);
-        args = normalizeQueryArgs(args);
+        args = normalizeQueryArgs(args, sql);
 
         await conn.query(sql, args);
       }
