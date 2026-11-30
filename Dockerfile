@@ -19,7 +19,7 @@ FROM node:20-alpine AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production
-ENV PORT=3000
+ENV PORT=3030
 ENV HOST=0.0.0.0
 
 # Install only production dependencies
@@ -36,6 +36,6 @@ COPY --from=builder /app/api ./api
 RUN mkdir -p /app/data && chown -R node:node /app
 
 USER node
-EXPOSE 3000
+EXPOSE 3030
 
 CMD ["node", "server/server.js"]
