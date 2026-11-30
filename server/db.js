@@ -12,7 +12,6 @@ import mysql from "mysql2/promise";
 import fs from "fs";
 import path from "path";
 import { hashPassword } from "./security.js";
-import { runSqliteToMysqlMigration } from "../scripts/migrate_sqlite_to_mysql.js";
 
 // Auto-load .env or .env.local file if present
 try {
@@ -739,7 +738,10 @@ export async function initDatabase(force = false) {
     });
     if (Number(cutoverCheck.rows[0]?.count) === 0 && fs.existsSync("data/rajasthan_police_marathon.db")) {
       try {
-        await runSqliteToMysqlMigration("data/rajasthan_police_marathon.db");
+        const cutoverModule = await import("../scripts/migrate_sqlite_to_mysql.js").catch(() => null);
+        if (cutoverModule && typeof cutoverModule.runSqliteToMysqlMigration === "function") {
+          await cutoverModule.runSqliteToMysqlMigration("data/rajasthan_police_marathon.db");
+        }
       } catch (migErr) {
         console.warn("[DB] Note on automatic SQLite cutover transfer:", migErr.message);
       }
