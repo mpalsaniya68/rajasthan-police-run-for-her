@@ -596,6 +596,8 @@ export async function initDatabase(force = false) {
               }
             }
           }
+          // Recheck access to the alias named by v.name
+          await db.execute(`SELECT 1 FROM \`${v.name}\` LIMIT 1;`);
         }
       }
     }
@@ -760,6 +762,31 @@ export async function initDatabase(force = false) {
     // 16. Run pending bib normalization migration
     await runBibNormalizationMigration();
 
+    // Final schema readiness verification: verify all required objects are accessible before marking successful
+    const requiredObjects = [
+      "t_participants",
+      "t_timing_scans",
+      "m_admin_users",
+      "m_category_sequences",
+      "t_otp_codes",
+      "t_audit_logs",
+      "m_schema_migrations",
+      "m_race_categories",
+      "m_districts",
+      "participants",
+      "timing_scans",
+      "admin_users",
+      "category_sequences",
+      "otp_codes",
+      "audit_logs",
+      "schema_migrations",
+      "race_categories",
+      "districts"
+    ];
+    for (const obj of requiredObjects) {
+      await db.execute(`SELECT 1 FROM \`${obj}\` LIMIT 1;`);
+    }
+
     // Mark completion marker in m_schema_migrations if table exists
     try {
       await db.execute("INSERT IGNORE INTO m_schema_migrations (id) VALUES ('schema_init_completed_v1');");
@@ -773,9 +800,9 @@ export async function initDatabase(force = false) {
     dbInitError = err;
     if (err.errno === 1142 || err.code === "ER_TABLEACCESS_DENIED_ERROR" || err.errno === 1044 || err.code === "ER_DBACCESS_DENIED_ERROR") {
       console.warn(`[DB] Access-denied error encountered during initialization: ${err.message}. Schema setup is incomplete.`);
-      return;
+    } else {
+      console.error("[DB Init Error]:", err);
     }
-    console.error("[DB Init Error]:", err);
     throw err;
   }
 }

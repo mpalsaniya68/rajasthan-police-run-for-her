@@ -3,7 +3,7 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import { handleApiRequest } from "./apiRouter.js";
-import { initDatabase } from "./db.js";
+import { initDatabase, getDbStatus } from "./db.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -77,6 +77,47 @@ function serveStaticFile(req, res, pathname) {
   stream.pipe(res);
 }
 
+let retryTimeout = null;
+let isRetrying = false;
+
+/**
+ * Schedule bounded, serialized retries for database initialization
+ */
+function scheduleDatabaseRetries(maxRetries = 10, initialDelayMs = 2000) {
+  let attempt = 0;
+
+  const runRetry = () => {
+    if (isRetrying) return;
+    const { isInitialized } = getDbStatus();
+    if (isInitialized) return;
+
+    if (attempt >= maxRetries) {
+      console.warn(`[DB Retries]: Reached maximum database initialization retry attempts (${maxRetries}). Halting automatic retries.`);
+      return;
+    }
+
+    attempt += 1;
+    const delay = Math.min(initialDelayMs * Math.pow(1.5, attempt - 1), 30000);
+
+    retryTimeout = setTimeout(async () => {
+      isRetrying = true;
+      try {
+        console.log(`[DB Retry ${attempt}/${maxRetries}]: Attempting database initialization...`);
+        await initDatabase();
+        console.log(`[DB Retry Success]: Database initialized successfully on attempt ${attempt}. Service readiness recovered.`);
+      } catch (err) {
+        console.warn(`[DB Retry Notice ${attempt}/${maxRetries}]: ${err.message}`);
+        isRetrying = false;
+        runRetry();
+        return;
+      }
+      isRetrying = false;
+    }, delay);
+  };
+
+  runRetry();
+}
+
 /**
  * Main Standalone Production HTTP Server
  */
@@ -90,7 +131,8 @@ async function startServer() {
   try {
     await initDatabase();
   } catch (dbErr) {
-    console.warn(`[DB Notice]: Database initialization check: ${dbErr.message}`);
+    console.warn(`[DB Notice]: Initial database initialization failed: ${dbErr.message}`);
+    scheduleDatabaseRetries();
   }
 
   // 2. Create HTTP Server
@@ -124,6 +166,10 @@ async function startServer() {
 
   // Graceful shutdown
   const shutdown = () => {
+    if (retryTimeout) {
+      clearTimeout(retryTimeout);
+      retryTimeout = null;
+    }
     console.log("\n[Server] Shutting down Rajasthan Police Marathon Server gracefully...");
     server.close(() => {
       console.log("[Server] Closed all active connections. Safe exit.");
