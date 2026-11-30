@@ -115,23 +115,68 @@ export const isProductionTurso = true; // Compatibility alias
 const safeHost = `${mysqlConfig.user}@${mysqlConfig.host}:${mysqlConfig.port}/${mysqlConfig.database}`;
 console.log(`[DB] Engine: MySQL / MariaDB (InnoDB utf8mb4) | Connected to: ${safeHost}`);
 
+const TABLE_MAPPINGS = {
+  participants: "t_participants",
+  timing_scans: "t_timing_scans",
+  admin_users: "m_admin_users",
+  category_sequences: "m_category_sequences",
+  otp_codes: "t_otp_codes",
+  audit_logs: "t_audit_logs",
+  schema_migrations: "m_schema_migrations",
+  race_categories: "m_race_categories",
+  districts: "m_districts"
+};
+
+const LITERAL_OR_COMMENT_REGEX = /('(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.|"")*"|\/\*[\s\S]*?\*\/|--[^\r\n]*|#[^\r\n]*)/g;
+
+function rewriteTableReferencesInCode(code) {
+  let transformed = code
+    .replace(/INSERT\s+OR\s+REPLACE\s+INTO/gi, "REPLACE INTO")
+    .replace(/INSERT\s+OR\s+IGNORE\s+INTO/gi, "INSERT IGNORE INTO");
+
+  for (const [table, replacement] of Object.entries(TABLE_MAPPINGS)) {
+    // 1. Table references following FROM, JOIN, INTO, UPDATE, TABLE
+    const tableRefRegex = new RegExp(
+      "(\\b(?:FROM|JOIN|INTO|UPDATE|TABLE)\\s+(?:(?:`?[a-zA-Z0-9_]+`?\\.)?\\s*)?)(`?)" + table + "(`?)(?!\\w)",
+      "gi"
+    );
+    transformed = transformed.replace(tableRefRegex, (match, prefix, q1, q2) => {
+      return `${prefix}${q1}${replacement}${q2}`;
+    });
+
+    // 2. Comma-separated table lists in FROM/JOIN
+    const commaTableRegex = new RegExp(
+      "(,\\s*(?:(?:`?[a-zA-Z0-9_]+`?\\.)?\\s*)?)(`?)" + table + "(`?)(?!\\w)(?=[^;()]*\\b(?:WHERE|GROUP|HAVING|ORDER|LIMIT|ON|\\)|;|$))",
+      "gi"
+    );
+    transformed = transformed.replace(commaTableRegex, (match, prefix, q1, q2) => {
+      return `${prefix}${q1}${replacement}${q2}`;
+    });
+
+    // 3. Table-qualified column references (e.g. participants.id, `participants`.id)
+    const colQualRegex = new RegExp(
+      "(?<![a-zA-Z0-9_`])(?<!\\bAS\\s+)(`?)" + table + "(`?)\\.(?=[a-zA-Z0-9_*`])",
+      "gi"
+    );
+    transformed = transformed.replace(colQualRegex, (match, q1, q2) => {
+      return `${q1}${replacement}${q2}.`;
+    });
+  }
+
+  return transformed;
+}
+
 /**
  * Normalize and translate SQL dialect quirks and table aliases seamlessly
+ * using SQL-aware tokenization to preserve string literals and result aliases.
  */
 export function normalizeQuerySql(sql) {
   if (typeof sql !== "string") return sql;
-  return sql
-    .replace(/INSERT\s+OR\s+REPLACE\s+INTO/gi, "REPLACE INTO")
-    .replace(/INSERT\s+OR\s+IGNORE\s+INTO/gi, "INSERT IGNORE INTO")
-    .replace(/\bparticipants\b/g, "t_participants")
-    .replace(/\btiming_scans\b/g, "t_timing_scans")
-    .replace(/\badmin_users\b/g, "m_admin_users")
-    .replace(/\bcategory_sequences\b/g, "m_category_sequences")
-    .replace(/\botp_codes\b/g, "t_otp_codes")
-    .replace(/\baudit_logs\b/g, "t_audit_logs")
-    .replace(/\bschema_migrations\b/g, "m_schema_migrations")
-    .replace(/\brace_categories\b/g, "m_race_categories")
-    .replace(/\bdistricts\b/g, "m_districts");
+  const parts = sql.split(LITERAL_OR_COMMENT_REGEX);
+  for (let i = 0; i < parts.length; i += 2) {
+    parts[i] = rewriteTableReferencesInCode(parts[i]);
+  }
+  return parts.join("");
 }
 
 /**
