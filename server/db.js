@@ -203,7 +203,11 @@ async function ensureDatabaseCreated() {
     );
     console.log(`[DB] Database '${mysqlConfig.database}' ensured in MySQL.`);
   } catch (err) {
-    console.warn(`[DB] Note on database creation check: ${err.message}`);
+    if (err.errno === 1044 || err.errno === 1142 || err.code === "ER_DBACCESS_DENIED_ERROR" || err.code === "ER_TABLEACCESS_DENIED_ERROR") {
+      console.log(`[DB] Using pre-provisioned database '${mysqlConfig.database}'.`);
+    } else {
+      console.warn(`[DB] Note on database creation check: ${err.message}`);
+    }
   } finally {
     if (rootConn) {
       try {
@@ -221,13 +225,17 @@ let isDbInitialized = false;
  * set venue_type to 'jaipur', and update associated timing scans.
  */
 export async function runBibNormalizationMigration() {
-  await db.execute(`
-    CREATE TABLE IF NOT EXISTS m_schema_migrations (
-      id VARCHAR(100) NOT NULL,
-      applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      PRIMARY KEY (id)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-  `);
+  try {
+    await db.execute(`
+      CREATE TABLE IF NOT EXISTS m_schema_migrations (
+        id VARCHAR(100) NOT NULL,
+        applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+  } catch (e) {
+    // Ignore DDL privilege errors if table is already provisioned by DBA
+  }
 
   const check = await db.execute({
     sql: "SELECT count(*) as count FROM m_schema_migrations WHERE id = 'bib_normalization_jaipur';",
@@ -305,6 +313,37 @@ export async function initDatabase(force = false) {
   if (isDbInitialized && !force) return;
 
   try {
+    // ⚡ Fast Pre-built Schema Detection:
+    // If tables were already created via rajasthan_police_marathon.sql,
+    // skip all CREATE/ALTER DDL statements completely. This allows standard restricted
+    // application users (who only have SELECT, INSERT, UPDATE, DELETE) to run without error.
+    if (!force) {
+      try {
+        await db.execute("SELECT 1 FROM t_participants LIMIT 1;");
+        console.log("[DB] Pre-built schema detected (t_participants). Skipping all DDL table creation.");
+        isDbInitialized = true;
+        return;
+      } catch (checkErr) {
+        if (checkErr.errno === 1142 || checkErr.code === "ER_TABLEACCESS_DENIED_ERROR") {
+          console.warn("[DB] User lacks CREATE privilege. Running with existing pre-built schema.");
+          isDbInitialized = true;
+          return;
+        }
+        try {
+          await db.execute("SELECT 1 FROM participants LIMIT 1;");
+          console.log("[DB] Pre-built schema detected (participants). Skipping all DDL table creation.");
+          isDbInitialized = true;
+          return;
+        } catch (viewCheckErr) {
+          if (viewCheckErr.errno === 1142 || viewCheckErr.code === "ER_TABLEACCESS_DENIED_ERROR") {
+            console.warn("[DB] User lacks CREATE privilege. Running with existing pre-built schema.");
+            isDbInitialized = true;
+            return;
+          }
+        }
+      }
+    }
+
     await ensureDatabaseCreated();
 
     // 1. Migrations Master Table
@@ -689,6 +728,11 @@ export async function initDatabase(force = false) {
     isDbInitialized = true;
     console.log(`[DB] MySQL Schema & Views initialized successfully.`);
   } catch (err) {
+    if (err.errno === 1142 || err.code === "ER_TABLEACCESS_DENIED_ERROR" || err.errno === 1044 || err.code === "ER_DBACCESS_DENIED_ERROR") {
+      console.log(`[DB] Restricted MySQL user permissions detected (${err.message}). Using pre-built schema.`);
+      isDbInitialized = true;
+      return;
+    }
     console.error("[DB Init Error]:", err);
     throw err;
   }

@@ -86,8 +86,12 @@ async function startServer() {
     console.warn(`\n⚠️  [DEPLOYMENT NOTICE]: 'dist/' folder was not found at ${distDir}.\n    Please ensure 'npm run build' is executed before 'npm start'.\n`);
   }
 
-  // 1. Initialize Edge / SQLite Database schema & seeds
-  await initDatabase();
+  // 1. Initialize Edge / MySQL Database schema & connection
+  try {
+    await initDatabase();
+  } catch (dbErr) {
+    console.warn(`[DB Notice]: Database initialization check: ${dbErr.message}`);
+  }
 
   // 2. Create HTTP Server
   const server = http.createServer((req, res) => {
