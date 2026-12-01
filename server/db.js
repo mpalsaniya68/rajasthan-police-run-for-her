@@ -105,8 +105,13 @@ export const pool = mysql.createPool({
   queueLimit: 0,
   enableKeepAlive: true,
   keepAliveInitialDelay: 0,
-  dateStrings: true, // Returns DATETIME & DATE as ISO formatted strings
+  dateStrings: true, // Returns DATETIME & DATE as formatted strings
+  timezone: "+05:30",
   charset: "utf8mb4"
+});
+
+pool.on("connection", (conn) => {
+  conn.query("SET SESSION time_zone = '+05:30'", () => {});
 });
 
 export const isProductionMysql = true;
@@ -177,19 +182,31 @@ export const DATETIME_COLUMNS = new Set([
 
 export const ISO_DATETIME_REGEX = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?$/i;
 
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+
 /**
- * Format a Date or ISO timestamp string into standard MySQL DATETIME: 'YYYY-MM-DD HH:MM:SS'
+ * Format a Date or timestamp in Indian Standard Time (IST, +05:30): 'YYYY-MM-DD HH:MM:SS'
+ */
+export function getIstMysqlDatetime(date = new Date()) {
+  const d = date instanceof Date ? date : new Date(date);
+  if (isNaN(d.getTime())) return null;
+  return new Date(d.getTime() + IST_OFFSET_MS).toISOString().slice(0, 19).replace("T", " ");
+}
+
+/**
+ * Format a Date or ISO timestamp string into standard MySQL DATETIME (IST +05:30): 'YYYY-MM-DD HH:MM:SS'
  */
 export function toMysqlDatetime(val) {
   if (val instanceof Date) {
-    if (isNaN(val.getTime())) return null;
-    return val.toISOString().slice(0, 19).replace("T", " ");
+    return getIstMysqlDatetime(val);
   }
   if (typeof val === "string" && ISO_DATETIME_REGEX.test(val.trim())) {
-    const d = new Date(val.trim());
-    if (!isNaN(d.getTime())) {
-      return d.toISOString().slice(0, 19).replace("T", " ");
+    const trimmed = val.trim();
+    const hasTimezone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(trimmed);
+    if (hasTimezone) {
+      return getIstMysqlDatetime(trimmed);
     }
+    return trimmed.slice(0, 19).replace("T", " ");
   }
   return val;
 }
@@ -201,8 +218,8 @@ export function getDatetimeAssociations(sql) {
   const datetimeParamIndices = new Set();
   if (typeof sql !== "string") return { datetimeParamIndices, normalizeLiterals: (s) => s };
 
-  // 1. INSERT queries: INSERT INTO table (col1, col2, ...) VALUES (val1, val2, ...)
-  const insertMatch = sql.match(/INSERT\s+(?:IGNORE\s+|OR\s+REPLACE\s+INTO\s+|OR\s+IGNORE\s+INTO\s+)?(?:INTO\s+)?(?:`?[a-zA-Z0-9_]+`?\.)?`?([a-zA-Z0-9_]+)`?\s*\(([\s\S]*?)\)\s*VALUES\s*\(([\s\S]*?)\)/i);
+  // 1. INSERT / REPLACE queries: INSERT INTO table (col1, col2, ...) VALUES (val1, val2, ...)
+  const insertMatch = sql.match(/(?:INSERT|REPLACE)\s+(?:IGNORE\s+|OR\s+REPLACE\s+INTO\s+|OR\s+IGNORE\s+INTO\s+)?(?:INTO\s+)?(?:`?[a-zA-Z0-9_]+`?\.)?`?([a-zA-Z0-9_]+)`?\s*\(([\s\S]*?)\)\s*VALUES\s*\(([\s\S]*?)\)/i);
   if (insertMatch) {
     const cols = insertMatch[2].split(',').map(c => c.trim().replace(/[`"'\s]/g, '').replace(/^.*?\./, '').toLowerCase());
     const valString = insertMatch[3];
