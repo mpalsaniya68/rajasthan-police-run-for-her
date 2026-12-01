@@ -1416,13 +1416,25 @@ export async function handleApiRequest(req, res) {
       });
     }
 
+    const isAuthorizedTimingKey = (suppliedKey) => {
+      const configuredKey = (process.env.TIMING_API_KEY || "").trim();
+      if (!configuredKey || typeof suppliedKey !== "string" || !suppliedKey) {
+        return false;
+      }
+      const suppliedBuf = Buffer.from(suppliedKey, "utf8");
+      const configuredBuf = Buffer.from(configuredKey, "utf8");
+      if (suppliedBuf.length !== configuredBuf.length) {
+        return false;
+      }
+      return crypto.timingSafeEqual(suppliedBuf, configuredBuf);
+    };
+
     // 5. Checkpoint Scan Event (Secured: Requires Admin Session or Valid X-Timing-Key)
     if (pathname === "/tracking/scan" && method === "POST") {
       const adminUser = extractAdminUser(req, parsedUrl);
       const timingKey = req.headers["x-timing-key"] || parsedUrl.searchParams.get("key");
-      const validTimingKey = process.env.TIMING_API_KEY || "rajpol_timing_mat_hardware_key_2027";
 
-      if (!adminUser && timingKey !== validTimingKey) {
+      if (!adminUser && !isAuthorizedTimingKey(timingKey)) {
         return error("अनधिकृत टाइमिंग स्कैन (401 Unauthorized)। अधिकृत सत्र अथवा टाइमिंग की आवश्यक है।", 401);
       }
 
@@ -1440,7 +1452,7 @@ export async function handleApiRequest(req, res) {
       });
 
       if (result.status === "invalid") {
-        return error("bibNumber (अथवा वैध rfidTagId) एवं checkpointId आवश्यक है।", 400);
+        return error("वैध bibNumber/rfidTagId (<=30), checkpointId (<=50) एवं वास्तविक scanTime (<=35) आवश्यक हैं।", 400);
       }
 
       return json({
@@ -1454,9 +1466,8 @@ export async function handleApiRequest(req, res) {
     if (pathname === "/tracking/batch" && method === "POST") {
       const adminUser = extractAdminUser(req, parsedUrl);
       const timingKey = req.headers["x-timing-key"] || parsedUrl.searchParams.get("key");
-      const validTimingKey = process.env.TIMING_API_KEY || "rajpol_timing_mat_hardware_key_2027";
 
-      if (!adminUser && timingKey !== validTimingKey) {
+      if (!adminUser && !isAuthorizedTimingKey(timingKey)) {
         return error("अनधिकृत बैच टाइमिंग स्कैन (401 Unauthorized)। अधिकृत सत्र अथवा टाइमिंग की आवश्यक है।", 401);
       }
 
@@ -1472,29 +1483,43 @@ export async function handleApiRequest(req, res) {
       let queued = 0;
       let deduplicated = 0;
       let rejected = 0;
+      const failedIndices = [];
 
-      for (const s of scans) {
+      for (let i = 0; i < scans.length; i++) {
+        const s = scans[i];
         if (!s || typeof s !== "object") {
           rejected++;
+          failedIndices.push(i);
           continue;
         }
-        const resScan = await enqueueTimingScan({
-          bibNumber: s.bibNumber,
-          rfidTag: s.rfidTagId || s.tagId,
-          checkpointId: s.checkpointId,
-          checkpointName: s.checkpointName,
-          km: s.km,
-          scanTime: s.scanTime,
-          elapsedSeconds: s.elapsedSeconds,
-          pace: s.pace,
-          speedKmh: s.speedKmh
-        });
-        if (resScan.status === "queued") queued++;
-        else if (resScan.status === "deduplicated") deduplicated++;
-        else rejected++;
+        try {
+          const resScan = await enqueueTimingScan({
+            bibNumber: s.bibNumber,
+            rfidTag: s.rfidTagId || s.tagId,
+            checkpointId: s.checkpointId,
+            checkpointName: s.checkpointName,
+            km: s.km,
+            scanTime: s.scanTime,
+            elapsedSeconds: s.elapsedSeconds,
+            pace: s.pace,
+            speedKmh: s.speedKmh,
+            deferFlush: true
+          });
+          if (resScan.status === "queued") queued++;
+          else if (resScan.status === "deduplicated") deduplicated++;
+          else {
+            rejected++;
+            failedIndices.push(i);
+          }
+        } catch (scanErr) {
+          console.error(`[TimingBatch] Scan index ${i} failed:`, scanErr.message);
+          rejected++;
+          failedIndices.push(i);
+        }
       }
 
-      if (body?.flushNow) {
+      const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+      if (body?.flushNow || isServerless) {
         await flushTimingQueue();
       }
 
@@ -1503,7 +1528,8 @@ export async function handleApiRequest(req, res) {
         totalReceived: scans.length,
         queued,
         deduplicated,
-        rejected
+        rejected,
+        ...(failedIndices.length > 0 ? { failedIndices } : {})
       });
     }
 

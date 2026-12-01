@@ -15,6 +15,7 @@ let rfidMapLoadPromise = null;
 let flushTimer = null;
 let activeFlushPromise = null;
 let lastDedupCleanupAt = Date.now();
+let consecutiveFlushFailures = 0;
 
 function isServerlessEnv() {
   return Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
@@ -109,21 +110,26 @@ function cleanupDedupCacheIfNeeded(nowMs) {
   }
 }
 
-function scheduleFlush() {
+function scheduleFlush(delayMs = FLUSH_INTERVAL_MS) {
   if (flushTimer) return;
   flushTimer = setTimeout(() => {
     flushTimer = null;
     flushTimingQueue().catch((err) => {
       console.error("[TimingQueue] Background flush error:", err.message);
+      if (scanBuffer.length > 0) {
+        consecutiveFlushFailures += 1;
+        const backoffMs = Math.min(FLUSH_INTERVAL_MS * Math.pow(2, consecutiveFlushFailures), 30000);
+        scheduleFlush(backoffMs);
+      }
     });
-  }, FLUSH_INTERVAL_MS);
+  }, delayMs);
   if (typeof flushTimer.unref === "function") {
     flushTimer.unref();
   }
 }
 
 /**
- * Flush buffered timing scans to MySQL in bulk batches
+ * Flush buffered timing scans to MySQL in bulk batches within a single transaction
  */
 export async function flushTimingQueue() {
   if (activeFlushPromise) {
@@ -142,6 +148,9 @@ export async function flushTimingQueue() {
 
       const placeholders = batch.map(() => "(?, ?, ?, ?, ?, ?, ?, ?, ?)").join(", ");
       const insertArgs = [];
+      const finishMap = new Map();
+      const onTrackBibs = new Set();
+
       for (const item of batch) {
         insertArgs.push(
           item.bibNumber,
@@ -154,51 +163,48 @@ export async function flushTimingQueue() {
           item.speedKmh,
           item.createdAt
         );
+        if (item.checkpointId === "finish") {
+          finishMap.set(item.bibNumber, item.scanTime);
+        } else {
+          onTrackBibs.add(item.bibNumber);
+        }
+      }
+
+      const statements = [
+        {
+          sql: `INSERT INTO t_timing_scans (bib_number, checkpoint_id, checkpoint_name, km, scan_time, elapsed_seconds, pace, speed_kmh, created_at) VALUES ${placeholders}`,
+          args: insertArgs
+        }
+      ];
+
+      if (finishMap.size > 0) {
+        const finishBibs = Array.from(finishMap.keys());
+        const caseClauses = finishBibs.map(() => "WHEN ? THEN ?").join(" ");
+        const inPlaceholders = finishBibs.map(() => "?").join(", ");
+        const finishArgs = [];
+        for (const bib of finishBibs) {
+          finishArgs.push(bib, finishMap.get(bib));
+        }
+        finishArgs.push(...finishBibs);
+
+        statements.push({
+          sql: `UPDATE t_participants SET status = 'FINISHED', finish_time = CASE bib_number ${caseClauses} END WHERE bib_number IN (${inPlaceholders})`,
+          args: finishArgs
+        });
+      }
+
+      const nonFinishBibs = Array.from(onTrackBibs).filter((b) => !finishMap.has(b));
+      if (nonFinishBibs.length > 0) {
+        const inPlaceholders = nonFinishBibs.map(() => "?").join(", ");
+        statements.push({
+          sql: `UPDATE t_participants SET status = 'ON_TRACK' WHERE bib_number IN (${inPlaceholders}) AND status NOT IN ('FINISHED', 'ON_TRACK')`,
+          args: nonFinishBibs
+        });
       }
 
       try {
-        await db.execute({
-          sql: `INSERT INTO t_timing_scans (bib_number, checkpoint_id, checkpoint_name, km, scan_time, elapsed_seconds, pace, speed_kmh, created_at) VALUES ${placeholders}`,
-          args: insertArgs
-        });
-
-        // Bulk participant status updates
-        const finishMap = new Map();
-        const onTrackBibs = new Set();
-
-        for (const item of batch) {
-          if (item.checkpointId === "finish") {
-            finishMap.set(item.bibNumber, item.scanTime || "00:50:00");
-          } else {
-            onTrackBibs.add(item.bibNumber);
-          }
-        }
-
-        if (finishMap.size > 0) {
-          const finishBibs = Array.from(finishMap.keys());
-          const caseClauses = finishBibs.map(() => "WHEN ? THEN ?").join(" ");
-          const inPlaceholders = finishBibs.map(() => "?").join(", ");
-          const finishArgs = [];
-          for (const bib of finishBibs) {
-            finishArgs.push(bib, finishMap.get(bib));
-          }
-          finishArgs.push(...finishBibs);
-
-          await db.execute({
-            sql: `UPDATE t_participants SET status = 'FINISHED', finish_time = CASE bib_number ${caseClauses} END WHERE bib_number IN (${inPlaceholders})`,
-            args: finishArgs
-          });
-        }
-
-        const nonFinishBibs = Array.from(onTrackBibs).filter((b) => !finishMap.has(b));
-        if (nonFinishBibs.length > 0) {
-          const inPlaceholders = nonFinishBibs.map(() => "?").join(", ");
-          await db.execute({
-            sql: `UPDATE t_participants SET status = 'ON_TRACK' WHERE bib_number IN (${inPlaceholders}) AND status NOT IN ('FINISHED', 'ON_TRACK')`,
-            args: nonFinishBibs
-          });
-        }
-
+        await db.batch(statements);
+        consecutiveFlushFailures = 0;
         totalFlushed += batch.length;
       } catch (err) {
         console.error("[TimingQueue] Batch flush failed, re-queueing batch:", err.message);
@@ -220,7 +226,8 @@ export async function flushTimingQueue() {
 }
 
 /**
- * Enqueue a single validated RFID/checkpoint scan with 15s antenna deduplication
+ * Enqueue a single validated RFID/checkpoint scan with 15s antenna deduplication.
+ * Scans without a real scanTime or exceeding DB column limits (bib: 30, checkpoint: 50) are rejected.
  */
 export async function enqueueTimingScan({
   bibNumber,
@@ -231,13 +238,26 @@ export async function enqueueTimingScan({
   scanTime,
   elapsedSeconds,
   pace,
-  speedKmh
+  speedKmh,
+  deferFlush = false
 }) {
   const resolvedBib = await resolveBibFromScan(bibNumber, rfidTag);
   const cleanCheckpoint = String(checkpointId || "").trim();
+  const cleanScanTime = scanTime !== undefined && scanTime !== null ? String(scanTime).trim() : "";
 
-  if (!resolvedBib || !cleanCheckpoint) {
+  if (
+    !resolvedBib ||
+    resolvedBib.length > 30 ||
+    !cleanCheckpoint ||
+    cleanCheckpoint.length > 50 ||
+    !cleanScanTime ||
+    cleanScanTime.length > 35
+  ) {
     return { status: "invalid" };
+  }
+
+  if (scanBuffer.length >= MAX_BUFFER_SIZE) {
+    await flushTimingQueue();
   }
 
   const nowMs = Date.now();
@@ -248,27 +268,45 @@ export async function enqueueTimingScan({
   if (lastSeenMs && nowMs - lastSeenMs < DEDUP_WINDOW_MS) {
     return { status: "deduplicated", bibNumber: resolvedBib };
   }
-  recentScanMap.set(dedupKey, nowMs);
+
+  const parsedElapsed =
+    elapsedSeconds !== undefined &&
+    elapsedSeconds !== null &&
+    elapsedSeconds !== "" &&
+    Number.isFinite(Number(elapsedSeconds)) &&
+    Number(elapsedSeconds) >= 0
+      ? Math.trunc(Number(elapsedSeconds))
+      : 0;
+
+  const cleanPace =
+    pace !== undefined && pace !== null && String(pace).trim()
+      ? String(pace).trim().slice(0, 20)
+      : null;
+
+  const parsedSpeed =
+    speedKmh !== undefined &&
+    speedKmh !== null &&
+    speedKmh !== "" &&
+    Number.isFinite(Number(speedKmh))
+      ? Number(speedKmh)
+      : null;
 
   const record = {
     bibNumber: resolvedBib,
     checkpointId: cleanCheckpoint,
     checkpointName: String(checkpointName || cleanCheckpoint).slice(0, 100),
-    km: Number(km) || 0,
-    scanTime: String(scanTime || "06:30:00 AM").slice(0, 35),
-    elapsedSeconds: Math.max(0, parseInt(elapsedSeconds, 10) || 1800),
-    pace: String(pace || "5:00 min/km").slice(0, 20),
-    speedKmh: Number(speedKmh) || 12.0,
+    km: Number.isFinite(Number(km)) ? Number(km) : 0,
+    scanTime: cleanScanTime,
+    elapsedSeconds: parsedElapsed,
+    pace: cleanPace,
+    speedKmh: parsedSpeed,
     createdAt: getIstMysqlDatetime(new Date(nowMs))
   };
 
-  if (scanBuffer.length >= MAX_BUFFER_SIZE) {
-    await flushTimingQueue();
-  }
-
+  recentScanMap.set(dedupKey, nowMs);
   scanBuffer.push(record);
 
-  if (isServerlessEnv() || scanBuffer.length >= MAX_BATCH_SIZE) {
+  if (scanBuffer.length >= MAX_BATCH_SIZE || (!deferFlush && isServerlessEnv())) {
     await flushTimingQueue();
   } else {
     scheduleFlush();

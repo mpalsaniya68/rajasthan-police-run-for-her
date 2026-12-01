@@ -856,6 +856,32 @@ export async function initDatabase(force = false) {
       }
     }
 
+    // Ensure idx_t_participants_rfid exists even when schema probe passes
+    try {
+      const idxCheck = await db.execute({
+        sql: `SELECT COUNT(*) AS cnt
+              FROM information_schema.statistics
+              WHERE table_schema = DATABASE()
+                AND table_name = 't_participants'
+                AND index_name = 'idx_t_participants_rfid';`,
+        args: []
+      });
+      if (Number(idxCheck.rows[0]?.cnt) === 0) {
+        await db.execute("CREATE INDEX idx_t_participants_rfid ON t_participants (rfid_tag_id);");
+      }
+    } catch (idxErr) {
+      if (
+        idxErr.errno === 1142 ||
+        idxErr.code === "ER_TABLEACCESS_DENIED_ERROR" ||
+        idxErr.errno === 1044 ||
+        idxErr.code === "ER_DBACCESS_DENIED_ERROR"
+      ) {
+        console.warn(`[DB DDL Notice] Index creation skipped for restricted user: ${idxErr.message}`);
+      } else if (idxErr.errno !== 1061 && idxErr.code !== "ER_DUP_KEYNAME") {
+        throw idxErr;
+      }
+    }
+
     // 11. Seed category sequences if missing (Initialize last_seq to highest bib issued)
     const categories = ['21k', '10k', '5k', '2k'];
     for (const catId of categories) {

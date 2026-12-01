@@ -132,6 +132,7 @@ CREATE TABLE IF NOT EXISTS `t_participants` (
   UNIQUE KEY `uk_t_participants_bib` (`bib_number`),
   UNIQUE KEY `uk_t_participants_cert` (`certificate_id`),
   KEY `idx_t_participants_mobile` (`mobile`),
+  KEY `idx_t_participants_rfid` (`rfid_tag_id`),
   KEY `idx_t_participants_physical_bib` (`physical_bib_number`),
   KEY `idx_t_participants_qr` (`qr_token`),
   KEY `idx_t_participants_category` (`category_id`),

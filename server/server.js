@@ -176,24 +176,25 @@ async function startServer() {
   });
 
   // Graceful shutdown
-  const shutdown = async () => {
+  const shutdown = () => {
     if (retryTimeout) {
       clearTimeout(retryTimeout);
       retryTimeout = null;
     }
     console.log("\n[Server] Shutting down Rajasthan Police Marathon Server gracefully...");
-    try {
-      const flushed = await flushTimingQueue();
-      if (flushed?.flushed > 0) {
-        console.log(`[TimingQueue] Flushed ${flushed.flushed} buffered timing scans before exit.`);
+    server.close(async () => {
+      try {
+        const flushed = await flushTimingQueue();
+        if (flushed?.flushed > 0) {
+          console.log(`[TimingQueue] Flushed ${flushed.flushed} buffered timing scans before exit.`);
+        }
+      } catch (err) {
+        console.error("[TimingQueue] Error flushing on shutdown:", err.message);
       }
-    } catch (err) {
-      console.error("[TimingQueue] Error flushing on shutdown:", err.message);
-    }
-    server.close(() => {
       console.log("[Server] Closed all active connections. Safe exit.");
       process.exit(0);
     });
+    server.closeIdleConnections?.();
   };
 
   process.on("SIGINT", shutdown);
