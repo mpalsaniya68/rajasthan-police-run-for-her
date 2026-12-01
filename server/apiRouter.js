@@ -17,6 +17,8 @@ import {
   hashPassword,
   getLoginPublicKeyPem,
   decryptLoginPassword,
+  createPasswordResetToken,
+  verifyPasswordResetToken,
   createAdminToken,
   verifyAdminToken,
   otpManager,
@@ -560,6 +562,183 @@ export async function handleApiRequest(req, res) {
         success: true,
         algorithm: "RSA-OAEP-256",
         publicKeyPem: getLoginPublicKeyPem()
+      });
+    }
+
+    // 0b. Forgot Password (Send OTP to Admin / Registered Volunteer's Mobile)
+    if (pathname === "/auth/forgot-password/send-otp" && method === "POST") {
+      if (adminLoginLimiter.isRateLimited(clientIp)) {
+        return error("अत्यधिक प्रयास। कृपया 1 मिनट बाद पुनः प्रयास करें।", 429);
+      }
+
+      const body = await parseJsonBody(req);
+      const rawIdentifier = (body.identifier || body.username || "").trim();
+      const lowerIdent = rawIdentifier.toLowerCase();
+      const accessType = body.accessType === "expo" ? "expo" : "phq";
+
+      if (!rawIdentifier) {
+        return error("कृपया उपयोगकर्ता नाम / अधिकारी आईडी या पंजीकृत मोबाइल नंबर दर्ज करें।", 400);
+      }
+
+      const cleanMobile = rawIdentifier.replace(/\D/g, "").slice(-10);
+      const roleFilter = accessType === "expo"
+        ? "role IN ('EXPO_VOLUNTEER', 'GATE_MARSHAL')"
+        : "role IN ('SUPER_ADMIN', 'PHQ', 'DISTRICT')";
+
+      const userRes = await db.execute({
+        sql: `SELECT id, username, role, full_name, mobile, status
+              FROM admin_users
+              WHERE (lower(username) = ? OR (? != '' AND mobile = ?))
+                AND ${roleFilter}
+              LIMIT 1`,
+        args: [lowerIdent, cleanMobile, cleanMobile]
+      });
+
+      if (userRes.rows.length === 0) {
+        return error("इस आईडी/मोबाइल नंबर से कोई पंजीकृत खाता नहीं मिला।", 404);
+      }
+
+      const u = userRes.rows[0];
+      if (u.status !== "ACTIVE") {
+        return error("⚠️ यह खाता वर्तमान में निष्क्रिय (Deactivated) है। कृपया PHQ कंट्रोल रूम से संपर्क करें।", 403);
+      }
+
+      const targetMobile = (u.mobile || process.env.ADMIN_BOOTSTRAP_MOBILE || "7023233248").replace(/\D/g, "").slice(-10);
+      if (targetMobile.length !== 10) {
+        return error("इस खाते से कोई वैध 10-अंकीय मोबाइल नंबर लिंक नहीं है। कृपया PHQ से संपर्क करें।", 400);
+      }
+
+      const otpCode = String(crypto.randomInt(100000, 999999));
+      const expiresAt = Date.now() + 10 * 60 * 1000;
+      const sentAt = Date.now();
+      const fpOtpKey = `FP:${crypto.createHash("sha256").update(String(u.id)).digest("hex").slice(0, 12)}`;
+
+      await db.execute({
+        sql: `REPLACE INTO otp_codes (mobile, code, expires_at, attempts, sent_at)
+              VALUES (?, ?, ?, 0, ?)`,
+        args: [fpOtpKey, otpCode, expiresAt, sentAt]
+      });
+
+      const resetToken = createPasswordResetToken({
+        id: u.id,
+        username: u.username,
+        role: u.role,
+        mobile: targetMobile
+      });
+
+      const otpPayload = {
+        mobile: targetMobile,
+        otp: otpCode,
+        username: u.username,
+        role: u.role
+      };
+      if (process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME) {
+        await sendAdminOtpNotification(otpPayload);
+      } else {
+        sendAdminOtpNotification(otpPayload).catch((err) => {
+          console.error("[Forgot Password OTP Dispatch Error]:", err.message);
+        });
+      }
+
+      const shouldSimulate = String(process.env.ENABLE_OTP_SIMULATION ?? "true").trim().toLowerCase() !== "false";
+      return json({
+        success: true,
+        resetToken,
+        username: u.username,
+        maskedMobile: maskMobile(targetMobile),
+        simulatedOtp: shouldSimulate ? otpCode : undefined,
+        message: `6-अंकीय OTP पंजीकृत मोबाइल (${maskMobile(targetMobile)}) पर भेज दिया गया है।`
+      });
+    }
+
+    // 0c. Forgot Password (Verify OTP & Update Password in Database)
+    if (pathname === "/auth/forgot-password/reset" && method === "POST") {
+      if (adminLoginLimiter.isRateLimited(clientIp)) {
+        return error("अत्यधिक प्रयास। कृपया 1 मिनट बाद पुनः प्रयास करें।", 429);
+      }
+
+      const body = await parseJsonBody(req);
+      const resetToken = (body.resetToken || "").trim();
+      const enteredOtp = String(body.otp || "").trim();
+
+      let newPassword = "";
+      if (body.encryptedNewPassword) {
+        const decrypted = decryptLoginPassword(body.encryptedNewPassword);
+        if (decrypted === null) {
+          return json({ success: false, refreshKey: true, error: "सुरक्षा सत्र कुंजी अमान्य/पुरानी हो गई है। कृपया पुनः प्रयास करें।" }, 400);
+        }
+        newPassword = decrypted.trim();
+      } else {
+        newPassword = String(body.newPassword || "").trim();
+      }
+
+      if (!resetToken || !enteredOtp || !newPassword) {
+        return error("सत्र टोकन, 6-अंकीय OTP और नया पासवर्ड सभी आवश्यक हैं।", 400);
+      }
+      if (newPassword.length < 8 || newPassword.length > 100) {
+        return error("नया पासवर्ड कम से कम 8 अक्षरों का होना आवश्यक है।", 400);
+      }
+
+      const tokenPayload = verifyPasswordResetToken(resetToken);
+      if (!tokenPayload) {
+        return error("पासवर्ड रीसेट सत्र समाप्त या अमान्य है। कृपया पुनः OTP भेजें।", 401);
+      }
+
+      const fpOtpKey = `FP:${crypto.createHash("sha256").update(String(tokenPayload.id)).digest("hex").slice(0, 12)}`;
+      const otpRow = await db.execute({
+        sql: "SELECT code, expires_at, attempts FROM otp_codes WHERE mobile = ? LIMIT 1",
+        args: [fpOtpKey]
+      });
+
+      if (otpRow.rows.length === 0) {
+        return error("OTP नहीं मिला अथवा समाप्त हो चुका है। कृपया पुनः OTP भेजें।", 400);
+      }
+
+      const { code: savedCode, expires_at: expiresAt, attempts } = otpRow.rows[0];
+      const expNum = Number(expiresAt);
+      const expiryTime = Number.isFinite(expNum) ? expNum : Date.parse(expiresAt);
+      if (!Number.isFinite(expiryTime) || Date.now() > expiryTime) {
+        await db.execute({ sql: "DELETE FROM otp_codes WHERE mobile = ?", args: [fpOtpKey] });
+        return error("OTP की समय सीमा समाप्त हो चुकी है। कृपया नया OTP मंगाएं।", 400);
+      }
+
+      if (attempts >= 5) {
+        await db.execute({ sql: "DELETE FROM otp_codes WHERE mobile = ?", args: [fpOtpKey] });
+        return error("अत्यधिक गलत OTP प्रयास। कृपया नया OTP मंगाएं।", 429);
+      }
+
+      const savedBuf = Buffer.from(String(savedCode || ""), "utf8");
+      const enteredBuf = Buffer.from(enteredOtp, "utf8");
+      if (savedBuf.length !== enteredBuf.length || !crypto.timingSafeEqual(savedBuf, enteredBuf)) {
+        await db.execute({ sql: "UPDATE otp_codes SET attempts = attempts + 1 WHERE mobile = ?", args: [fpOtpKey] });
+        return error("अमान्य OTP कोड! कृपया सही 6-अंकीय OTP दर्ज करें।", 400);
+      }
+
+      await db.execute({ sql: "DELETE FROM otp_codes WHERE mobile = ?", args: [fpOtpKey] });
+
+      const newPasswordHash = hashPassword(newPassword);
+      await db.execute({
+        sql: "UPDATE admin_users SET password_hash = ?, plain_passcode = '' WHERE id = ? AND status = 'ACTIVE'",
+        args: [newPasswordHash, tokenPayload.id]
+      });
+
+      try {
+        await db.execute({
+          sql: "INSERT INTO audit_logs (actor, action, details, ip, created_at) VALUES (?, ?, ?, ?, ?)",
+          args: [
+            tokenPayload.username,
+            "PASSWORD_RESET_VIA_OTP",
+            `Role: ${tokenPayload.role} | Reset via OTP on mobile ${maskMobile(tokenPayload.mobile)}`,
+            clientIp,
+            getIstMysqlDatetime()
+          ]
+        });
+      } catch (e) {}
+
+      return json({
+        success: true,
+        username: tokenPayload.username,
+        message: "✅ नया पासवर्ड सफलतापूर्वक सेट हो गया है! अब आप नए पासवर्ड से लॉगिन कर सकते हैं।"
       });
     }
     // 1. Health & Status Check

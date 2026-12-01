@@ -531,6 +531,52 @@ export function verifyOtpVerificationToken(token, expectedMobile) {
 }
 
 /**
+ * 7c. Admin / Volunteer Password Reset Tokens (HMAC-SHA256 Signed, 10 min expiry)
+ */
+export function createPasswordResetToken(user) {
+  const payload = {
+    purpose: "password_reset",
+    id: user.id,
+    username: user.username,
+    role: user.role,
+    mobile: String(user.mobile || "").replace(/\D/g, "").slice(-10),
+    exp: Date.now() + 10 * 60 * 1000
+  };
+  const b64Payload = Buffer.from(JSON.stringify(payload)).toString("base64url");
+  const signature = crypto
+    .createHmac("sha256", getAppSecret())
+    .update(`PWRESET:${b64Payload}`)
+    .digest("base64url");
+  return `${b64Payload}.${signature}`;
+}
+
+export function verifyPasswordResetToken(token) {
+  if (!token || typeof token !== "string" || !token.includes(".")) return null;
+  const parts = token.split(".");
+  if (parts.length !== 2) return null;
+  const [b64Payload, signature] = parts;
+
+  const expectedSig = crypto
+    .createHmac("sha256", getAppSecret())
+    .update(`PWRESET:${b64Payload}`)
+    .digest("base64url");
+
+  if (signature.length !== expectedSig.length) return null;
+  try {
+    if (!crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expectedSig))) {
+      return null;
+    }
+    const payload = JSON.parse(Buffer.from(b64Payload, "base64url").toString("utf8"));
+    if (payload.purpose !== "password_reset" || !payload.id || !payload.exp || Date.now() > payload.exp) {
+      return null;
+    }
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * 7b. Server-Side Expo Kit Handover Verification Tokens
  * Cryptographically certifies that a runner's kit handover was authenticated
  * via Runner Mobile OTP. Valid for 20 minutes to finalize kit/RFID issuance.

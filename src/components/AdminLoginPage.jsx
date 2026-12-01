@@ -3,7 +3,7 @@ import {
   Lock, ArrowLeft, KeyRound, UserCheck, AlertTriangle, 
   Eye, EyeOff, Building2, ChevronRight, PackageCheck, Shield, LogIn
 } from 'lucide-react';
-import { apiAdminLogin, apiExpoLogin, apiAdminVerifyOtp, apiAdminResendOtp } from '../services/api';
+import { apiAdminLogin, apiExpoLogin, apiAdminVerifyOtp, apiAdminResendOtp, apiForgotPasswordSendOtp, apiForgotPasswordReset } from '../services/api';
 
 export const EXPO_COUNTERS = [
   { id: "auto", name: "✨ प्रोफ़ाइल के अनुसार स्वतः निर्धारित (Auto Detect Station)" },
@@ -32,7 +32,7 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
   const [errorMessage, setErrorMessage] = useState('');
 
   // 2FA OTP States
-  const [step, setStep] = useState('credentials'); // 'credentials' | 'otp'
+  const [step, setStep] = useState('credentials'); // 'credentials' | 'otp' | 'forgot-request' | 'forgot-reset'
   const [tempToken, setTempToken] = useState('');
   const [maskedMobile, setMaskedMobile] = useState('');
   const [enteredOtp, setEnteredOtp] = useState('');
@@ -41,6 +41,18 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
   const [isVerifyingOtp, setIsVerifyingOtp] = useState(false);
   const [isResendingOtp, setIsResendingOtp] = useState(false);
   const [otpSuccessMessage, setOtpSuccessMessage] = useState('');
+
+  // Forgot Password States
+  const [fpIdentifier, setFpIdentifier] = useState('');
+  const [fpResetToken, setFpResetToken] = useState('');
+  const [fpMaskedMobile, setFpMaskedMobile] = useState('');
+  const [fpSimulatedOtp, setFpSimulatedOtp] = useState('');
+  const [fpOtp, setFpOtp] = useState('');
+  const [fpNewPassword, setFpNewPassword] = useState('');
+  const [fpConfirmPassword, setFpConfirmPassword] = useState('');
+  const [fpShowNewPassword, setFpShowNewPassword] = useState(false);
+  const [fpSuccessMessage, setFpSuccessMessage] = useState('');
+  const [isResettingPassword, setIsResettingPassword] = useState(false);
 
   // 60-second OTP countdown timer
   useEffect(() => {
@@ -224,6 +236,91 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
     setOtpSuccessMessage('');
   };
 
+  // Open Forgot Password Screen
+  const handleOpenForgotPassword = () => {
+    setFpIdentifier(accessType === 'expo' ? operatorName : username);
+    setFpResetToken('');
+    setFpMaskedMobile('');
+    setFpSimulatedOtp('');
+    setFpOtp('');
+    setFpNewPassword('');
+    setFpConfirmPassword('');
+    setFpSuccessMessage('');
+    setErrorMessage('');
+    setStep('forgot-request');
+  };
+
+  // Forgot Password Step 1: Send OTP
+  const handleForgotSendOtp = async (e) => {
+    if (e) e.preventDefault();
+    if (!fpIdentifier.trim()) {
+      setErrorMessage(accessType === 'expo'
+        ? 'कृपया वॉलंटियर आईडी या पंजीकृत मोबाइल नंबर दर्ज करें।'
+        : 'कृपया अधिकारी आईडी (Username) या पंजीकृत मोबाइल नंबर दर्ज करें।');
+      return;
+    }
+
+    setIsResettingPassword(true);
+    setErrorMessage('');
+    setFpSuccessMessage('');
+
+    try {
+      const res = await apiForgotPasswordSendOtp(fpIdentifier.trim(), accessType);
+      setIsResettingPassword(false);
+      if (res && res.success && res.resetToken) {
+        setFpResetToken(res.resetToken);
+        setFpMaskedMobile(res.maskedMobile || '');
+        setFpSimulatedOtp(res.simulatedOtp || '');
+        setFpOtp('');
+        setStep('forgot-reset');
+      } else {
+        setErrorMessage(res?.error || 'OTP भेजने में असमर्थ। कृपया पुनः प्रयास करें।');
+      }
+    } catch {
+      setIsResettingPassword(false);
+      setErrorMessage('सर्वर से कनेक्ट नहीं हो सका। कृपया पुनः प्रयास करें।');
+    }
+  };
+
+  // Forgot Password Step 2: Verify OTP & Set New Password
+  const handleForgotResetPassword = async (e) => {
+    if (e) e.preventDefault();
+    if (!fpOtp || fpOtp.trim().length < 6) {
+      setErrorMessage('कृपया 6-अंकीय OTP दर्ज करें।');
+      return;
+    }
+    if (!fpNewPassword || fpNewPassword.length < 8) {
+      setErrorMessage('नया पासवर्ड कम से कम 8 अक्षरों का होना आवश्यक है।');
+      return;
+    }
+    if (fpNewPassword !== fpConfirmPassword) {
+      setErrorMessage('नया पासवर्ड और कन्फर्म पासवर्ड मेल नहीं खा रहे हैं।');
+      return;
+    }
+
+    setIsResettingPassword(true);
+    setErrorMessage('');
+
+    try {
+      const res = await apiForgotPasswordReset(fpResetToken, fpOtp.trim(), fpNewPassword);
+      setIsResettingPassword(false);
+      if (res && res.success) {
+        setFpSuccessMessage(res.message || 'पासवर्ड सफलतापूर्वक बदल दिया गया है।');
+        if (res.username) {
+          if (accessType === 'expo') setOperatorName(res.username);
+          else setUsername(res.username);
+        }
+        setPassword('');
+        setStep('credentials');
+      } else {
+        setErrorMessage(res?.error || 'पासवर्ड रीसेट विफल रहा। कृपया पुनः प्रयास करें।');
+      }
+    } catch {
+      setIsResettingPassword(false);
+      setErrorMessage('सर्वर से कनेक्ट नहीं हो सका। कृपया पुनः प्रयास करें।');
+    }
+  };
+
   return (
     <div style={{
       minHeight: '100vh',
@@ -322,19 +419,261 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
               )}
             </div>
             <h1 style={{ fontSize: '1.22rem', fontWeight: 800, margin: '0 0 4px', color: '#0f172a' }}>
-              {step === 'otp' ? 'OTP सत्यापन' : (accessType === 'expo' ? 'एक्सपो किट व गेट स्कैनर लॉगिन' : 'प्रशासनिक लॉगिन')}
+              {step === 'otp'
+                ? 'OTP सत्यापन'
+                : (step === 'forgot-request' || step === 'forgot-reset')
+                  ? 'पासवर्ड रीसेट (Forgot Password)'
+                  : (accessType === 'expo' ? 'एक्सपो किट व गेट स्कैनर लॉगिन' : 'प्रशासनिक लॉगिन')}
             </h1>
             <p style={{ margin: 0, fontSize: '0.82rem', color: '#64748b' }}>
               {step === 'otp'
                 ? 'अधिकृत मोबाइल पर प्रेषित 6-अंकीय OTP दर्ज करें'
-                : (accessType === 'expo' 
-                    ? 'टी-शर्ट, चेस्ट बिब आवंटन व गेट एंट्री अधिकृत स्टेशन' 
-                    : 'राजस्थान पुलिस मुख्यालय')}
+                : (step === 'forgot-request' || step === 'forgot-reset')
+                  ? 'पंजीकृत मोबाइल पर OTP सत्यापन द्वारा नया पासवर्ड सेट करें'
+                  : (accessType === 'expo' 
+                      ? 'टी-शर्ट, चेस्ट बिब आवंटन व गेट एंट्री अधिकृत स्टेशन' 
+                      : 'राजस्थान पुलिस मुख्यालय')}
             </p>
           </div>
 
           <div style={{ padding: '20px 18px' }}>
-            {step === 'otp' ? (
+            {step === 'forgot-request' ? (
+              <div>
+                {errorMessage && (
+                  <div style={{
+                    background: '#fef2f2',
+                    border: '1px solid #f87171',
+                    color: '#991b1b',
+                    padding: '10px 14px',
+                    borderRadius: '6px',
+                    fontSize: '0.82rem',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    marginBottom: '16px'
+                  }}>
+                    <AlertTriangle size={16} color="#dc2626" style={{ flexShrink: 0 }} />
+                    <span>{errorMessage}</span>
+                  </div>
+                )}
+
+                <form onSubmit={handleForgotSendOtp} autoComplete="off">
+                  <div style={{ marginBottom: '16px' }}>
+                    <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, color: '#1e293b', marginBottom: '6px' }}>
+                      {accessType === 'expo' ? 'वॉलंटियर आईडी या पंजीकृत मोबाइल नंबर:' : 'अधिकारी आईडी (Username) या पंजीकृत मोबाइल:'}
+                    </label>
+                    <input
+                      type="text"
+                      autoComplete="off"
+                      value={fpIdentifier}
+                      onChange={(e) => setFpIdentifier(e.target.value)}
+                      required
+                      placeholder={accessType === 'expo' ? 'उदा. vol_rohan_3248 अथवा 7023233248' : 'उदा. phq_admin अथवा 7023233248'}
+                      style={{
+                        width: '100%',
+                        padding: '10px 12px',
+                        background: '#ffffff',
+                        border: '1.5px solid #cbd5e1',
+                        borderRadius: '6px',
+                        color: '#0f172a',
+                        fontSize: '0.9rem',
+                        outline: 'none',
+                        boxSizing: 'border-box'
+                      }}
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={isResettingPassword}
+                    style={{
+                      width: '100%',
+                      padding: '11px 16px',
+                      background: '#0b3a75',
+                      color: '#ffffff',
+                      border: 'none',
+                      borderRadius: '6px',
+                      fontSize: '0.95rem',
+                      fontWeight: 800,
+                      cursor: isResettingPassword ? 'not-allowed' : 'pointer',
+                      opacity: isResettingPassword ? 0.7 : 1
+                    }}
+                  >
+                    {isResettingPassword ? 'OTP भेजा जा रहा है...' : 'OTP भेजें →'}
+                  </button>
+
+                  <div style={{ marginTop: '14px', textAlign: 'center' }}>
+                    <button
+                      type="button"
+                      onClick={handleBackToCredentials}
+                      style={{ background: 'transparent', border: 'none', color: '#475569', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer', textDecoration: 'underline' }}
+                    >
+                      &larr; लॉगिन स्क्रीन पर वापस जाएं
+                    </button>
+                  </div>
+                </form>
+              </div>
+            ) : step === 'forgot-reset' ? (
+              <div>
+                <div style={{
+                  background: '#f8fafc',
+                  border: '1px solid #e2e8f0',
+                  borderRadius: '8px',
+                  padding: '12px 14px',
+                  marginBottom: '14px',
+                  textAlign: 'center'
+                }}>
+                  <p style={{ margin: '0 0 3px', fontSize: '0.88rem', fontWeight: 700, color: '#0f172a' }}>
+                    मोबाइल (+91 {fpMaskedMobile}) पर भेजा गया 6-अंकीय OTP दर्ज करें
+                  </p>
+                  <p style={{ margin: 0, fontSize: '0.76rem', color: '#64748b' }}>
+                    यह OTP 10 मिनट के लिए मान्य है
+                  </p>
+                </div>
+
+                {fpSimulatedOtp && (
+                  <div style={{
+                    background: '#eff6ff',
+                    border: '1px solid #bfdbfe',
+                    borderRadius: '6px',
+                    padding: '8px 12px',
+                    marginBottom: '14px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '8px',
+                    fontSize: '0.8rem'
+                  }}>
+                    <span style={{ color: '#1e40af' }}>
+                      डेमो कोड: <strong style={{ letterSpacing: '1px' }}>{fpSimulatedOtp}</strong>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setFpOtp(fpSimulatedOtp)}
+                      style={{
+                        background: '#2563eb',
+                        color: '#ffffff',
+                        border: 'none',
+                        borderRadius: '4px',
+                        padding: '4px 8px',
+                        fontSize: '0.75rem',
+                        fontWeight: 700,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      Auto-Fill
+                    </button>
+                  </div>
+                )}
+
+                {errorMessage && (
+                  <div style={{
+                    background: '#fef2f2',
+                    border: '1px solid #f87171',
+                    color: '#991b1b',
+                    padding: '10px 14px',
+                    borderRadius: '6px',
+                    fontSize: '0.82rem',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    marginBottom: '14px'
+                  }}>
+                    <AlertTriangle size={16} color="#dc2626" style={{ flexShrink: 0 }} />
+                    <span>{errorMessage}</span>
+                  </div>
+                )}
+
+                <form onSubmit={handleForgotResetPassword} autoComplete="off">
+                  <div style={{ marginBottom: '12px' }}>
+                    <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: '#1e293b', marginBottom: '4px' }}>
+                      6-अंकीय OTP:
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      autoComplete="one-time-code"
+                      value={fpOtp}
+                      onChange={(e) => setFpOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      required
+                      placeholder="• • • • • •"
+                      style={{ width: '100%', padding: '10px 12px', border: '1.5px solid #cbd5e1', borderRadius: '6px', fontSize: '1rem', fontWeight: 700, letterSpacing: '4px', textAlign: 'center', boxSizing: 'border-box' }}
+                    />
+                  </div>
+
+                  <div style={{ marginBottom: '12px' }}>
+                    <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: '#1e293b', marginBottom: '4px' }}>
+                      नया पासवर्ड (कम से कम 8 अक्षर):
+                    </label>
+                    <div style={{ position: 'relative' }}>
+                      <input
+                        type={fpShowNewPassword ? 'text' : 'password'}
+                        autoComplete="new-password"
+                        value={fpNewPassword}
+                        onChange={(e) => setFpNewPassword(e.target.value)}
+                        required
+                        minLength={8}
+                        placeholder="नया मजबूत पासवर्ड दर्ज करें"
+                        style={{ width: '100%', padding: '10px 38px 10px 12px', border: '1.5px solid #cbd5e1', borderRadius: '6px', fontSize: '0.9rem', boxSizing: 'border-box' }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setFpShowNewPassword(!fpShowNewPassword)}
+                        style={{ position: 'absolute', right: '8px', top: '50%', transform: 'translateY(-50%)', background: 'transparent', border: 'none', color: '#64748b', cursor: 'pointer' }}
+                      >
+                        {fpShowNewPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div style={{ marginBottom: '16px' }}>
+                    <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: '#1e293b', marginBottom: '4px' }}>
+                      नए पासवर्ड की पुष्टि करें (Confirm Password):
+                    </label>
+                    <input
+                      type={fpShowNewPassword ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      value={fpConfirmPassword}
+                      onChange={(e) => setFpConfirmPassword(e.target.value)}
+                      required
+                      minLength={8}
+                      placeholder="पासवर्ड दोबारा दर्ज करें"
+                      style={{ width: '100%', padding: '10px 12px', border: '1.5px solid #cbd5e1', borderRadius: '6px', fontSize: '0.9rem', boxSizing: 'border-box' }}
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={isResettingPassword}
+                    style={{
+                      width: '100%',
+                      padding: '11px 16px',
+                      background: '#047857',
+                      color: '#ffffff',
+                      border: 'none',
+                      borderRadius: '6px',
+                      fontSize: '0.95rem',
+                      fontWeight: 800,
+                      cursor: isResettingPassword ? 'not-allowed' : 'pointer',
+                      opacity: isResettingPassword ? 0.7 : 1
+                    }}
+                  >
+                    {isResettingPassword ? 'अपडेट हो रहा है...' : 'पासवर्ड अपडेट करें ✓'}
+                  </button>
+
+                  <div style={{ marginTop: '12px', textAlign: 'center' }}>
+                    <button
+                      type="button"
+                      onClick={handleBackToCredentials}
+                      style={{ background: 'transparent', border: 'none', color: '#475569', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer', textDecoration: 'underline' }}
+                    >
+                      &larr; लॉगिन स्क्रीन पर वापस जाएं
+                    </button>
+                  </div>
+                </form>
+              </div>
+            ) : step === 'otp' ? (
               /* SCREEN 2: CLEAN OTP VERIFICATION SCREEN */
               <div>
                 {/* Clean, Simple Notification Text without heavy words */}
@@ -402,6 +741,22 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
                     marginBottom: '16px'
                   }}>
                     {otpSuccessMessage}
+                  </div>
+                )}
+
+                {/* Password Reset Success Banner */}
+                {fpSuccessMessage && (
+                  <div style={{
+                    background: '#f0fdf4',
+                    border: '1px solid #86efac',
+                    color: '#166534',
+                    padding: '10px 14px',
+                    borderRadius: '6px',
+                    fontSize: '0.82rem',
+                    fontWeight: 700,
+                    marginBottom: '16px'
+                  }}>
+                    {fpSuccessMessage}
                   </div>
                 )}
 
@@ -594,6 +949,22 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
                   </div>
                 </div>
 
+                {/* Password Reset Success Banner */}
+                {fpSuccessMessage && (
+                  <div style={{
+                    background: '#f0fdf4',
+                    border: '1px solid #86efac',
+                    color: '#166534',
+                    padding: '10px 14px',
+                    borderRadius: '6px',
+                    fontSize: '0.82rem',
+                    fontWeight: 700,
+                    marginBottom: '16px'
+                  }}>
+                    {fpSuccessMessage}
+                  </div>
+                )}
+
                 {/* Error Message Alert */}
                 {errorMessage && (
                   <div style={{
@@ -725,6 +1096,24 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
                         title={showPassword ? 'पासवर्ड छुपाएं' : 'पासवर्ड देखें'}
                       >
                         {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                      </button>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '6px' }}>
+                      <button
+                        type="button"
+                        onClick={handleOpenForgotPassword}
+                        style={{
+                          background: 'transparent',
+                          border: 'none',
+                          padding: 0,
+                          color: '#0b3a75',
+                          fontSize: '0.78rem',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          textDecoration: 'underline'
+                        }}
+                      >
+                        पासवर्ड भूल गए? (Forgot Password)
                       </button>
                     </div>
                   </div>

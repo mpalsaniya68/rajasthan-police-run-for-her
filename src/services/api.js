@@ -331,6 +331,54 @@ export async function apiExpoLogin(operatorNameOrUser, counterIdOrPass, counterN
   }
 }
 
+export async function apiForgotPasswordSendOtp(identifier, accessType = "phq") {
+  try {
+    const res = await fetchWithRetry(`${API_BASE}/auth/forgot-password/send-otp`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ identifier, accessType })
+    });
+    return await res.json();
+  } catch (err) {
+    console.error("apiForgotPasswordSendOtp error:", err);
+    return { success: false, error: "सर्वर से संपर्क नहीं हो सका। कृपया पुनः प्रयास करें।" };
+  }
+}
+
+export async function apiForgotPasswordReset(resetToken, otp, newPassword) {
+  try {
+    const encryptedNewPassword = await encryptPasswordForTransit(newPassword);
+    const buildBody = (enc) => (
+      enc
+        ? { resetToken, otp, encryptedNewPassword: enc, alg: "RSA-OAEP-256" }
+        : { resetToken, otp, newPassword }
+    );
+
+    let res = await fetchWithRetry(`${API_BASE}/auth/forgot-password/reset`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(buildBody(encryptedNewPassword))
+    });
+    let parsed = await res.json();
+
+    if (parsed?.refreshKey && encryptedNewPassword) {
+      const freshEnc = await encryptPasswordForTransit(newPassword, true);
+      if (freshEnc) {
+        res = await fetchWithRetry(`${API_BASE}/auth/forgot-password/reset`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(buildBody(freshEnc))
+        });
+        parsed = await res.json();
+      }
+    }
+    return parsed;
+  } catch (err) {
+    console.error("apiForgotPasswordReset error:", err);
+    return { success: false, error: "पासवर्ड रीसेट करने में त्रुटि हुई।" };
+  }
+}
+
 export async function apiAdminVerifyOtp(tempToken, otp) {
   try {
     const res = await fetchWithRetry(`${API_BASE}/admin/verify-otp`, {
