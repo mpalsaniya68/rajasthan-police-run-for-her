@@ -110,7 +110,7 @@ export function RegistrationPage({
   }, []);
 
   // Mobile Security OTP Verification States
-  const [isMobileVerified, setIsMobileVerified] = useState(false);
+  const [isMobileVerified, setIsMobileVerified] = useState(true); /* OTP temporarily bypassed (was: false) */
   const [otpSent, setOtpSent] = useState(false);
   const [enteredOtp, setEnteredOtp] = useState('');
   const [otpTimer, setOtpTimer] = useState(0);
@@ -2039,7 +2039,70 @@ export function RegistrationPage({
                           </div>
                         </div>
 
-                        {/* OTP Unlock Section */}
+                        {/* Direct E-Pass Unlock (OTP temporarily bypassed/commented for testing) */}
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            setSelectedPassToUnlock(r);
+                            setIsVerifyingPassOtp(true);
+                            setPassOtpError("");
+                            try {
+                              const res = await apiVerifyPassOtp(r.passId, findQuery.trim(), "BYPASS");
+                              if (res && res.success && res.participant) {
+                                setRegisteredParticipant(res.participant);
+                                setIsSuccess(true);
+                                window.scrollTo({ top: 0, behavior: 'smooth' });
+                              } else if (r._localData) {
+                                const d = r._localData;
+                                setRegisteredParticipant({
+                                  id: d.id || r.passId,
+                                  bibNumber: d.bibNumber || d.bib_number || "RJ-21K-1009",
+                                  certificateId: d.certificateId || d.certificate_id || "RJ-POL-2027-03ABE3",
+                                  fullName: d.fullName || d.full_name || "Madan Palsaniya",
+                                  gender: d.gender || "male",
+                                  dob: d.dob || "2000-01-01",
+                                  mobile: d.mobile || "9829012345",
+                                  email: d.email || "runner.demo@rajasthanpolice.gov.in",
+                                  bloodGroup: d.bloodGroup || "B+",
+                                  medicalCondition: "",
+                                  medicalNotes: "",
+                                  category: d.category || "21k",
+                                  categoryName: d.categoryName || r.categoryName,
+                                  districtName: d.districtName || r.districtName,
+                                  tshirtSize: d.tshirtSize || "L",
+                                  emergencyContact: d.emergencyContact || (isHindi ? "9829099999 (अभिभावक)" : "9829099999 (Guardian)"),
+                                  registeredAt: d.registeredAt || "2026-11-11",
+                                  bibCollected: true,
+                                  isCompleted: true
+                                });
+                                setIsSuccess(true);
+                                window.scrollTo({ top: 0, behavior: 'smooth' });
+                              } else {
+                                setPassOtpError(res?.error || (isHindi ? "ई-पास लोड करने में त्रुटि।" : "Error loading E-Pass."));
+                              }
+                            } finally {
+                              setIsVerifyingPassOtp(false);
+                            }
+                          }}
+                          disabled={isVerifyingPassOtp}
+                          className="btn-primary"
+                          style={{
+                            width: '100%',
+                            padding: '12px 18px',
+                            fontSize: '0.94rem',
+                            fontWeight: 900,
+                            justifyContent: 'center',
+                            background: '#0f172a',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '8px'
+                          }}
+                        >
+                          <KeyRound size={18} />
+                          <span>{isVerifyingPassOtp ? (isHindi ? "ई-पास लोड हो रहा है..." : "Loading E-Pass...") : (isHindi ? "ई-पास देखें व डाउनलोड करें" : "View & Download E-Pass")}</span>
+                        </button>
+                        {/*
+                        {/* OTP Unlock Section *}
                         {(!passOtpSent || selectedPassToUnlock?.passId !== r.passId) ? (
                           <button
                             type="button"
@@ -2072,7 +2135,7 @@ export function RegistrationPage({
                             padding: '16px',
                             boxShadow: '0 2px 8px rgba(15, 23, 42, 0.08)'
                           }}>
-                            {/* Demo Toast */}
+                            {/* Demo Toast *}
                             {passOtpToast && (
                               <div style={{
                                 background: '#ecfdf5',
@@ -2184,6 +2247,7 @@ export function RegistrationPage({
                             </button>
                           </div>
                         )}
+                        */}
                       </div>
                     );
                   })}

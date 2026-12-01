@@ -565,8 +565,10 @@ export async function handleApiRequest(req, res) {
       });
     }
 
-    // 0b. Forgot Password (Send OTP to Admin / Registered Volunteer's Mobile)
+    // 0b. Forgot Password (Temporarily disabled/commented for testing — single git revert restores it)
     if (pathname === "/auth/forgot-password/send-otp" && method === "POST") {
+      return error("पासवर्ड रीसेट सुविधा अस्थायी रूप से बंद है।", 403);
+      /*
       if (adminLoginLimiter.isRateLimited(clientIp)) {
         return error("अत्यधिक प्रयास। कृपया 1 मिनट बाद पुनः प्रयास करें।", 429);
       }
@@ -649,10 +651,13 @@ export async function handleApiRequest(req, res) {
         simulatedOtp: shouldSimulate ? otpCode : undefined,
         message: `6-अंकीय OTP पंजीकृत मोबाइल (${maskMobile(targetMobile)}) पर भेज दिया गया है।`
       });
+      */
     }
 
-    // 0c. Forgot Password (Verify OTP & Update Password in Database)
+    // 0c. Forgot Password Reset (Temporarily disabled/commented for testing)
     if (pathname === "/auth/forgot-password/reset" && method === "POST") {
+      return error("पासवर्ड रीसेट सुविधा अस्थायी रूप से बंद है।", 403);
+      /*
       if (adminLoginLimiter.isRateLimited(clientIp)) {
         return error("अत्यधिक प्रयास। कृपया 1 मिनट बाद पुनः प्रयास करें।", 429);
       }
@@ -740,6 +745,7 @@ export async function handleApiRequest(req, res) {
         username: tokenPayload.username,
         message: "✅ नया पासवर्ड सफलतापूर्वक सेट हो गया है! अब आप नए पासवर्ड से लॉगिन कर सकते हैं।"
       });
+      */
     }
     // 1. Health & Status Check
     if ((pathname === "/health" || pathname === "/") && method === "GET") {
@@ -1225,9 +1231,11 @@ export async function handleApiRequest(req, res) {
       const query = (body.query || "").trim();
       const otp = (body.otp || "").trim();
 
+      /* OTP check temporarily bypassed for testing
       if (!otp) {
         return error("कृपया 6-अंकीय OTP दर्ज करें।", 400);
       }
+      */
 
       // 1. Check L1 cache first
       let r = null;
@@ -1303,6 +1311,7 @@ export async function handleApiRequest(req, res) {
         return error("धावक रिकॉर्ड नहीं मिला।", 404);
       }
 
+      /* OTP verification temporarily bypassed for testing
       let result = otpManager.verifyOtp(r.mobile, otp);
 
       // Distributed DB Fallback (critical for Vercel Serverless multi-instance sync)
@@ -1334,6 +1343,7 @@ export async function handleApiRequest(req, res) {
       if (!result.success) {
         return error(result.message, 400);
       }
+      */
 
       return json({
         success: true,
@@ -1386,6 +1396,7 @@ export async function handleApiRequest(req, res) {
         return error("सुरक्षा चेतावनी: बॉट गतिविधि दर्ज की गई (Bot Detected)।", 400);
       }
 
+      /* OTP verification temporarily bypassed for testing
       // Cryptographic OTP verification token check (Strict Enforcement: Zero-Bypass)
       const isValidToken = data.otpVerificationToken 
         ? verifyOtpVerificationToken(data.otpVerificationToken, data.mobile) 
@@ -1394,6 +1405,7 @@ export async function handleApiRequest(req, res) {
       if (!isValidToken) {
         return error("मोबाइल सत्यापन अनिवार्य है। कृपया पहले 6-अंकीय OTP सत्यापित करें।", 403);
       }
+      */
 
       // Check mobile registration limit: Max 5 registrations per mobile number
       const mobileCountRes = await db.execute({
@@ -2135,6 +2147,15 @@ export async function handleApiRequest(req, res) {
         return error("अमान्य क्रेडेंशियल्स! कृपया सही अधिकृत पुलिस आईडी और पासवर्ड दर्ज करें।", 401);
       }
 
+      // Direct Login (2FA OTP temporarily bypassed/commented for testing)
+      const directToken = createAdminToken(authenticatedUser);
+      return json({
+        success: true,
+        token: directToken,
+        user: authenticatedUser
+      });
+
+      /*
       // Step 2: 2FA OTP Generation
       const targetMobile = authenticatedUser.mobile || process.env.ADMIN_BOOTSTRAP_MOBILE || "7023233248";
       const generatedOtp = String(Math.floor(100000 + Math.random() * 900000));
@@ -2171,6 +2192,7 @@ export async function handleApiRequest(req, res) {
         maskedMobile: maskMobile(targetMobile),
         simulatedOtp: shouldProvideAdminCode ? generatedOtp : undefined
       });
+      */
     }
 
     // 7a. Admin 2FA OTP Verification
@@ -2357,6 +2379,15 @@ export async function handleApiRequest(req, res) {
           counterName: assignedCounterName
         };
 
+        // Direct Expo Login (2FA OTP temporarily bypassed/commented for testing)
+        const directToken = createAdminToken(authenticatedUser);
+        return json({
+          success: true,
+          token: directToken,
+          user: authenticatedUser
+        });
+
+        /*
         const targetMobile = authenticatedUser.mobile || process.env.ADMIN_BOOTSTRAP_MOBILE || "7023233248";
         const generatedOtp = String(Math.floor(100000 + Math.random() * 900000));
         const tempToken = createAdmin2faToken(authenticatedUser, targetMobile, generatedOtp);
@@ -2391,6 +2422,7 @@ export async function handleApiRequest(req, res) {
           maskedMobile: maskMobile(targetMobile),
           simulatedOtp: (process.env.ENABLE_OTP_SIMULATION !== "false") ? generatedOtp : undefined
         });
+        */
       }
 
       // Step B: Station-Based Generic Login with Master Passcode (Fallback / Supervisor Mode)
@@ -2417,6 +2449,15 @@ export async function handleApiRequest(req, res) {
         mobile: process.env.ADMIN_BOOTSTRAP_MOBILE || "7023233248"
       };
 
+      // Direct Expo Station Login (2FA OTP temporarily bypassed/commented for testing)
+      const directStationToken = createAdminToken(user);
+      return json({
+        success: true,
+        token: directStationToken,
+        user
+      });
+
+      /*
       const targetMobile = user.mobile;
       const generatedOtp = String(Math.floor(100000 + Math.random() * 900000));
       const tempToken = createAdmin2faToken(user, targetMobile, generatedOtp);
@@ -2444,6 +2485,7 @@ export async function handleApiRequest(req, res) {
         maskedMobile: maskMobile(targetMobile),
         simulatedOtp: (String(process.env.ENABLE_OTP_SIMULATION ?? "true").trim().toLowerCase() !== "false") ? generatedOtp : undefined
       });
+      */
     }
 
     // 7x. Admin: Volunteer Roster & Management (PHQ Admin Exclusive)
@@ -2989,9 +3031,10 @@ export async function handleApiRequest(req, res) {
       const idLast4 = (body.idLast4 || "").trim();
       const overrideReason = (body.overrideReason || "").trim();
 
-      let verificationMode = "UNVERIFIED";
-      let verificationDetail = "";
+      let verificationMode = "DIRECT_HANDOVER_BYPASS";
+      let verificationDetail = "OTP सत्यापन अस्थायी रूप से बायपास";
 
+      /* OTP / ID verification temporarily bypassed for testing
       if (verificationToken) {
         const isTokenValid = verifyHandoverVerificationToken(verificationToken, runner.bib_number);
         if (!isTokenValid) {
@@ -3011,6 +3054,7 @@ export async function handleApiRequest(req, res) {
       } else {
         return error("किट सुपुर्दगी से पूर्व धावक का मोबाइल OTP सत्यापन अनिवार्य है।", 403);
       }
+      */
 
       // Guard: Ensure event company's physical Bib Number isn't already assigned to another runner
       if (physicalBibNumber) {

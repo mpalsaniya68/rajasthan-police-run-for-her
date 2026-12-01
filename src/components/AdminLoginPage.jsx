@@ -1114,6 +1114,7 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
                         {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                       </button>
                     </div>
+                    {/* Forgot Password Link temporarily commented for testing
                     <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '6px' }}>
                       <button
                         type="button"
@@ -1132,6 +1133,7 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
                         {isHindi ? 'पासवर्ड भूल गए?' : 'Forgot Password?'}
                       </button>
                     </div>
+                    */}
                   </div>
 
                   {/* Submit Button */}
