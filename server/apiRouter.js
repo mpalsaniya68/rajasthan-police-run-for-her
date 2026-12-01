@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { db, isProductionTurso, isProductionMysql, getDbStatus, getIstMysqlDatetime } from "./db.js";
+import { enqueueTimingScan, flushTimingQueue, registerRfidMapping } from "./timingQueue.js";
 import {
   registrationSchema,
   bulkRegistrationSchema,
@@ -1426,46 +1427,84 @@ export async function handleApiRequest(req, res) {
       }
 
       const body = await parseJsonBody(req);
-      let bibNumber = (body.bibNumber || "").trim();
-      const rfidTag = (body.rfidTagId || body.tagId || "").trim();
-      const { checkpointId, checkpointName, km, scanTime, elapsedSeconds, pace, speedKmh } = body;
+      const result = await enqueueTimingScan({
+        bibNumber: body.bibNumber,
+        rfidTag: body.rfidTagId || body.tagId,
+        checkpointId: body.checkpointId,
+        checkpointName: body.checkpointName,
+        km: body.km,
+        scanTime: body.scanTime,
+        elapsedSeconds: body.elapsedSeconds,
+        pace: body.pace,
+        speedKmh: body.speedKmh
+      });
 
-      // Dynamic RFID Resolution: If timing hardware sends raw RFID Tag ID instead of Bib Number
-      if (!bibNumber && rfidTag) {
-        const findRunner = await db.execute({
-          sql: "SELECT bib_number FROM participants WHERE rfid_tag_id = ? LIMIT 1",
-          args: [rfidTag]
-        });
-        if (findRunner.rows.length > 0) {
-          bibNumber = findRunner.rows[0].bib_number;
-        }
-      }
-
-      if (!bibNumber || !checkpointId) {
+      if (result.status === "invalid") {
         return error("bibNumber (अथवा वैध rfidTagId) एवं checkpointId आवश्यक है।", 400);
       }
 
-      const now = getIstMysqlDatetime();
-      await db.execute({
-        sql: `INSERT INTO timing_scans (bib_number, checkpoint_id, checkpoint_name, km, scan_time, elapsed_seconds, pace, speed_kmh, created_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        args: [bibNumber, checkpointId, checkpointName || checkpointId, km || 0, scanTime || "06:30:00 AM", elapsedSeconds || 1800, pace || "5:00 min/km", speedKmh || 12.0, now]
+      return json({
+        success: true,
+        deduplicated: result.status === "deduplicated",
+        message: `Scan recorded at ${body.checkpointName || body.checkpointId}`
       });
+    }
 
-      // Update status if finish
-      if (checkpointId === "finish") {
-        await db.execute({
-          sql: "UPDATE participants SET status = 'FINISHED', finish_time = ? WHERE bib_number = ?",
-          args: [scanTime || "00:50:00", bibNumber]
-        });
-      } else {
-        await db.execute({
-          sql: "UPDATE participants SET status = 'ON_TRACK' WHERE bib_number = ? AND status != 'FINISHED'",
-          args: [bibNumber]
-        });
+    // 5b. High-Throughput Batch Timing Scan Ingestion (Up to 2,000 RFID mat reads per HTTP request)
+    if (pathname === "/tracking/batch" && method === "POST") {
+      const adminUser = extractAdminUser(req, parsedUrl);
+      const timingKey = req.headers["x-timing-key"] || parsedUrl.searchParams.get("key");
+      const validTimingKey = process.env.TIMING_API_KEY || "rajpol_timing_mat_hardware_key_2027";
+
+      if (!adminUser && timingKey !== validTimingKey) {
+        return error("अनधिकृत बैच टाइमिंग स्कैन (401 Unauthorized)। अधिकृत सत्र अथवा टाइमिंग की आवश्यक है।", 401);
       }
 
-      return json({ success: true, message: `Scan recorded at ${checkpointName || checkpointId}` });
+      const body = await parseJsonBody(req);
+      const scans = Array.isArray(body?.scans) ? body.scans : null;
+      if (!scans || scans.length === 0) {
+        return error("scans array आवश्यक है।", 400);
+      }
+      if (scans.length > 2000) {
+        return error("एक बैच में अधिकतम 2,000 स्कैन ही भेजे जा सकते हैं।", 400);
+      }
+
+      let queued = 0;
+      let deduplicated = 0;
+      let rejected = 0;
+
+      for (const s of scans) {
+        if (!s || typeof s !== "object") {
+          rejected++;
+          continue;
+        }
+        const resScan = await enqueueTimingScan({
+          bibNumber: s.bibNumber,
+          rfidTag: s.rfidTagId || s.tagId,
+          checkpointId: s.checkpointId,
+          checkpointName: s.checkpointName,
+          km: s.km,
+          scanTime: s.scanTime,
+          elapsedSeconds: s.elapsedSeconds,
+          pace: s.pace,
+          speedKmh: s.speedKmh
+        });
+        if (resScan.status === "queued") queued++;
+        else if (resScan.status === "deduplicated") deduplicated++;
+        else rejected++;
+      }
+
+      if (body?.flushNow) {
+        await flushTimingQueue();
+      }
+
+      return json({
+        success: true,
+        totalReceived: scans.length,
+        queued,
+        deduplicated,
+        rejected
+      });
     }
 
     // 6. Certificate Verification
@@ -2689,6 +2728,7 @@ export async function handleApiRequest(req, res) {
               WHERE id = ?`,
         args: [now, tag, physicalBibNumber, collectorRecord, runner.id]
       });
+      registerRfidMapping(tag, runner.bib_number);
 
       // Immutable Audit Log with Verification Mode & Details
       const sizeNote = (runner.tshirt_size && runner.tshirt_size !== 'N/A') ? `, Size: ${runner.tshirt_size}` : '';
@@ -3253,6 +3293,7 @@ export async function handleApiRequest(req, res) {
               WHERE id = ?`,
         args: [now, tag, physicalBibNumber, counter, runner.id]
       });
+      registerRfidMapping(tag, runner.bib_number);
 
       // Audit Log
       await db.execute({

@@ -4,6 +4,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 import { handleApiRequest } from "./apiRouter.js";
 import { initDatabase, getDbStatus } from "./db.js";
+import { flushTimingQueue } from "./timingQueue.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -175,12 +176,20 @@ async function startServer() {
   });
 
   // Graceful shutdown
-  const shutdown = () => {
+  const shutdown = async () => {
     if (retryTimeout) {
       clearTimeout(retryTimeout);
       retryTimeout = null;
     }
     console.log("\n[Server] Shutting down Rajasthan Police Marathon Server gracefully...");
+    try {
+      const flushed = await flushTimingQueue();
+      if (flushed?.flushed > 0) {
+        console.log(`[TimingQueue] Flushed ${flushed.flushed} buffered timing scans before exit.`);
+      }
+    } catch (err) {
+      console.error("[TimingQueue] Error flushing on shutdown:", err.message);
+    }
     server.close(() => {
       console.log("[Server] Closed all active connections. Safe exit.");
       process.exit(0);
