@@ -83,11 +83,11 @@ export function Footer({ onNavigate }) {
               {isHindi ? 'नोडल प्रकोष्ठ' : 'Nodal Cell'}
             </h4>
             <div style={{ fontSize: '0.8rem', color: '#cbd5e1', lineHeight: 1.6 }}>
-              <div style={{ marginBottom: '6px' }}>
-                <strong style={{ color: '#ffffff' }}>{isHindi ? 'राज्य नोडल अधिकारी:' : 'State Nodal Officer:'}</strong> {isHindi ? 'एडीजीपी (कम्युनिटी पुलिसिंग)' : 'ADGP (Community Policing)'}
+              <div style={{ marginBottom: '4px' }}>
+                <strong style={{ color: '#ffffff' }}>{isHindi ? 'राजस्थान पुलिस' : 'Rajasthan Police'}</strong>
               </div>
               <div style={{ marginBottom: '6px' }}>
-                <strong style={{ color: '#ffffff' }}>{isHindi ? 'ट्रैफिक समन्वय:' : 'Traffic Coordination:'}</strong> {isHindi ? 'डीसीपी (ट्रैफिक), जयपुर' : 'DCP (Traffic), Jaipur'}
+                {isHindi ? 'पुलिस मुख्यालय, लाल कोठी, टोंक रोड, जयपुर, राजस्थान - 302015' : 'Police Headquarters, Lal Kothi, Tonk Road, Jaipur, Rajasthan - 302015'}
               </div>
               <div style={{ marginBottom: '6px' }}>
                 <strong style={{ color: '#ffffff' }}>{isHindi ? 'ईमेल (साझेदारी व संपर्क):' : 'Email (Partnership & Query):'}</strong>{' '}
