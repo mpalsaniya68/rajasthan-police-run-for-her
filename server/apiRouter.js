@@ -13,6 +13,7 @@ import {
   generateCertificateId,
   generateSecureQrToken,
   verifyPassword,
+  verifyPasswordAsync,
   hashPassword,
   createAdminToken,
   verifyAdminToken,
@@ -1885,7 +1886,7 @@ export async function handleApiRequest(req, res) {
 
       let authenticatedUser = null;
 
-      if (userRes.rows.length > 0 && userRes.rows[0].status === "ACTIVE" && verifyPassword(password, userRes.rows[0].password_hash)) {
+      if (userRes.rows.length > 0 && userRes.rows[0].status === "ACTIVE" && (await verifyPasswordAsync(password, userRes.rows[0].password_hash))) {
         const u = userRes.rows[0];
         const isPhq = u.role === "SUPER_ADMIN" || u.role === "PHQ";
         authenticatedUser = {
@@ -1917,12 +1918,19 @@ export async function handleApiRequest(req, res) {
         expiresAt: Date.now() + 5 * 60 * 1000
       });
 
-      const notifRes = await sendAdminOtpNotification({
+      const otpPayload = {
         mobile: targetMobile,
         otp: generatedOtp,
         username: authenticatedUser.username,
         role: authenticatedUser.role
-      });
+      };
+      if (process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME) {
+        await sendAdminOtpNotification(otpPayload);
+      } else {
+        sendAdminOtpNotification(otpPayload).catch((err) => {
+          console.error("[Admin OTP Dispatch Error]:", err.message);
+        });
+      }
       const shouldProvideAdminCode = process.env.ENABLE_OTP_SIMULATION !== "false";
 
       return json({
@@ -2086,7 +2094,7 @@ export async function handleApiRequest(req, res) {
 
         const rawMaster = (process.env.EXPO_PASSCODE || "Expo@RajPol#2027").replace(/^["']|["']$/g, "").trim();
         const isMasterMatch = Boolean(rawMaster && inputPasscode === rawMaster);
-        const isPassValid = verifyPassword(inputPasscode, u.password_hash) || isMasterMatch;
+        const isPassValid = isMasterMatch || (await verifyPasswordAsync(inputPasscode, u.password_hash));
 
         if (!isPassValid) {
           return error("अमान्य सुरक्षा पासवर्ड या पिन! कृपया सही वॉलंटियर क्रेडेंशियल्स दर्ज करें।", 401);
@@ -2122,12 +2130,19 @@ export async function handleApiRequest(req, res) {
           expiresAt: Date.now() + 5 * 60 * 1000
         });
 
-        const notifRes = await sendAdminOtpNotification({
+        const otpPayload = {
           mobile: targetMobile,
           otp: generatedOtp,
           username: authenticatedUser.username,
           role: authenticatedUser.role
-        });
+        };
+        if (process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME) {
+          await sendAdminOtpNotification(otpPayload);
+        } else {
+          sendAdminOtpNotification(otpPayload).catch((err) => {
+            console.error("[Expo OTP Dispatch Error]:", err.message);
+          });
+        }
 
         return json({
           success: true,
