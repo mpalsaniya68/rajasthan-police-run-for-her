@@ -529,9 +529,12 @@ export async function handleApiRequest(req, res) {
       "Content-Type": "application/json; charset=utf-8",
       "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE",
       "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Timing-Key",
+      "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+      "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'; require-trusted-types-for 'script'",
       "X-Content-Type-Options": "nosniff",
-      "X-Frame-Options": "SAMEORIGIN",
-      "Cache-Control": "no-store, no-cache, must-revalidate"
+      "X-Frame-Options": "DENY",
+      "Cache-Control": "no-store, no-cache, must-revalidate",
+      "Referrer-Policy": "strict-origin-when-cross-origin"
     };
     if (trustedOrigin) {
       headers["Access-Control-Allow-Origin"] = trustedOrigin;
@@ -747,8 +750,12 @@ export async function handleApiRequest(req, res) {
       });
       */
     }
-    // 1. Health & Status Check
+    // 1. Health & Status Check (Authenticated Admin Only — prevents unauthenticated infrastructure/DB disclosure)
     if ((pathname === "/health" || pathname === "/") && method === "GET") {
+      const adminUser = extractAdminUser(req, parsedUrl);
+      if (!adminUser) {
+        return error("अनधिकृत अनुरोध (Unauthorized)। कृपया एडमिन के रूप में लॉगिन करें।", 401);
+      }
       const dbStatus = getDbStatus();
       if (!dbStatus.isInitialized) {
         return json({

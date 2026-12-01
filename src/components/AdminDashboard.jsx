@@ -633,7 +633,7 @@ export function AdminDashboard({
       canonicalDistrict: cleanDist,
       runnerType: p.institution ? `Institutional (${p.institution})` : 'Citizen Runner',
       mobile: p.mobile,
-      email: p.email || 'police.run@rajasthan.gov.in',
+      email: p.email || '',
       tshirtSize: p.tshirt_size || 'N/A',
       bloodGroup: p.blood_group || 'O+',
       medicalCondition: p.medical_condition || 'None',
@@ -929,7 +929,7 @@ export function AdminDashboard({
           districtName: targetDist,
           runnerType: "Citizen Runner",
           mobile: "+91 98290 88990",
-          email: "seema.run@example.com",
+          email: "",
           tshirtSize: "N/A",
           bibCollected: true,
           finishTime: "00:26:15",
@@ -951,7 +951,7 @@ export function AdminDashboard({
           districtName: targetDist,
           runnerType: "Police Personnel",
           mobile: "+91 94141 22334",
-          email: "rahul.police@rajasthan.gov.in",
+          email: "",
           tshirtSize: "N/A",
           bibCollected: true,
           finishTime: "00:24:50",
@@ -2106,7 +2106,7 @@ export function AdminDashboard({
                     <div>
                       <span style={{ color: '#64748b' }}>{isHindi ? 'टी-शर्ट:' : 'T-Shirt:'}</span> <strong style={{ color: '#0f172a' }}>{row.tshirtSize || 'N/A'}</strong>
                     </div>
-                    {row.email && row.email !== 'police.run@rajasthan.gov.in' ? (
+                    {row.email ? (
                       <div>
                         <span style={{ color: '#64748b' }}>{isHindi ? 'ईमेल:' : 'Email:'}</span> <span style={{ color: '#334155', wordBreak: 'break-all' }}>{row.email}</span>
                       </div>
@@ -2166,7 +2166,7 @@ export function AdminDashboard({
                             ) : (
                               <span style={{ color: '#64748b', fontWeight: 600 }}>📞 {row.mobile || '-'}</span>
                             )}
-                            {row.email && row.email !== 'police.run@rajasthan.gov.in' && (
+                            {row.email && (
                               <span style={{ color: '#475569' }}>✉️ {row.email}</span>
                             )}
                             <span style={{ background: '#fee2e2', color: '#991b1b', padding: '1px 5px', borderRadius: '3px', fontWeight: 800, fontSize: '0.67rem' }}>

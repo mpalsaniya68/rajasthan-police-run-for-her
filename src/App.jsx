@@ -102,7 +102,7 @@ export default function App() {
         const madan = parsed.find(r => r.id === 'P-2fdfdd3a' || r.bibNumber === 'RJ-21K-1009');
         const others = parsed.filter(r => r.id !== 'P-2fdfdd3a' && r.bibNumber !== 'RJ-21K-1009');
         const madanClean = madan 
-          ? { ...madan, fullName: 'Madan Palsaniya', email: 'madan.palsaniya@rajasthanpolice.gov.in' } 
+          ? { ...madan, fullName: 'Madan Palsaniya' } 
           : INITIAL_REGISTRATIONS[0];
         return [madanClean, ...others];
       }

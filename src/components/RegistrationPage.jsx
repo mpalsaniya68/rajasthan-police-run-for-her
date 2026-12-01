@@ -363,7 +363,7 @@ export function RegistrationPage({
           gender: d.gender || "male",
           dob: d.dob || "2000-01-01",
           mobile: d.mobile || "9829012345",
-          email: d.email || "runner.demo@rajasthanpolice.gov.in",
+          email: d.email || "",
           bloodGroup: d.bloodGroup || "B+",
           medicalCondition: "",
           medicalNotes: "",
@@ -392,7 +392,7 @@ export function RegistrationPage({
           gender: d.gender || "male",
           dob: d.dob || "2000-01-01",
           mobile: d.mobile || "9829012345",
-          email: d.email || "runner.demo@rajasthanpolice.gov.in",
+          email: d.email || "",
           bloodGroup: d.bloodGroup || "B+",
           medicalCondition: "",
           medicalNotes: "",
@@ -716,7 +716,7 @@ export function RegistrationPage({
 
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (formData.email && formData.email.trim() && (formData.email.trim().length > 254 || !emailRegex.test(formData.email.trim()))) {
-      alert(isHindi ? "कृपया वैध ईमेल पता दर्ज करें (उदा. runner@example.com)।" : "Please enter a valid email address (e.g. runner@example.com).");
+      alert(isHindi ? "कृपया वैध ईमेल पता दर्ज करें।" : "Please enter a valid email address.");
       return;
     }
 
@@ -2062,7 +2062,7 @@ export function RegistrationPage({
                                   gender: d.gender || "male",
                                   dob: d.dob || "2000-01-01",
                                   mobile: d.mobile || "9829012345",
-                                  email: d.email || "runner.demo@rajasthanpolice.gov.in",
+                                  email: d.email || "",
                                   bloodGroup: d.bloodGroup || "B+",
                                   medicalCondition: "",
                                   medicalNotes: "",
@@ -3197,7 +3197,7 @@ export function RegistrationPage({
                       <input
                         type="email"
                         maxLength={254}
-                        placeholder={isHindi ? "उदा. runner@example.com" : "e.g. runner@example.com"}
+                        placeholder={isHindi ? "अपना ईमेल पता दर्ज करें" : "Enter your email address"}
                         value={formData.email}
                         onChange={(e) => {
                           setFormData({ ...formData, email: e.target.value });
