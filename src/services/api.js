@@ -167,20 +167,90 @@ export async function apiDispatchCertificate(payload) {
   }
 }
 
+let cachedLoginPublicKey = null;
+
+async function fetchLoginPublicKey(forceRefresh = false) {
+  if (cachedLoginPublicKey && !forceRefresh) return cachedLoginPublicKey;
+  if (typeof window === "undefined" || !window.crypto?.subtle) return null;
+  const res = await fetchWithRetry(`${API_BASE}/auth/public-key`, { method: "GET" });
+  const data = await res.json();
+  if (!data?.success || !data?.publicKeyPem) return null;
+
+  const pemBody = data.publicKeyPem
+    .replace(/-----BEGIN PUBLIC KEY-----/g, "")
+    .replace(/-----END PUBLIC KEY-----/g, "")
+    .replace(/\s+/g, "");
+  const binaryDer = Uint8Array.from(atob(pemBody), (c) => c.charCodeAt(0));
+  const cryptoKey = await window.crypto.subtle.importKey(
+    "spki",
+    binaryDer.buffer,
+    { name: "RSA-OAEP", hash: "SHA-256" },
+    false,
+    ["encrypt"]
+  );
+  cachedLoginPublicKey = cryptoKey;
+  return cryptoKey;
+}
+
+async function encryptPasswordForTransit(plainPassword, forceRefresh = false) {
+  if (!plainPassword || typeof window === "undefined" || !window.crypto?.subtle) {
+    return null;
+  }
+  try {
+    const publicKey = await fetchLoginPublicKey(forceRefresh);
+    if (!publicKey) return null;
+    const encoded = new TextEncoder().encode(plainPassword);
+    const cipherBuffer = await window.crypto.subtle.encrypt(
+      { name: "RSA-OAEP" },
+      publicKey,
+      encoded
+    );
+    const bytes = new Uint8Array(cipherBuffer);
+    let binary = "";
+    for (let i = 0; i < bytes.length; i++) {
+      binary += String.fromCharCode(bytes[i]);
+    }
+    return btoa(binary);
+  } catch {
+    return null;
+  }
+}
+
 export async function apiAdminLogin(username, password) {
   try {
-    const res = await fetchWithRetry(`${API_BASE}/admin/login`, {
+    const encryptedPassword = await encryptPasswordForTransit(password);
+    const requestPayload = encryptedPassword
+      ? { username, encryptedPassword, alg: "RSA-OAEP-256" }
+      : { username, password };
+
+    let res = await fetchWithRetry(`${API_BASE}/admin/login`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username, password })
+      body: JSON.stringify(requestPayload)
     });
-    const text = await res.text();
+    let text = await res.text();
+    let parsed;
     try {
-      return JSON.parse(text);
+      parsed = JSON.parse(text);
     } catch {
       console.error("apiAdminLogin response was not JSON:", text);
       return { success: false, error: "सर्वर से कनेक्ट करने में त्रुटि। कृपया पुनः प्रयास करें।" };
     }
+
+    // Auto-retry once if server restarted and rotated RSA keypair
+    if (parsed?.refreshKey && encryptedPassword) {
+      const freshEncrypted = await encryptPasswordForTransit(password, true);
+      if (freshEncrypted) {
+        res = await fetchWithRetry(`${API_BASE}/admin/login`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ username, encryptedPassword: freshEncrypted, alg: "RSA-OAEP-256" })
+        });
+        text = await res.text();
+        parsed = JSON.parse(text);
+      }
+    }
+    return parsed;
   } catch (err) {
     console.error("apiAdminLogin network error:", err);
     return { success: false, error: "लॉगिन सर्वर से कनेक्ट नहीं हो सका। कृपया पुनः प्रयास करें।" };
@@ -189,37 +259,72 @@ export async function apiAdminLogin(username, password) {
 
 export async function apiExpoLogin(operatorNameOrUser, counterIdOrPass, counterName, passcode) {
   let payload = {};
+  let rawSecret = "";
+  let secretMode = "password";
+
   if (typeof operatorNameOrUser === "object") {
-    payload = operatorNameOrUser;
+    payload = { ...operatorNameOrUser };
+    rawSecret = payload.passcode || payload.password || "";
+    secretMode = payload.passcode ? "passcode" : "password";
   } else if (!counterName && !passcode) {
     // Individual credential login: (username, password)
-    payload = {
-      username: operatorNameOrUser,
-      password: counterIdOrPass
-    };
+    rawSecret = counterIdOrPass;
+    secretMode = "password";
+    payload = { username: operatorNameOrUser };
   } else {
     // Counter/Gate selection mode: (operatorName, counterId, counterName, passcode)
+    rawSecret = passcode;
+    secretMode = "passcode";
     payload = {
       operatorName: operatorNameOrUser,
       counterId: counterIdOrPass,
-      counterName: counterName,
-      passcode: passcode
+      counterName: counterName
     };
   }
 
   try {
-    const res = await fetchWithRetry(`${API_BASE}/expo/login`, {
+    const encryptedSecret = await encryptPasswordForTransit(rawSecret);
+    const buildBody = (enc) => {
+      if (enc) {
+        const clean = { ...payload };
+        delete clean.password;
+        delete clean.passcode;
+        return {
+          ...clean,
+          [secretMode === "passcode" ? "encryptedPasscode" : "encryptedPassword"]: enc,
+          alg: "RSA-OAEP-256"
+        };
+      }
+      return { ...payload, [secretMode]: rawSecret };
+    };
+
+    let res = await fetchWithRetry(`${API_BASE}/expo/login`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload)
+      body: JSON.stringify(buildBody(encryptedSecret))
     });
-    const text = await res.text();
+    let text = await res.text();
+    let parsed;
     try {
-      return JSON.parse(text);
+      parsed = JSON.parse(text);
     } catch {
       console.error("apiExpoLogin response was not JSON:", text);
       return { success: false, error: "सर्वर से कनेक्ट करने में त्रुटि। कृपया पुनः प्रयास करें।" };
     }
+
+    if (parsed?.refreshKey && encryptedSecret) {
+      const freshEncrypted = await encryptPasswordForTransit(rawSecret, true);
+      if (freshEncrypted) {
+        res = await fetchWithRetry(`${API_BASE}/expo/login`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(buildBody(freshEncrypted))
+        });
+        text = await res.text();
+        parsed = JSON.parse(text);
+      }
+    }
+    return parsed;
   } catch (err) {
     console.error("apiExpoLogin network error:", err);
     return { success: false, error: "लॉगिन सर्वर से कनेक्ट नहीं हो सका। कृपया पुनः प्रयास करें।" };

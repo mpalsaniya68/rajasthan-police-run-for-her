@@ -15,6 +15,8 @@ import {
   verifyPassword,
   verifyPasswordAsync,
   hashPassword,
+  getLoginPublicKeyPem,
+  decryptLoginPassword,
   createAdminToken,
   verifyAdminToken,
   otpManager,
@@ -493,33 +495,73 @@ export async function handleApiRequest(req, res) {
   const rawIp = req.headers["x-forwarded-for"] || req.socket?.remoteAddress || "127.0.0.1";
   const clientIp = (typeof rawIp === "string" ? rawIp.split(",")[0].trim() : "127.0.0.1").replace(/[^0-9a-fA-F:.]/g, "");
 
+  // Resolve trusted CORS origin (never emit wildcard '*')
+  const getTrustedCorsOrigin = () => {
+    const origin = typeof req.headers.origin === "string" ? req.headers.origin.trim() : "";
+    if (!origin) return null;
+
+    const reqHost = String(req.headers["x-forwarded-host"] || req.headers.host || "").trim();
+    if (reqHost && (origin === `https://${reqHost}` || origin === `http://${reqHost}`)) {
+      return origin;
+    }
+
+    if (process.env.NODE_ENV !== "production" && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) {
+      return origin;
+    }
+
+    const extraOrigins = (process.env.ALLOWED_ORIGINS || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (extraOrigins.includes(origin)) {
+      return origin;
+    }
+
+    return null;
+  };
+
   // Helper response functions
   const json = (data, status = 200) => {
-    res.writeHead(status, {
+    const trustedOrigin = getTrustedCorsOrigin();
+    const headers = {
       "Content-Type": "application/json; charset=utf-8",
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
+      "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE",
       "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Timing-Key",
       "X-Content-Type-Options": "nosniff",
       "X-Frame-Options": "SAMEORIGIN",
       "Cache-Control": "no-store, no-cache, must-revalidate"
-    });
+    };
+    if (trustedOrigin) {
+      headers["Access-Control-Allow-Origin"] = trustedOrigin;
+      headers["Vary"] = "Origin";
+    }
+    res.writeHead(status, headers);
     res.end(JSON.stringify(data));
   };
 
   const error = (message, status = 400) => json({ success: false, error: message }, status);
 
-  // Handle CORS Pre-flight OPTIONS
-  if (method === "OPTIONS") {
-    res.writeHead(204, {
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Timing-Key"
+  // Reject unnecessary HTTP methods (OPTIONS, HEAD, TRACE, TRACK, DEBUG, etc.)
+  if (!["GET", "POST", "PUT", "DELETE"].includes(method)) {
+    res.writeHead(405, {
+      "Content-Type": "application/json; charset=utf-8",
+      "Allow": "GET, POST, PUT, DELETE",
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "SAMEORIGIN",
+      "Cache-Control": "no-store, no-cache, must-revalidate"
     });
-    return res.end();
+    return res.end(JSON.stringify({ success: false, error: "405 Method Not Allowed" }));
   }
 
   try {
+    // 0. Public Key Endpoint for Encrypted Login Credentials (RSA-OAEP-256)
+    if (pathname === "/auth/public-key" && method === "GET") {
+      return json({
+        success: true,
+        algorithm: "RSA-OAEP-256",
+        publicKeyPem: getLoginPublicKeyPem()
+      });
+    }
     // 1. Health & Status Check
     if ((pathname === "/health" || pathname === "/") && method === "GET") {
       const dbStatus = getDbStatus();
@@ -1873,7 +1915,16 @@ export async function handleApiRequest(req, res) {
 
       const body = await parseJsonBody(req);
       const rawUsername = (body.username || "").trim().toLowerCase();
-      const password = (body.password || "").trim();
+      let password = "";
+      if (body.encryptedPassword) {
+        const decrypted = decryptLoginPassword(body.encryptedPassword);
+        if (decrypted === null) {
+          return json({ success: false, refreshKey: true, error: "सुरक्षा सत्र कुंजी अमान्य/पुरानी हो गई है। कृपया पुनः प्रयास करें।" }, 400);
+        }
+        password = decrypted.trim();
+      } else {
+        password = (body.password || "").trim();
+      }
 
       if (!rawUsername || !password) {
         return error("उपयोगकर्ता नाम (ID) और पासवर्ड दोनों आवश्यक हैं।", 400);
@@ -2065,7 +2116,16 @@ export async function handleApiRequest(req, res) {
     if (pathname === "/expo/login" && method === "POST") {
       const body = await parseJsonBody(req);
       const loginIdentifier = (body.username || body.loginId || body.mobile || body.operatorName || "").trim();
-      const inputPasscode = (body.passcode || body.password || "").trim();
+      let inputPasscode = "";
+      if (body.encryptedPassword || body.encryptedPasscode) {
+        const decrypted = decryptLoginPassword(body.encryptedPassword || body.encryptedPasscode);
+        if (decrypted === null) {
+          return json({ success: false, refreshKey: true, error: "सुरक्षा सत्र कुंजी अमान्य/पुरानी हो गई है। कृपया पुनः प्रयास करें।" }, 400);
+        }
+        inputPasscode = decrypted.trim();
+      } else {
+        inputPasscode = (body.passcode || body.password || "").trim();
+      }
       let counterId = (body.counterId || "").trim();
       let counterName = (body.counterName || "").trim();
 

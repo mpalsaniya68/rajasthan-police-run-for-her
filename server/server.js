@@ -138,11 +138,27 @@ async function startServer() {
 
   // 2. Create HTTP Server
   const server = http.createServer((req, res) => {
+    const method = (req.method || "GET").toUpperCase();
     const parsedUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
     const pathname = parsedUrl.pathname;
 
+    // Security: Block unnecessary/dangerous HTTP methods (OPTIONS, HEAD, TRACE, TRACK, DEBUG, etc.)
+    const isApiPath = pathname.startsWith("/api") || pathname === "/health";
+    const allowedMethods = isApiPath ? ["GET", "POST", "PUT", "DELETE"] : ["GET"];
+    if (!allowedMethods.includes(method)) {
+      res.writeHead(405, {
+        "Content-Type": isApiPath ? "application/json; charset=utf-8" : "text/plain; charset=utf-8",
+        "Allow": allowedMethods.join(", "),
+        "X-Content-Type-Options": "nosniff",
+        "X-Frame-Options": "SAMEORIGIN",
+        "Cache-Control": "no-store, no-cache, must-revalidate"
+      });
+      res.end(isApiPath ? JSON.stringify({ success: false, error: "405 Method Not Allowed" }) : "405 Method Not Allowed");
+      return;
+    }
+
     // Route /api/* and /health requests to Centralized API Router
-    if (pathname.startsWith("/api") || pathname === "/health") {
+    if (isApiPath) {
       handleApiRequest(req, res);
       return;
     }

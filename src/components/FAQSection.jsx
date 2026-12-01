@@ -207,8 +207,8 @@ export function FAQSection({ onNavigate }) {
             </div>
             <div style={{ fontSize: '0.84rem', color: '#cbd5e1', marginTop: '2px' }}>
               {isHindi 
-                ? 'हेल्पलाइन 1090/112 अथवा आधिकारिक ईमेल rajpolicemarathon@rajpolice.gov.in पर चौबीसों घंटे सहायता उपलब्ध है।' 
-                : '24x7 assistance available via Helpline 1090/112 or official email rajpolicemarathon@rajpolice.gov.in.'}
+                ? 'हेल्पलाइन 1090/112 अथवा आधिकारिक ईमेल rajpolicemarathon[at]rajpolice[dot]gov[dot]in पर चौबीसों घंटे सहायता उपलब्ध है।' 
+                : '24x7 assistance available via Helpline 1090/112 or official email rajpolicemarathon[at]rajpolice[dot]gov[dot]in.'}
             </div>
           </div>
 

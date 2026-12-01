@@ -425,13 +425,14 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
                 )}
 
                 {/* OTP Input Form */}
-                <form onSubmit={handleVerifyOtp}>
+                <form onSubmit={handleVerifyOtp} autoComplete="off">
                   <div style={{ marginBottom: '20px' }}>
                     <input
                       type="text"
                       inputMode="numeric"
                       pattern="[0-9]*"
                       maxLength={6}
+                      autoComplete="one-time-code"
                       value={enteredOtp}
                       onChange={(e) => setEnteredOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
                       placeholder="• • • • • •"
@@ -613,7 +614,7 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
                 )}
 
                 {/* Login Form */}
-                <form onSubmit={handleSubmit}>
+                <form onSubmit={handleSubmit} autoComplete="off">
                   {/* If Expo Mode: Operator Name / Login ID */}
                   {accessType === 'expo' ? (
                     <div style={{ marginBottom: '16px' }}>
@@ -623,6 +624,7 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
                       <div style={{ position: 'relative' }}>
                         <input
                           type="text"
+                          autoComplete="off"
                           value={operatorName}
                           onChange={(e) => setOperatorName(e.target.value)}
                           required
@@ -652,6 +654,7 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
                       <div style={{ position: 'relative' }}>
                         <input
                           type="text"
+                          autoComplete="off"
                           value={username}
                           onChange={(e) => setUsername(e.target.value)}
                           required
@@ -684,6 +687,7 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
                     <div style={{ position: 'relative' }}>
                       <input
                         type={showPassword ? 'text' : 'password'}
+                        autoComplete="new-password"
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
                         required

@@ -326,6 +326,49 @@ export function verifyPassword(password, storedHash) {
   return false;
 }
 
+let cachedRsaKeyPair = null;
+
+function ensureLoginRsaKeyPair() {
+  if (!cachedRsaKeyPair) {
+    cachedRsaKeyPair = crypto.generateKeyPairSync("rsa", {
+      modulusLength: 2048,
+      publicKeyEncoding: { type: "spki", format: "pem" },
+      privateKeyEncoding: { type: "pkcs8", format: "pem" }
+    });
+  }
+  return cachedRsaKeyPair;
+}
+
+/**
+ * Returns the server's RSA-2048 SPKI Public Key PEM for encrypting login credentials in transit
+ */
+export function getLoginPublicKeyPem() {
+  return ensureLoginRsaKeyPair().publicKey;
+}
+
+/**
+ * Decrypts a Base64 RSA-OAEP (SHA-256) encrypted password payload from the browser
+ */
+export function decryptLoginPassword(encryptedBase64) {
+  if (typeof encryptedBase64 !== "string" || !encryptedBase64.trim()) {
+    return null;
+  }
+  try {
+    const { privateKey } = ensureLoginRsaKeyPair();
+    const decrypted = crypto.privateDecrypt(
+      {
+        key: privateKey,
+        padding: crypto.constants.RSA_PKCS1_OAEP_PADDING,
+        oaepHash: "sha256"
+      },
+      Buffer.from(encryptedBase64.trim(), "base64")
+    );
+    return decrypted.toString("utf8");
+  } catch {
+    return null;
+  }
+}
+
 function computePasswordCacheHmac(password) {
   return crypto.createHmac("sha256", getAppSecret()).update(String(password)).digest();
 }
