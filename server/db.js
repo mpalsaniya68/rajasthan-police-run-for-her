@@ -11,21 +11,28 @@
 import mysql from "mysql2/promise";
 import fs from "fs";
 import path from "path";
+import { fileURLToPath } from "url";
 import { hashPassword } from "./security.js";
 
-// Auto-load .env or .env.local file if present
+const __dbFilename = fileURLToPath(import.meta.url);
+const __dbDirname = path.dirname(__dbFilename);
+const projectRoot = path.resolve(__dbDirname, "..");
+
+// Auto-load .env or .env.local file if present (checked in cwd and project root)
 try {
   if (process.env.NODE_ENV !== "test") {
-    if (typeof process.loadEnvFile === "function") {
-      if (fs.existsSync(".env")) {
-        process.loadEnvFile(".env");
-      } else if (fs.existsSync(".env.local")) {
-        process.loadEnvFile(".env.local");
-      }
-    } else {
-      const envPath = fs.existsSync(".env") ? ".env" : (fs.existsSync(".env.local") ? ".env.local" : null);
-      if (envPath) {
-        const lines = fs.readFileSync(envPath, "utf8").split("\n");
+    const candidateEnvPaths = [
+      path.resolve(".env"),
+      path.resolve(".env.local"),
+      path.join(projectRoot, ".env"),
+      path.join(projectRoot, ".env.local")
+    ];
+    const resolvedEnvPath = candidateEnvPaths.find((p) => fs.existsSync(p));
+    if (resolvedEnvPath) {
+      if (typeof process.loadEnvFile === "function") {
+        process.loadEnvFile(resolvedEnvPath);
+      } else {
+        const lines = fs.readFileSync(resolvedEnvPath, "utf8").split("\n");
         for (const line of lines) {
           const trimmed = line.trim();
           if (!trimmed || trimmed.startsWith("#")) continue;
