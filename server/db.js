@@ -882,6 +882,32 @@ export async function initDatabase(force = false) {
       }
     }
 
+    // Ensure t_otp_codes.mobile supports prefixed handover keys (VARCHAR(64)) even when schema probe passes
+    try {
+      const colCheck = await db.execute({
+        sql: `SELECT CHARACTER_MAXIMUM_LENGTH AS max_len
+              FROM information_schema.columns
+              WHERE table_schema = DATABASE()
+                AND table_name = 't_otp_codes'
+                AND column_name = 'mobile'
+              LIMIT 1;`,
+        args: []
+      });
+      const maxLen = Number(colCheck.rows[0]?.max_len);
+      if (Number.isFinite(maxLen) && maxLen > 0 && maxLen < 64) {
+        await db.execute("ALTER TABLE t_otp_codes MODIFY COLUMN mobile VARCHAR(64) NOT NULL;");
+      }
+    } catch (colErr) {
+      if (
+        colErr.errno !== 1142 &&
+        colErr.code !== "ER_TABLEACCESS_DENIED_ERROR" &&
+        colErr.errno !== 1044 &&
+        colErr.code !== "ER_DBACCESS_DENIED_ERROR"
+      ) {
+        console.warn(`[DB Schema Note] Could not verify t_otp_codes.mobile length: ${colErr.message}`);
+      }
+    }
+
     // 11. Seed category sequences if missing (Initialize last_seq to highest bib issued)
     const categories = ['21k', '10k', '5k', '2k'];
     for (const catId of categories) {

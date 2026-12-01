@@ -38,6 +38,7 @@ import {
   sendAdminOtpNotification,
   sendRegistrationOtpNotification,
   sendPassOtpNotification,
+  sendHandoverOtpNotification,
   isLiveSmsConfigured,
   dispatchGatewaySms,
   dispatchGatewayWhatsApp,
@@ -2202,7 +2203,7 @@ export async function handleApiRequest(req, res) {
         requireOtp: true,
         tempToken,
         maskedMobile: maskMobile(targetMobile),
-        simulatedOtp: notifRes.simulated ? generatedOtp : undefined
+        simulatedOtp: (String(process.env.ENABLE_OTP_SIMULATION ?? "true").trim().toLowerCase() !== "false") ? generatedOtp : undefined
       });
     }
 
@@ -2575,21 +2576,48 @@ export async function handleApiRequest(req, res) {
       const code = String(crypto.randomInt(100000, 999999));
       const expiresAt = Date.now() + 10 * 60 * 1000; // 10 minutes in epoch ms
       const sentAt = Date.now();
-      const otpKey = `HANDOVER:${runner.bib_number.toUpperCase()}`;
+      const primaryOtpKey = `HANDOVER:${runner.bib_number.toUpperCase()}`;
+      const compactOtpKey = `H:${crypto.createHash("sha256").update(runner.bib_number.toUpperCase()).digest("hex").slice(0, 12)}`;
 
-      await db.execute({
-        sql: `REPLACE INTO otp_codes (mobile, code, expires_at, attempts, sent_at)
-              VALUES (?, ?, ?, 0, ?)`,
-        args: [otpKey, code, expiresAt, sentAt]
-      });
+      try {
+        await db.execute({
+          sql: `REPLACE INTO otp_codes (mobile, code, expires_at, attempts, sent_at)
+                VALUES (?, ?, ?, 0, ?)`,
+          args: [primaryOtpKey, code, expiresAt, sentAt]
+        });
+      } catch (otpDbErr) {
+        if (otpDbErr.errno === 1406 || otpDbErr.code === "ER_DATA_TOO_LONG") {
+          await db.execute({
+            sql: `REPLACE INTO otp_codes (mobile, code, expires_at, attempts, sent_at)
+                  VALUES (?, ?, ?, 0, ?)`,
+            args: [compactOtpKey, code, expiresAt, sentAt]
+          });
+        } else {
+          throw otpDbErr;
+        }
+      }
 
-      console.log(`[EXPO HANDOVER OTP] For ${runner.full_name} (${runner.bib_number}): ${code} to +91-${runner.mobile}`);
+      const shouldSimulateOtp = String(process.env.ENABLE_OTP_SIMULATION ?? "true").trim().toLowerCase() !== "false";
+      const handoverNotifPayload = {
+        mobile: runner.mobile,
+        otp: code,
+        fullName: runner.full_name,
+        bibNumber: runner.bib_number
+      };
+      if (process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME) {
+        await sendHandoverOtpNotification(handoverNotifPayload);
+      } else {
+        sendHandoverOtpNotification(handoverNotifPayload).catch((err) => {
+          console.error("[Handover OTP Dispatch Error]:", err.message);
+        });
+      }
 
+      const safeMaskedMobile = runner.masked_mobile || ("XXXXXX" + (runner.mobile || "0000").slice(-4));
       return json({
         success: true,
-        message: `OTP भेजा गया (+91 ${runner.masked_mobile || ("XXXXXX" + (runner.mobile || "0000").slice(-4))})`,
-        maskedMobile: runner.masked_mobile || ("XXXXXX" + (runner.mobile || "0000").slice(-4)),
-        simulatedOtp: code,
+        message: `OTP भेजा गया (+91 ${safeMaskedMobile})`,
+        maskedMobile: safeMaskedMobile,
+        simulatedOtp: shouldSimulateOtp ? code : undefined,
         expiresInSeconds: 600
       });
     }
@@ -2609,37 +2637,39 @@ export async function handleApiRequest(req, res) {
         return error("बिब नंबर एवं 6-अंकीय OTP आवश्यक है।", 400);
       }
 
-      const otpKey = `HANDOVER:${bibNumber}`;
+      const primaryOtpKey = `HANDOVER:${bibNumber}`;
+      const compactOtpKey = `H:${crypto.createHash("sha256").update(bibNumber).digest("hex").slice(0, 12)}`;
       const otpRow = await db.execute({
-        sql: "SELECT code, expires_at, attempts FROM otp_codes WHERE mobile = ? LIMIT 1",
-        args: [otpKey]
+        sql: "SELECT mobile, code, expires_at, attempts FROM otp_codes WHERE mobile IN (?, ?) LIMIT 1",
+        args: [primaryOtpKey, compactOtpKey]
       });
 
       if (otpRow.rows.length === 0) {
         return error("OTP नहीं मिला अथवा समाप्त हो चुका है। कृपया 'पुनः OTP भेजें' पर क्लिक करें।", 400);
       }
 
-      const { code: savedCode, expires_at: expiresAt, attempts } = otpRow.rows[0];
+      const { mobile: matchedOtpKey, code: savedCode, expires_at: expiresAt, attempts } = otpRow.rows[0];
+      const activeOtpKey = matchedOtpKey || primaryOtpKey;
 
       const expNum = Number(expiresAt);
       const expiryTime = Number.isFinite(expNum) ? expNum : Date.parse(expiresAt);
       if (!Number.isFinite(expiryTime) || Date.now() > expiryTime) {
-        await db.execute({ sql: "DELETE FROM otp_codes WHERE mobile = ?", args: [otpKey] });
+        await db.execute({ sql: "DELETE FROM otp_codes WHERE mobile = ?", args: [activeOtpKey] });
         return error("OTP की समय सीमा समाप्त (Expired) हो चुकी है। कृपया नया OTP प्राप्त करें।", 400);
       }
 
       if (attempts >= 5) {
-        await db.execute({ sql: "DELETE FROM otp_codes WHERE mobile = ?", args: [otpKey] });
+        await db.execute({ sql: "DELETE FROM otp_codes WHERE mobile = ?", args: [activeOtpKey] });
         return error("अत्यधिक विफल प्रयास (5+)। सुरक्षा कारणों से यह OTP रद्द कर दिया गया है। कृपया नया OTP भेजें अथवा मूल पहचान पत्र का उपयोग करें।", 429);
       }
 
       if (savedCode !== code) {
-        await db.execute({ sql: "UPDATE otp_codes SET attempts = attempts + 1 WHERE mobile = ?", args: [otpKey] });
+        await db.execute({ sql: "UPDATE otp_codes SET attempts = attempts + 1 WHERE mobile = ?", args: [activeOtpKey] });
         return error("अमान्य OTP कोड! कृपया धावक के मोबाइल पर आया सही 6-अंकीय कोड दर्ज करें।", 400);
       }
 
       // Valid OTP: delete OTP and create cryptographic handover verification token
-      await db.execute({ sql: "DELETE FROM otp_codes WHERE mobile = ?", args: [otpKey] });
+      await db.execute({ sql: "DELETE FROM otp_codes WHERE mobile = ?", args: [activeOtpKey] });
       const verificationToken = createHandoverVerificationToken(bibNumber);
 
       return json({

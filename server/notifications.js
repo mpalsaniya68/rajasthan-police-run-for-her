@@ -345,6 +345,26 @@ export async function sendPassOtpNotification({ mobile, otp, fullName = "धा�
 }
 
 /**
+ * Dispatch Expo Kit Handover Verification OTP via Live Gateway or Secure Simulation
+ */
+export async function sendHandoverOtpNotification({ mobile, otp, fullName = "धावक", bibNumber = "" }) {
+  const cleanMobile = String(mobile || "").replace(/\D/g, "").slice(-10);
+  const smsText = `राजस्थान पुलिस मैराथन 2027: नमस्ते ${fullName}${bibNumber ? ` (${bibNumber})` : ""}, आपका रेस किट हैंडओवर सत्यापन OTP है ${otp}। यह 10 मिनट के लिए मान्य है। - राजस्थान पुलिस`;
+
+  const dispatchResult = await dispatchGatewaySms({
+    mobile: cleanMobile,
+    message: smsText,
+    templateId: process.env.SMS_DLT_OTP_TEMPLATE_ID || ""
+  });
+
+  if (dispatchResult.simulated) {
+    console.log(`[EXPO HANDOVER OTP] For ${fullName} (${bibNumber || "N/A"}): ${otp} to +91-${cleanMobile || "N/A"}`);
+  }
+
+  return dispatchResult;
+}
+
+/**
  * Check if a live, valid external WhatsApp Gateway is configured
  */
 export function isLiveWhatsAppConfigured() {
