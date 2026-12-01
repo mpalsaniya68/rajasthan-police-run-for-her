@@ -877,7 +877,7 @@ export async function handleApiRequest(req, res) {
               fallbackMatch.mobile, fallbackMatch.masked_mobile, fallbackMatch.emergency_contact, fallbackMatch.emergency_relation,
               fallbackMatch.blood_group, fallbackMatch.category_id, fallbackMatch.category_name, fallbackMatch.district_id,
               fallbackMatch.district_name, fallbackMatch.tshirt_size, fallbackMatch.certificate_id, fallbackMatch.qr_token,
-              fallbackMatch.status, fallbackMatch.certificate_issued, fallbackMatch.email, fallbackMatch.kit_collected, new Date().toISOString()
+              fallbackMatch.status, fallbackMatch.certificate_issued, fallbackMatch.email, fallbackMatch.kit_collected, getIstMysqlDatetime()
             ]
           });
         } catch (e) {}
@@ -1801,7 +1801,7 @@ export async function handleApiRequest(req, res) {
                 match.districtName,
                 match.certificateId,
                 match.finishTime,
-                new Date().toISOString()
+                getIstMysqlDatetime()
               ]
             });
           } catch (e) {}
@@ -1833,7 +1833,7 @@ export async function handleApiRequest(req, res) {
                     certificate_issued_at = COALESCE(certificate_issued_at, ?),
                     status = CASE WHEN status = 'FINISHED' THEN 'FINISHED' ELSE 'CERT_ISSUED' END
                 WHERE id = ? OR bib_number = ? OR certificate_id = ?`,
-          args: [new Date().toISOString(), runner.id, runner.bib_number, runner.certificate_id]
+          args: [getIstMysqlDatetime(), runner.id, runner.bib_number, runner.certificate_id]
         });
       } catch (e) {}
 
@@ -1970,7 +1970,7 @@ export async function handleApiRequest(req, res) {
             "ADMIN_2FA_LOGIN_SUCCESS",
             `Role: ${authenticatedUser.role}, Dist: ${authenticatedUser.districtId}, Mobile: ${verifyRes.mobile}`,
             clientIp,
-            new Date().toISOString()
+            getIstMysqlDatetime()
           ]
         });
       } catch (e) {}
@@ -2051,7 +2051,7 @@ export async function handleApiRequest(req, res) {
         try {
           await db.execute({
             sql: "INSERT INTO audit_logs (actor, action, details, ip, created_at) VALUES (?, ?, ?, ?, ?)",
-            args: [adminUser.username, "ADMIN_LOGOUT", `Role: ${adminUser.role}, Dist: ${adminUser.districtId}`, clientIp, new Date().toISOString()]
+            args: [adminUser.username, "ADMIN_LOGOUT", `Role: ${adminUser.role}, Dist: ${adminUser.districtId}`, clientIp, getIstMysqlDatetime()]
           });
         } catch (e) {}
       }
@@ -2325,7 +2325,7 @@ export async function handleApiRequest(req, res) {
       }
 
       const newId = `${isDistrict ? 'dist' : 'vol'}-${Date.now().toString(36)}-${Math.floor(1000 + Math.random() * 9000)}`;
-      const now = new Date().toISOString();
+      const now = getIstMysqlDatetime();
       const hashed = hashPassword(password);
 
       await db.execute({
@@ -2785,7 +2785,7 @@ export async function handleApiRequest(req, res) {
         }
       }
 
-      const now = new Date().toISOString();
+      const now = getIstMysqlDatetime();
       const tag = rfidTag || (physicalBibNumber ? `RFID-${physicalBibNumber}` : `RFID-${runner.bib_number}`);
       const collectorRecord = `${counterName} [${operatorName}]`;
 
@@ -2886,7 +2886,7 @@ export async function handleApiRequest(req, res) {
       }
 
       // Valid First-Time Gate Entry
-      const now = new Date().toISOString();
+      const now = getIstMysqlDatetime();
       await db.execute({
         sql: "UPDATE participants SET gate_entered = 1, gate_entry_time = ? WHERE id = ? OR bib_number = ?",
         args: [now, runner.id, runner.bib_number]
@@ -3350,7 +3350,7 @@ export async function handleApiRequest(req, res) {
         }
       }
 
-      const now = new Date().toISOString();
+      const now = getIstMysqlDatetime();
       const tag = rfidTag || (physicalBibNumber ? `RFID-${physicalBibNumber}` : `RFID-${runner.bib_number}`);
       const counter = counterName;
 
@@ -3532,7 +3532,7 @@ export async function handleApiRequest(req, res) {
       }
 
       // 2. Perform mass DB update in one transaction
-      const now = new Date().toISOString();
+      const now = getIstMysqlDatetime();
       const updateSql = `
         UPDATE participants 
         SET certificate_issued = 1, 
@@ -3709,7 +3709,7 @@ export async function handleApiRequest(req, res) {
         certificateId: "RPM-2027-CONF-8821"
       });
       const samplePreview = resolveMessagePlaceholders(message, sampleRunner);
-      const now = new Date().toISOString();
+      const now = getIstMysqlDatetime();
 
       try {
         await db.execute({

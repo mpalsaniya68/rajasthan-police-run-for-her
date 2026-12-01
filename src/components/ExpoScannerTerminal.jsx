@@ -1957,7 +1957,24 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
                 </span>
                 {isKitAlreadyHandedOver && (scannedRunner.collectedBy || scannedRunner.kitCollectedAt) && (
                   <div style={{ fontSize: '0.75rem', color: '#991b1b', marginTop: '5px', fontWeight: 700 }}>
-                    हस्तांतरण: {scannedRunner.collectedBy || 'काउंटर'} {scannedRunner.kitCollectedAt ? `(${scannedRunner.kitCollectedAt})` : ''}
+                    हस्तांतरण: {scannedRunner.collectedBy || 'काउंटर'} {scannedRunner.kitCollectedAt ? `(${(() => {
+                      const str = String(scannedRunner.kitCollectedAt).trim();
+                      if (/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:?\d{2})$/i.test(str)) {
+                        const d = new Date(str);
+                        if (!isNaN(d.getTime())) {
+                          return d.toLocaleString('en-IN', {
+                            timeZone: 'Asia/Kolkata',
+                            day: '2-digit',
+                            month: 'short',
+                            year: 'numeric',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                            hour12: true
+                          });
+                        }
+                      }
+                      return str;
+                    })()})` : ''}
                   </div>
                 )}
               </div>
