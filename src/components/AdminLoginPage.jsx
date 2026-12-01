@@ -4,6 +4,7 @@ import {
   Eye, EyeOff, Building2, ChevronRight, PackageCheck, Shield, LogIn
 } from 'lucide-react';
 import { apiAdminLogin, apiExpoLogin, apiAdminVerifyOtp, apiAdminResendOtp, apiForgotPasswordSendOtp, apiForgotPasswordReset } from '../services/api';
+import { useLanguage } from '../context/LanguageContext';
 
 export const EXPO_COUNTERS = [
   { id: "auto", name: "✨ प्रोफ़ाइल के अनुसार स्वतः निर्धारित (Auto Detect Station)" },
@@ -23,6 +24,7 @@ export const EXPO_COUNTERS = [
 ];
 
 export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
+  const { isHindi } = useLanguage();
   const [accessType, setAccessType] = useState('phq'); // 'phq' | 'expo'
   const [operatorName, setOperatorName] = useState('');
   const [username, setUsername] = useState('');
@@ -340,9 +342,13 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
       }}>
         <div className="container" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.82rem', color: '#64748b' }}>
-            <span style={{ cursor: 'pointer', color: 'var(--police-navy-800)', fontWeight: 600 }} onClick={() => onNavigate('home')}>मुख्य पृष्ठ</span>
+            <span style={{ cursor: 'pointer', color: 'var(--police-navy-800)', fontWeight: 600 }} onClick={() => onNavigate('home')}>
+              {isHindi ? 'मुख्य पृष्ठ' : 'Home'}
+            </span>
             <span>/</span>
-            <span style={{ color: '#0f172a', fontWeight: 700 }}>प्रशासनिक लॉगिन</span>
+            <span style={{ color: '#0f172a', fontWeight: 700 }}>
+              {isHindi ? 'प्रशासनिक लॉगिन' : 'Admin Login'}
+            </span>
           </div>
 
           <button
@@ -365,7 +371,7 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
             onMouseOut={(e) => { e.currentTarget.style.background = '#ffffff'; }}
           >
             <ArrowLeft size={14} />
-            <span>वेबसाइट</span>
+            <span>{isHindi ? 'वेबसाइट' : 'Website'}</span>
           </button>
         </div>
       </div>
@@ -420,19 +426,21 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
             </div>
             <h1 style={{ fontSize: '1.22rem', fontWeight: 800, margin: '0 0 4px', color: '#0f172a' }}>
               {step === 'otp'
-                ? 'OTP सत्यापन'
+                ? (isHindi ? 'OTP सत्यापन' : 'OTP Verification')
                 : (step === 'forgot-request' || step === 'forgot-reset')
-                  ? 'पासवर्ड रीसेट (Forgot Password)'
-                  : (accessType === 'expo' ? 'एक्सपो किट व गेट स्कैनर लॉगिन' : 'प्रशासनिक लॉगिन')}
+                  ? (isHindi ? 'पासवर्ड रीसेट' : 'Reset Password')
+                  : (accessType === 'expo'
+                      ? (isHindi ? 'एक्सपो किट व गेट स्कैनर लॉगिन' : 'Expo Kit & Gate Scanner Login')
+                      : (isHindi ? 'प्रशासनिक लॉगिन' : 'Admin Login'))}
             </h1>
             <p style={{ margin: 0, fontSize: '0.82rem', color: '#64748b' }}>
               {step === 'otp'
-                ? 'अधिकृत मोबाइल पर प्रेषित 6-अंकीय OTP दर्ज करें'
+                ? (isHindi ? 'अधिकृत मोबाइल पर प्रेषित 6-अंकीय OTP दर्ज करें' : 'Enter the 6-digit OTP sent to your registered mobile')
                 : (step === 'forgot-request' || step === 'forgot-reset')
-                  ? 'पंजीकृत मोबाइल पर OTP सत्यापन द्वारा नया पासवर्ड सेट करें'
+                  ? (isHindi ? 'पंजीकृत मोबाइल पर OTP सत्यापन द्वारा नया पासवर्ड सेट करें' : 'Verify OTP on your registered mobile to set a new password')
                   : (accessType === 'expo' 
-                      ? 'टी-शर्ट, चेस्ट बिब आवंटन व गेट एंट्री अधिकृत स्टेशन' 
-                      : 'राजस्थान पुलिस मुख्यालय')}
+                      ? (isHindi ? 'टी-शर्ट, चेस्ट बिब आवंटन व गेट एंट्री अधिकृत स्टेशन' : 'Authorized Station for Kit Handover & Gate Entry')
+                      : (isHindi ? 'राजस्थान पुलिस मुख्यालय' : 'Rajasthan Police Headquarters'))}
             </p>
           </div>
 
@@ -460,7 +468,9 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
                 <form onSubmit={handleForgotSendOtp} autoComplete="off">
                   <div style={{ marginBottom: '16px' }}>
                     <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, color: '#1e293b', marginBottom: '6px' }}>
-                      {accessType === 'expo' ? 'वॉलंटियर आईडी या पंजीकृत मोबाइल नंबर:' : 'अधिकारी आईडी (Username) या पंजीकृत मोबाइल:'}
+                      {accessType === 'expo'
+                        ? (isHindi ? 'वॉलंटियर आईडी या पंजीकृत मोबाइल नंबर:' : 'Volunteer ID or Registered Mobile:')
+                        : (isHindi ? 'अधिकारी आईडी (Username) या पंजीकृत मोबाइल:' : 'Officer ID (Username) or Registered Mobile:')}
                     </label>
                     <input
                       type="text"
@@ -468,7 +478,9 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
                       value={fpIdentifier}
                       onChange={(e) => setFpIdentifier(e.target.value)}
                       required
-                      placeholder={accessType === 'expo' ? 'उदा. vol_rohan_3248 अथवा 7023233248' : 'उदा. phq_admin अथवा 7023233248'}
+                      placeholder={accessType === 'expo'
+                        ? (isHindi ? 'उदा. vol_rohan_3248 अथवा 7023233248' : 'e.g. vol_rohan_3248 or 7023233248')
+                        : (isHindi ? 'उदा. phq_admin अथवा 7023233248' : 'e.g. phq_admin or 7023233248')}
                       style={{
                         width: '100%',
                         padding: '10px 12px',
@@ -499,7 +511,7 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
                       opacity: isResettingPassword ? 0.7 : 1
                     }}
                   >
-                    {isResettingPassword ? 'OTP भेजा जा रहा है...' : 'OTP भेजें →'}
+                    {isResettingPassword ? (isHindi ? 'OTP भेजा जा रहा है...' : 'Sending OTP...') : (isHindi ? 'OTP भेजें →' : 'Send OTP →')}
                   </button>
 
                   <div style={{ marginTop: '14px', textAlign: 'center' }}>
@@ -508,7 +520,7 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
                       onClick={handleBackToCredentials}
                       style={{ background: 'transparent', border: 'none', color: '#475569', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer', textDecoration: 'underline' }}
                     >
-                      &larr; लॉगिन स्क्रीन पर वापस जाएं
+                      &larr; {isHindi ? 'लॉगिन स्क्रीन पर वापस जाएं' : 'Back to Login'}
                     </button>
                   </div>
                 </form>
@@ -524,10 +536,10 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
                   textAlign: 'center'
                 }}>
                   <p style={{ margin: '0 0 3px', fontSize: '0.88rem', fontWeight: 700, color: '#0f172a' }}>
-                    मोबाइल (+91 {fpMaskedMobile}) पर भेजा गया 6-अंकीय OTP दर्ज करें
+                    {isHindi ? `मोबाइल (+91 ${fpMaskedMobile}) पर भेजा गया 6-अंकीय OTP दर्ज करें` : `Enter 6-digit OTP sent to +91 ${fpMaskedMobile}`}
                   </p>
                   <p style={{ margin: 0, fontSize: '0.76rem', color: '#64748b' }}>
-                    यह OTP 10 मिनट के लिए मान्य है
+                    {isHindi ? 'यह OTP 10 मिनट के लिए मान्य है' : 'This OTP is valid for 10 minutes'}
                   </p>
                 </div>
 
@@ -604,7 +616,7 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
 
                   <div style={{ marginBottom: '12px' }}>
                     <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: '#1e293b', marginBottom: '4px' }}>
-                      नया पासवर्ड (कम से कम 8 अक्षर):
+                      {isHindi ? 'नया पासवर्ड (कम से कम 8 अक्षर):' : 'New Password (min 8 chars):'}
                     </label>
                     <div style={{ position: 'relative' }}>
                       <input
@@ -614,7 +626,7 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
                         onChange={(e) => setFpNewPassword(e.target.value)}
                         required
                         minLength={8}
-                        placeholder="नया मजबूत पासवर्ड दर्ज करें"
+                        placeholder={isHindi ? 'नया मजबूत पासवर्ड दर्ज करें' : 'Enter strong new password'}
                         style={{ width: '100%', padding: '10px 38px 10px 12px', border: '1.5px solid #cbd5e1', borderRadius: '6px', fontSize: '0.9rem', boxSizing: 'border-box' }}
                       />
                       <button
@@ -629,7 +641,7 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
 
                   <div style={{ marginBottom: '16px' }}>
                     <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: '#1e293b', marginBottom: '4px' }}>
-                      नए पासवर्ड की पुष्टि करें (Confirm Password):
+                      {isHindi ? 'नए पासवर्ड की पुष्टि करें (Confirm Password):' : 'Confirm New Password:'}
                     </label>
                     <input
                       type={fpShowNewPassword ? 'text' : 'password'}
@@ -638,7 +650,7 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
                       onChange={(e) => setFpConfirmPassword(e.target.value)}
                       required
                       minLength={8}
-                      placeholder="पासवर्ड दोबारा दर्ज करें"
+                      placeholder={isHindi ? 'पासवर्ड दोबारा दर्ज करें' : 'Re-enter new password'}
                       style={{ width: '100%', padding: '10px 12px', border: '1.5px solid #cbd5e1', borderRadius: '6px', fontSize: '0.9rem', boxSizing: 'border-box' }}
                     />
                   </div>
@@ -659,7 +671,7 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
                       opacity: isResettingPassword ? 0.7 : 1
                     }}
                   >
-                    {isResettingPassword ? 'अपडेट हो रहा है...' : 'पासवर्ड अपडेट करें ✓'}
+                    {isResettingPassword ? (isHindi ? 'अपडेट हो रहा है...' : 'Updating...') : (isHindi ? 'पासवर्ड अपडेट करें ✓' : 'Update Password ✓')}
                   </button>
 
                   <div style={{ marginTop: '12px', textAlign: 'center' }}>
@@ -668,7 +680,7 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
                       onClick={handleBackToCredentials}
                       style={{ background: 'transparent', border: 'none', color: '#475569', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer', textDecoration: 'underline' }}
                     >
-                      &larr; लॉगिन स्क्रीन पर वापस जाएं
+                      &larr; {isHindi ? 'लॉगिन स्क्रीन पर वापस जाएं' : 'Back to Login'}
                     </button>
                   </div>
                 </form>
@@ -834,11 +846,11 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
                     }}
                   >
                     {isVerifyingOtp ? (
-                      <span>सत्यापन जारी...</span>
+                      <span>{isHindi ? 'सत्यापन जारी...' : 'Verifying...'}</span>
                     ) : (
                       <>
                         <LogIn size={18} color="#ffffff" />
-                        <span>OTP सत्यापित करें</span>
+                        <span>{isHindi ? 'OTP सत्यापित करें' : 'Verify OTP'}</span>
                       </>
                     )}
                   </button>
@@ -857,11 +869,11 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
                         padding: 0
                       }}
                     >
-                      ← वापस जाएं
+                      {isHindi ? '← वापस जाएं' : '← Go Back'}
                     </button>
 
                     {otpTimer > 0 ? (
-                      <span>पुनः OTP भेजें ({otpTimer}s)</span>
+                      <span>{isHindi ? `पुनः OTP भेजें (${otpTimer}s)` : `Resend OTP (${otpTimer}s)`}</span>
                     ) : (
                       <button
                         type="button"
@@ -888,7 +900,7 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
                 {/* 2-Tier Access Level Selection Tabs */}
                 <div style={{ marginBottom: '18px' }}>
                   <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, color: '#334155', marginBottom: '8px' }}>
-                    लॉगिन प्रकार (Login Type):
+                    {isHindi ? 'लॉगिन प्रकार (Login Type):' : 'Login Type:'}
                   </label>
                   <div style={{
                     display: 'grid',
@@ -920,7 +932,7 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
                       }}
                     >
                       <Building2 size={16} color={accessType === 'phq' ? '#0b3a75' : '#64748b'} />
-                      <span>PHQ एडमिन</span>
+                      <span>{isHindi ? 'PHQ एडमिन' : 'PHQ Admin'}</span>
                     </button>
 
                     <button
@@ -944,7 +956,7 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
                       }}
                     >
                       <PackageCheck size={16} color={accessType === 'expo' ? '#047857' : '#64748b'} />
-                      <span>एक्सपो काउंटर</span>
+                      <span>{isHindi ? 'एक्सपो काउंटर' : 'Expo Counter'}</span>
                     </button>
                   </div>
                 </div>
@@ -990,7 +1002,7 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
                   {accessType === 'expo' ? (
                     <div style={{ marginBottom: '16px' }}>
                       <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: '#1e293b', marginBottom: '6px' }}>
-                        वॉलंटियर आईडी / मोबाइल नंबर (Volunteer ID or Mobile):
+                        {isHindi ? 'वॉलंटियर आईडी / मोबाइल नंबर (Volunteer ID or Mobile):' : 'Volunteer ID or Mobile:'}
                       </label>
                       <div style={{ position: 'relative' }}>
                         <input
@@ -999,7 +1011,7 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
                           value={operatorName}
                           onChange={(e) => setOperatorName(e.target.value)}
                           required
-                          placeholder="उदा. vol_rahul अथवा 9829012345"
+                          placeholder={isHindi ? 'उदा. vol_rahul अथवा 9829012345' : 'e.g. vol_rahul or 9829012345'}
                           style={{
                             width: '100%',
                             padding: '10px 12px 10px 38px',
@@ -1020,7 +1032,7 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
                     /* High Command Mode: Officer ID */
                     <div style={{ marginBottom: '16px' }}>
                       <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, color: '#1e293b', marginBottom: '6px' }}>
-                        उपयोगकर्ता नाम / अधिकारी आईडी (Username):
+                        {isHindi ? 'उपयोगकर्ता नाम / अधिकारी आईडी (Username):' : 'Username / Officer ID:'}
                       </label>
                       <div style={{ position: 'relative' }}>
                         <input
@@ -1029,7 +1041,7 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
                           value={username}
                           onChange={(e) => setUsername(e.target.value)}
                           required
-                          placeholder="उदा. phq_admin"
+                          placeholder={isHindi ? 'उदा. phq_admin' : 'e.g. phq_admin'}
                           style={{
                             width: '100%',
                             padding: '10px 12px 10px 38px',
@@ -1053,7 +1065,9 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
                   {/* Password */}
                   <div style={{ marginBottom: '20px' }}>
                     <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, color: '#1e293b', marginBottom: '6px' }}>
-                      {accessType === 'expo' ? 'वॉलंटियर पासवर्ड (Password):' : 'पासवर्ड (Password):'}
+                      {accessType === 'expo'
+                        ? (isHindi ? 'वॉलंटियर पासवर्ड (Password):' : 'Volunteer Password:')
+                        : (isHindi ? 'पासवर्ड (Password):' : 'Password:')}
                     </label>
                     <div style={{ position: 'relative' }}>
                       <input
@@ -1062,7 +1076,9 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
                         required
-                        placeholder={accessType === 'expo' ? "वॉलंटियर पासवर्ड दर्ज करें" : "पासवर्ड दर्ज करें"}
+                        placeholder={accessType === 'expo'
+                          ? (isHindi ? 'वॉलंटियर पासवर्ड दर्ज करें' : 'Enter volunteer password')
+                          : (isHindi ? 'पासवर्ड दर्ज करें' : 'Enter password')}
                         style={{
                           width: '100%',
                           padding: '10px 40px 10px 38px',
@@ -1113,7 +1129,7 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
                           textDecoration: 'underline'
                         }}
                       >
-                        पासवर्ड भूल गए? (Forgot Password)
+                        {isHindi ? 'पासवर्ड भूल गए?' : 'Forgot Password?'}
                       </button>
                     </div>
                   </div>
@@ -1148,11 +1164,11 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
                     }}
                   >
                     {isLoading ? (
-                      <span>कृपया प्रतीक्षा करें...</span>
+                      <span>{isHindi ? 'कृपया प्रतीक्षा करें...' : 'Please wait...'}</span>
                     ) : (
                       <>
                         <LogIn size={18} color="#ffffff" />
-                        <span>लॉगिन करें</span>
+                        <span>{isHindi ? 'लॉगिन करें' : 'Login'}</span>
                       </>
                     )}
                   </button>
