@@ -82,6 +82,7 @@ export function sanitizeDistrictParam(val) {
 }
 
 const DISTRICT_NAMES = {
+  "jaipur": "जयपुर (Jaipur)",
   "jaipur_comm": "जयपुर (Jaipur)",
   "jpr_comm": "जयपुर (Jaipur)",
   "jpr-comm": "जयपुर (Jaipur)",

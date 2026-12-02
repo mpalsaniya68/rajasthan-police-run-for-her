@@ -43,7 +43,7 @@ const TAG = getArg("tag", "LOAD_TEST").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 
 const ENDPOINT = `${BASE_URL}/api/register`;
 
 const CATEGORIES = ["21k", "10k", "5k", "2k"];
-const DISTRICTS = ["jaipur_comm"];
+const DISTRICTS = ["jaipur"];
 const GENDERS = ["female", "male"];
 const BLOOD_GROUPS = ["A+", "B+", "O+", "AB+"];
 const TSHIRTS = ["S", "M", "L", "XL"];
