@@ -1476,21 +1476,7 @@ export async function handleApiRequest(req, res) {
         }
       }
 
-      // Zero-Collision Atomic Bib Generation using category_sequences
-      await db.execute({
-        sql: "UPDATE category_sequences SET last_seq = last_seq + 1 WHERE category_id = ?",
-        args: [data.categoryId]
-      });
-      const seqRes = await db.execute({
-        sql: "SELECT last_seq FROM category_sequences WHERE category_id = ?",
-        args: [data.categoryId]
-      });
-      const counter = Number(seqRes.rows[0]?.last_seq) || (Date.now() % 9000 + 1000);
-      const bibNumber = generateBibNumber(data.categoryId, counter, data.districtId);
-      const certificateId = generateCertificateId();
-      const qrToken = generateSecureQrToken(bibNumber, certificateId);
-      const participantId = `P-${crypto.randomBytes(4).toString("hex")}`;
-      const now = getIstMysqlDatetime();
+      // Atomic Bib Generation + Retry-on-Duplicate (handles high concurrency & multi-worker clusters)
       const catName = CATEGORY_NAMES[data.categoryId] || data.categoryId.toUpperCase();
       const distName = DISTRICT_NAMES[data.districtId] || data.districtId;
       const isJaipur = isJaipurDistrict(data.districtId, distName);
@@ -1512,51 +1498,84 @@ export async function handleApiRequest(req, res) {
         : "";
       const finalMedicalNotes = [data.medicalNotes || "", priorRaceNotes].filter(Boolean).join(" | ");
 
-      await db.execute({
-        sql: `INSERT INTO participants (
-          id, bib_number, full_name, gender, dob, mobile, masked_mobile, email, emergency_contact, emergency_relation, blood_group,
-          medical_condition, medical_notes,
-          category_id, category_name, district_id, district_name, venue_type, tshirt_size, id_type, id_last4, id_masked, id_raw, id_hash, certificate_id, qr_token,
-          institution,
-          fee_amount, payment_status, order_id, transaction_id, payment_method, paid_at,
-          status, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'CONFIRMED', ?)`,
-        args: [
-          participantId,
-          bibNumber,
-          data.fullName,
-          data.gender,
-          data.dob,
-          data.mobile,
-          maskedMob,
-          data.email,
-          data.emergencyContact,
-          data.emergencyRelation,
-          data.bloodGroup,
-          data.medicalCondition || "",
-          finalMedicalNotes,
-          data.categoryId,
-          catName,
-          data.districtId,
-          distName,
-          venueType,
-          finalTshirtSize,
-          data.idType || "Aadhaar",
-          data.idNumber ? data.idNumber.slice(-4) : "XXXX",
-          maskedId,
-          idHash,
-          certificateId,
-          qrToken,
-          data.institution || data.runnerType || "",
-          feeAmount,
-          paymentStatus,
-          orderId,
-          transactionId,
-          paymentMethod,
-          now,
-          now
-        ]
-      });
+      let bibNumber = "";
+      let certificateId = "";
+      let qrToken = "";
+      let participantId = "";
+      const now = getIstMysqlDatetime();
+
+      for (let attempt = 0; attempt < 6; attempt++) {
+        await db.execute({
+          sql: "UPDATE category_sequences SET last_seq = last_seq + 1 WHERE category_id = ?",
+          args: [data.categoryId]
+        });
+        const seqRes = await db.execute({
+          sql: "SELECT last_seq FROM category_sequences WHERE category_id = ?",
+          args: [data.categoryId]
+        });
+        const baseCounter = Number(seqRes.rows[0]?.last_seq) || (Date.now() % 9000 + 1000);
+        const counter = attempt === 0 ? baseCounter : baseCounter + attempt;
+        bibNumber = generateBibNumber(data.categoryId, counter, data.districtId);
+        certificateId = generateCertificateId();
+        qrToken = generateSecureQrToken(bibNumber, certificateId);
+        participantId = `P-${crypto.randomBytes(4).toString("hex")}`;
+
+        try {
+          await db.execute({
+            sql: `INSERT INTO participants (
+              id, bib_number, full_name, gender, dob, mobile, masked_mobile, email, emergency_contact, emergency_relation, blood_group,
+              medical_condition, medical_notes,
+              category_id, category_name, district_id, district_name, venue_type, tshirt_size, id_type, id_last4, id_masked, id_raw, id_hash, certificate_id, qr_token,
+              institution,
+              fee_amount, payment_status, order_id, transaction_id, payment_method, paid_at,
+              status, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'CONFIRMED', ?)`,
+            args: [
+              participantId,
+              bibNumber,
+              data.fullName,
+              data.gender,
+              data.dob,
+              data.mobile,
+              maskedMob,
+              data.email,
+              data.emergencyContact,
+              data.emergencyRelation,
+              data.bloodGroup,
+              data.medicalCondition || "",
+              finalMedicalNotes,
+              data.categoryId,
+              catName,
+              data.districtId,
+              distName,
+              venueType,
+              finalTshirtSize,
+              data.idType || "Aadhaar",
+              data.idNumber ? data.idNumber.slice(-4) : "XXXX",
+              maskedId,
+              idHash,
+              certificateId,
+              qrToken,
+              data.institution || data.runnerType || "",
+              feeAmount,
+              paymentStatus,
+              orderId,
+              transactionId,
+              paymentMethod,
+              now,
+              now
+            ]
+          });
+          break; // Insert succeeded cleanly
+        } catch (insertErr) {
+          const msg = String(insertErr?.code || insertErr?.message || "");
+          const isDup = msg.includes("ER_DUP_ENTRY") || msg.includes("Duplicate entry") || msg.includes("SQLITE_CONSTRAINT");
+          if (isDup && attempt < 5) {
+            continue; // Retry with next bib sequence
+          }
+          throw insertErr;
+        }
+      }
 
       // Automated Notification Dispatch (SMS / WhatsApp / Email)
       await sendRegistrationNotification({
