@@ -839,9 +839,32 @@ export function AdminDashboard({
 
 
   // 1. OVERALL MASTER CSV EXPORT
-  const handleExportOverallMaster = () => {
-    window.open('/api/admin/export', '_blank');
-    setExportNotice(isHindi ? `मास्टर डेटा CSV एक्सपोर्ट प्रारंभ हुआ!` : `Master Data CSV export started!`);
+  const handleExportOverallMaster = async () => {
+    const token = typeof sessionStorage !== 'undefined' ? (sessionStorage.getItem('rajpol_admin_token') || '') : '';
+    try {
+      const res = await fetch('/api/admin/export', {
+        method: 'GET',
+        headers: token ? { Authorization: `Bearer ${token}` } : {}
+      });
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        setExportNotice(errJson?.error || (isHindi ? 'मास्टर डेटा एक्सपोर्ट विफल रहा।' : 'Master Data export failed.'));
+        setTimeout(() => setExportNotice(null), 4500);
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Rajasthan_Police_Marathon_Master_${Date.now()}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setExportNotice(isHindi ? `मास्टर डेटा CSV एक्सपोर्ट सफलतापूर्वक डाउनलोड हुआ!` : `Master Data CSV exported successfully!`);
+    } catch {
+      setExportNotice(isHindi ? 'मास्टर डेटा एक्सपोर्ट में नेटवर्क त्रुटि।' : 'Network error during Master Data export.');
+    }
     setTimeout(() => setExportNotice(null), 4500);
   };
 
