@@ -725,6 +725,25 @@ export const otpRequestLimiter = new SlidingRateLimiter(5, 60000); // 5 OTP send
 export const passSearchLimiter = new SlidingRateLimiter(40, 60000); // 40 searches/min per IP
 export const dispatchLimiter = new SlidingRateLimiter(5, 600000); // 5 SMS certificate dispatches/10min per IP
 export const captchaLimiter = new SlidingRateLimiter(30, 60000); // 30 captcha generations/min per IP
+export const adminApiLimiter = new SlidingRateLimiter(60, 60000); // 60 admin/leaderboard API calls/min per IP
+
+/**
+ * Strict bounded integer query parameter parser (prevents Integer Overflow & DoS via huge limits)
+ */
+export function parseBoundedIntParam(rawValue, { defaultValue, min = 0, max = 500, name = "parameter" }) {
+  if (rawValue === null || rawValue === undefined || String(rawValue).trim() === "") {
+    return { valid: true, value: defaultValue };
+  }
+  const str = String(rawValue).trim();
+  if (!/^\d{1,10}$/.test(str)) {
+    return { valid: false, error: `अमान्य '${name}' मान। कृपया ${min} से ${max} के बीच पूर्णांक दर्ज करें।` };
+  }
+  const num = Number(str);
+  if (!Number.isSafeInteger(num) || num < min || num > max) {
+    return { valid: false, error: `'${name}' मान ${min} से ${max} के बीच होना आवश्यक है।` };
+  }
+  return { valid: true, value: num };
+}
 
 /**
  * 9b. Offline In-House SVG CAPTCHA (HMAC-SHA256 Signed, One-Time Use, CSP-Safe)

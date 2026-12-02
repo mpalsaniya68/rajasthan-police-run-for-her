@@ -34,6 +34,8 @@ import {
   passSearchLimiter,
   dispatchLimiter,
   captchaLimiter,
+  adminApiLimiter,
+  parseBoundedIntParam,
   createSvgCaptcha,
   verifySvgCaptcha,
   sanitizeCsvCell
@@ -2525,6 +2527,9 @@ export async function handleApiRequest(req, res) {
 
     // 7x. Admin: Volunteer Roster & Management (PHQ Admin Exclusive)
     if (pathname === "/admin/volunteers" && method === "GET") {
+      if (adminApiLimiter.isRateLimited(clientIp)) {
+        return error("अत्यधिक अनुरोध। कृपया 1 मिनट बाद पुनः प्रयास करें।", 429);
+      }
       const adminUser = extractAdminUser(req, parsedUrl);
       if (!adminUser) {
         return error("अनधिकृत पहुंच (401 Unauthorized)।", 401);
@@ -3447,6 +3452,9 @@ export async function handleApiRequest(req, res) {
 
     // 8. Admin Participants Query (Paginated & Filterable by Role / District)
     if (pathname === "/admin/participants" && method === "GET") {
+      if (adminApiLimiter.isRateLimited(clientIp)) {
+        return error("अत्यधिक अनुरोध। कृपया 1 मिनट बाद पुनः प्रयास करें।", 429);
+      }
       const adminUser = extractAdminUser(req, parsedUrl);
       if (!adminUser) {
         return error("अनधिकृत पहुंच (401 Unauthorized)। कृपया अधिकृत पुलिस एडमिन आईडी से लॉगिन करें।", 401);
@@ -3458,7 +3466,10 @@ export async function handleApiRequest(req, res) {
         return error("अनधिकृत पहुंच (403 Forbidden)। एक्सपो काउंटर ऑपरेटर को प्रशासनिक कमान डेटा देखने की अनुमति नहीं है।", 403);
       }
 
-      const q = parsedUrl.searchParams.get("q") || "";
+      const q = (parsedUrl.searchParams.get("q") || "").trim();
+      if (q.length > 100) {
+        return error("खोज क्वेरी (q) अधिकतम 100 अक्षरों की हो सकती है।", 400);
+      }
       const category = parsedUrl.searchParams.get("category") || "";
       let district = sanitizeDistrictParam(parsedUrl.searchParams.get("district"));
 
@@ -3466,8 +3477,12 @@ export async function handleApiRequest(req, res) {
       if (adminUser.role === "DISTRICT") {
         district = sanitizeDistrictParam(adminUser.districtId || adminUser.districtName);
       }
-      const limit = Math.min(Number(parsedUrl.searchParams.get("limit")) || 50, 500);
-      const offset = Number(parsedUrl.searchParams.get("offset")) || 0;
+      const limitCheck = parseBoundedIntParam(parsedUrl.searchParams.get("limit"), { defaultValue: 50, min: 1, max: 500, name: "limit" });
+      if (!limitCheck.valid) return error(limitCheck.error, 400);
+      const offsetCheck = parseBoundedIntParam(parsedUrl.searchParams.get("offset"), { defaultValue: 0, min: 0, max: 1000000, name: "offset" });
+      if (!offsetCheck.valid) return error(offsetCheck.error, 400);
+      const limit = limitCheck.value;
+      const offset = offsetCheck.value;
 
       let whereClause = "WHERE 1=1";
       const args = [];
@@ -3582,6 +3597,9 @@ export async function handleApiRequest(req, res) {
 
     // 10. Admin Live Statistics (Total, Kits Handed Out, Medical Alerts - Supports District Filter)
     if (pathname === "/admin/stats" && method === "GET") {
+      if (adminApiLimiter.isRateLimited(clientIp)) {
+        return error("अत्यधिक अनुरोध। कृपया 1 मिनट बाद पुनः प्रयास करें।", 429);
+      }
       const adminUser = extractAdminUser(req, parsedUrl);
       if (!adminUser) {
         return error("अनधिकृत पहुंच (401 Unauthorized)।", 401);
@@ -3710,9 +3728,14 @@ export async function handleApiRequest(req, res) {
 
     // 12. Race Day Official Leaderboard & Standings
     if (pathname === "/leaderboard" && method === "GET") {
+      if (adminApiLimiter.isRateLimited(clientIp)) {
+        return error("अत्यधिक अनुरोध। कृपया 1 मिनट बाद पुनः प्रयास करें।", 429);
+      }
       const category = parsedUrl.searchParams.get("category") || "all";
       const gender = parsedUrl.searchParams.get("gender") || "all";
-      const limit = Math.min(Number(parsedUrl.searchParams.get("limit")) || 50, 100);
+      const limitCheck = parseBoundedIntParam(parsedUrl.searchParams.get("limit"), { defaultValue: 50, min: 1, max: 100, name: "limit" });
+      if (!limitCheck.valid) return error(limitCheck.error, 400);
+      const limit = limitCheck.value;
 
       let whereClause = "WHERE 1=1";
       const args = [];
@@ -3915,9 +3938,9 @@ export async function handleApiRequest(req, res) {
         return error("अनधिकृत पहुंच (403 Forbidden)।", 403);
       }
 
-      let limit = parseInt(parsedUrl.searchParams.get("limit") || "100", 10);
-      if (isNaN(limit) || limit < 1) limit = 100;
-      if (limit > 500) limit = 500;
+      const limitCheck = parseBoundedIntParam(parsedUrl.searchParams.get("limit"), { defaultValue: 100, min: 1, max: 500, name: "limit" });
+      if (!limitCheck.valid) return error(limitCheck.error, 400);
+      const limit = limitCheck.value;
 
       // Strictly query ADMIN ACCESS & COMMAND SECURITY events only
       let sql = `
