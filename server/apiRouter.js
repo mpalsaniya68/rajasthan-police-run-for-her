@@ -451,31 +451,6 @@ function extractAdminUser(req, parsedUrl) {
   return verifyAdminToken(token);
 }
 
-// Per-category in-process mutex queue to guarantee zero-collision bib_number allocation under high concurrency
-const categorySeqQueues = new Map();
-async function acquireNextCategorySeq(categoryId) {
-  const prev = categorySeqQueues.get(categoryId) || Promise.resolve();
-  let release;
-  const next = new Promise((resolve) => {
-    release = resolve;
-  });
-  categorySeqQueues.set(categoryId, next);
-  await prev;
-  try {
-    await db.execute({
-      sql: "UPDATE category_sequences SET last_seq = last_seq + 1 WHERE category_id = ?",
-      args: [categoryId]
-    });
-    const seqRes = await db.execute({
-      sql: "SELECT last_seq FROM category_sequences WHERE category_id = ?",
-      args: [categoryId]
-    });
-    return Number(seqRes.rows[0]?.last_seq) || (Date.now() % 9000 + 1000);
-  } finally {
-    release();
-  }
-}
-
 export async function handleApiRequest(req, res) {
   // Extract URL and path robustly across Local Vite, Node server, and Vercel Serverless
   // Prefer x-forwarded-uri or x-original-url which preserves the original client path on reverse proxies & Vercel
@@ -1531,9 +1506,7 @@ export async function handleApiRequest(req, res) {
       const now = getIstMysqlDatetime();
 
       for (let attempt = 0; attempt < 20; attempt++) {
-        const baseCounter = await acquireNextCategorySeq(data.categoryId);
-        const counter = attempt === 0 ? baseCounter : baseCounter + attempt;
-        bibNumber = generateBibNumber(data.categoryId, counter, data.districtId);
+        bibNumber = generateBibNumber();
         certificateId = generateCertificateId();
         qrToken = generateSecureQrToken(bibNumber, certificateId);
         participantId = `P-${crypto.randomBytes(4).toString("hex")}`;
@@ -2929,7 +2902,7 @@ export async function handleApiRequest(req, res) {
         const distName = (runner.district_name || "").toLowerCase();
         isRunnerJaipur = vType === "jaipur" || distId.includes("jaipur") || distId.includes("jpr") || distName.includes("jaipur") || distName.includes("जयपुर");
       } else {
-        isRunnerJaipur = /^RJ-(02K|05K|10K|21K)-/i.test(runner.bib_number) && !/^RJ-[A-Z]{3,4}-(02K|05K|10K|21K)-/i.test(runner.bib_number);
+        isRunnerJaipur = /^RP-/i.test(runner.bib_number) || (/^RJ-(02K|05K|10K|21K)-/i.test(runner.bib_number) && !/^RJ-[A-Z]{3,4}-(02K|05K|10K|21K)-/i.test(runner.bib_number));
       }
       if (isCounterJaipur && !isRunnerJaipur) {
         return error(`किट वितरण अस्वीकृत: यह धावक "${runner.district_name || 'अन्य जिला'}" के लिए पंजीकृत है। यह एक्सपो काउंटर केवल जयपुर फ्लैगशिप मैराथन हेतु अधिकृत है।`, 403);
@@ -3085,7 +3058,7 @@ export async function handleApiRequest(req, res) {
         const distName = (runner.district_name || "").toLowerCase();
         isRunnerJaipur = vType === "jaipur" || distId.includes("jaipur") || distId.includes("jpr") || distName.includes("jaipur") || distName.includes("जयपुर");
       } else {
-        isRunnerJaipur = /^RJ-(02K|05K|10K|21K)-/i.test(runner.bib_number) && !/^RJ-[A-Z]{3,4}-(02K|05K|10K|21K)-/i.test(runner.bib_number);
+        isRunnerJaipur = /^RP-/i.test(runner.bib_number) || (/^RJ-(02K|05K|10K|21K)-/i.test(runner.bib_number) && !/^RJ-[A-Z]{3,4}-(02K|05K|10K|21K)-/i.test(runner.bib_number));
       }
       if (isCounterJaipur && !isRunnerJaipur) {
         return error(`किट वितरण अस्वीकृत: यह धावक "${runner.district_name || 'अन्य जिला'}" के लिए पंजीकृत है। यह एक्सपो काउंटर केवल जयपुर फ्लैगशिप मैराथन हेतु अधिकृत है।`, 403);

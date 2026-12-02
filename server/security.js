@@ -248,32 +248,17 @@ export function getDistrictCode(districtId = "") {
 
 /**
  * 3. Secure Registration / Bib ID Generation
- * - Jaipur Flagship: Maintains standard marathon format RJ-{catCode}-{pad} (e.g. RJ-21K-1001, RJ-05K-1001)
- * - Other Districts: Option B format with district code RJ-{distCode}-{catCode}-{pad} (e.g. RJ-ALW-05K-1001, RJ-KTA-05K-1001)
+ * - Format: RP-RFH-XXXXXX (Rajasthan Police - Run For Her + 6 random 32-char unambiguous code)
+ * - 32^6 = 1,073,741,824 combinations, backend-only generation, protected by DB UNIQUE constraint
  */
-export function generateBibNumber(categoryId, counter, districtId = "jaipur") {
-  const pad = String(counter).padStart(4, "0");
-  const dStr = String(districtId || "").toLowerCase();
-  const isJaipur = !districtId || dStr.includes("jpr") || dStr.includes("jaipur") || dStr === "jaipur_comm";
+const BIB_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"; // 32 unambiguous chars (excludes 0, O, 1, I)
 
-  let catCode = "GEN";
-  switch (categoryId) {
-    case "21k": catCode = "21K"; break;
-    case "10k": catCode = "10K"; break;
-    case "5k": catCode = "05K"; break;
-    case "3k": catCode = "03K"; break;
-    case "2k": catCode = "02K"; break;
-    default: catCode = (categoryId || "GEN").toUpperCase();
+export function generateBibNumber() {
+  let suffix = "";
+  for (let i = 0; i < 6; i++) {
+    suffix += BIB_ALPHABET[crypto.randomInt(0, BIB_ALPHABET.length)];
   }
-
-  // 1. Jaipur: Keep classic format RJ-21K-1001, RJ-05K-1001
-  if (isJaipur) {
-    return `RJ-${catCode}-${pad}`;
-  }
-
-  // 2. Other Districts: Option B district-scoped format RJ-{distCode}-{catCode}-{pad}
-  const distCode = getDistrictCode(districtId);
-  return `RJ-${distCode}-${catCode}-${pad}`;
+  return `RP-RFH-${suffix}`;
 }
 
 /**
