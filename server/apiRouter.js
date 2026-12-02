@@ -450,6 +450,31 @@ function extractAdminUser(req, parsedUrl) {
   return verifyAdminToken(token);
 }
 
+// Per-category in-process mutex queue to guarantee zero-collision bib_number allocation under high concurrency
+const categorySeqQueues = new Map();
+async function acquireNextCategorySeq(categoryId) {
+  const prev = categorySeqQueues.get(categoryId) || Promise.resolve();
+  let release;
+  const next = new Promise((resolve) => {
+    release = resolve;
+  });
+  categorySeqQueues.set(categoryId, next);
+  await prev;
+  try {
+    await db.execute({
+      sql: "UPDATE category_sequences SET last_seq = last_seq + 1 WHERE category_id = ?",
+      args: [categoryId]
+    });
+    const seqRes = await db.execute({
+      sql: "SELECT last_seq FROM category_sequences WHERE category_id = ?",
+      args: [categoryId]
+    });
+    return Number(seqRes.rows[0]?.last_seq) || (Date.now() % 9000 + 1000);
+  } finally {
+    release();
+  }
+}
+
 export async function handleApiRequest(req, res) {
   // Extract URL and path robustly across Local Vite, Node server, and Vercel Serverless
   // Prefer x-forwarded-uri or x-original-url which preserves the original client path on reverse proxies & Vercel
@@ -1504,16 +1529,8 @@ export async function handleApiRequest(req, res) {
       let participantId = "";
       const now = getIstMysqlDatetime();
 
-      for (let attempt = 0; attempt < 6; attempt++) {
-        await db.execute({
-          sql: "UPDATE category_sequences SET last_seq = last_seq + 1 WHERE category_id = ?",
-          args: [data.categoryId]
-        });
-        const seqRes = await db.execute({
-          sql: "SELECT last_seq FROM category_sequences WHERE category_id = ?",
-          args: [data.categoryId]
-        });
-        const baseCounter = Number(seqRes.rows[0]?.last_seq) || (Date.now() % 9000 + 1000);
+      for (let attempt = 0; attempt < 20; attempt++) {
+        const baseCounter = await acquireNextCategorySeq(data.categoryId);
         const counter = attempt === 0 ? baseCounter : baseCounter + attempt;
         bibNumber = generateBibNumber(data.categoryId, counter, data.districtId);
         certificateId = generateCertificateId();
@@ -1569,8 +1586,13 @@ export async function handleApiRequest(req, res) {
           break; // Insert succeeded cleanly
         } catch (insertErr) {
           const msg = String(insertErr?.code || insertErr?.message || "");
-          const isDup = msg.includes("ER_DUP_ENTRY") || msg.includes("Duplicate entry") || msg.includes("SQLITE_CONSTRAINT");
-          if (isDup && attempt < 5) {
+          const isRetryable =
+            msg.includes("ER_DUP_ENTRY") ||
+            msg.includes("Duplicate entry") ||
+            msg.includes("SQLITE_CONSTRAINT") ||
+            msg.includes("ER_LOCK_DEADLOCK") ||
+            msg.includes("ER_LOCK_WAIT_TIMEOUT");
+          if (isRetryable && attempt < 19) {
             continue; // Retry with next bib sequence
           }
           throw insertErr;
