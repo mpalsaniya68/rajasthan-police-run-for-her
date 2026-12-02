@@ -33,6 +33,9 @@ import {
   adminLoginLimiter,
   passSearchLimiter,
   dispatchLimiter,
+  captchaLimiter,
+  createSvgCaptcha,
+  verifySvgCaptcha,
   sanitizeCsvCell
 } from "./security.js";
 import {
@@ -568,6 +571,18 @@ export async function handleApiRequest(req, res) {
       });
     }
 
+    // 0a. Offline In-House SVG CAPTCHA Generator (Protects OTP endpoints against bots)
+    if (pathname === "/captcha" && method === "GET") {
+      if (captchaLimiter.isRateLimited(clientIp)) {
+        return error("अत्यधिक कैप्चा अनुरोध। कृपया कुछ सेकंड बाद प्रयास करें।", 429);
+      }
+      const captcha = createSvgCaptcha();
+      return json({
+        success: true,
+        ...captcha
+      });
+    }
+
     // 0b. Forgot Password (Temporarily disabled/commented for testing — single git revert restores it)
     if (pathname === "/auth/forgot-password/send-otp" && method === "POST") {
       return error("पासवर्ड रीसेट सुविधा अस्थायी रूप से बंद है।", 403);
@@ -577,6 +592,11 @@ export async function handleApiRequest(req, res) {
       }
 
       const body = await parseJsonBody(req);
+      const captchaCheck = verifySvgCaptcha(body.captchaToken, body.captchaText);
+      if (!captchaCheck.valid) {
+        return json({ success: false, captchaError: true, error: captchaCheck.error }, 400);
+      }
+
       const rawIdentifier = (body.identifier || body.username || "").trim();
       const lowerIdent = rawIdentifier.toLowerCase();
       const accessType = body.accessType === "expo" ? "expo" : "phq";
@@ -806,6 +826,10 @@ export async function handleApiRequest(req, res) {
         return error("अत्यधिक OTP अनुरोध। कृपया 1 मिनट बाद पुनः प्रयास करें (Rate limit exceeded)।", 429);
       }
       const body = await parseJsonBody(req);
+      const captchaCheck = verifySvgCaptcha(body.captchaToken, body.captchaText);
+      if (!captchaCheck.valid) {
+        return json({ success: false, captchaError: true, error: captchaCheck.error }, 400);
+      }
       const mobile = (body.mobile || "").replace(/\D/g, "");
       if (!/^[6-9]\d{9}$/.test(mobile)) {
         return error("कृपया वैध 10-अंकीय भारतीय मोबाइल नंबर दर्ज करें (6, 7, 8 या 9 से शुरू)।", 422);
@@ -1141,6 +1165,10 @@ export async function handleApiRequest(req, res) {
         return error("अत्यधिक OTP अनुरोध। कृपया 1 मिनट बाद पुनः प्रयास करें।", 429);
       }
       const body = await parseJsonBody(req);
+      const captchaCheck = verifySvgCaptcha(body.captchaToken, body.captchaText);
+      if (!captchaCheck.valid) {
+        return json({ success: false, captchaError: true, error: captchaCheck.error }, 400);
+      }
       const passId = (body.passId || "").trim();
       const query = (body.query || "").trim();
 
@@ -2824,6 +2852,10 @@ export async function handleApiRequest(req, res) {
       }
 
       const body = await parseJsonBody(req);
+      const captchaCheck = verifySvgCaptcha(body.captchaToken, body.captchaText);
+      if (!captchaCheck.valid) {
+        return json({ success: false, captchaError: true, error: captchaCheck.error }, 400);
+      }
       const bibNumber = (body.bibNumber || body.id || "").trim().toUpperCase();
 
       if (!bibNumber) {

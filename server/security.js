@@ -724,6 +724,117 @@ export const adminLoginLimiter = new SlidingRateLimiter(5, 60000); // 5 login at
 export const otpRequestLimiter = new SlidingRateLimiter(5, 60000); // 5 OTP sends/min per IP
 export const passSearchLimiter = new SlidingRateLimiter(40, 60000); // 40 searches/min per IP
 export const dispatchLimiter = new SlidingRateLimiter(5, 600000); // 5 SMS certificate dispatches/10min per IP
+export const captchaLimiter = new SlidingRateLimiter(30, 60000); // 30 captcha generations/min per IP
+
+/**
+ * 9b. Offline In-House SVG CAPTCHA (HMAC-SHA256 Signed, One-Time Use, CSP-Safe)
+ */
+const CAPTCHA_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+const CAPTCHA_COLORS = ["#0a1c3d", "#1e3a8a", "#991b1b", "#0f172a", "#1d4ed8"];
+const usedCaptchaNonces = new Map(); // nonce -> exp
+
+export function createSvgCaptcha() {
+  let code = "";
+  for (let i = 0; i < 5; i++) {
+    code += CAPTCHA_ALPHABET[crypto.randomInt(0, CAPTCHA_ALPHABET.length)];
+  }
+
+  // Build distorted SVG (zero external fonts or scripts)
+  const lines = [];
+  for (let i = 0; i < 4; i++) {
+    const x1 = crypto.randomInt(0, 30);
+    const y1 = crypto.randomInt(4, 44);
+    const x2 = crypto.randomInt(130, 160);
+    const y2 = crypto.randomInt(4, 44);
+    const stroke = i % 2 === 0 ? "#cbd5e1" : "#94a3b8";
+    lines.push(`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${stroke}" stroke-width="1.4" stroke-dasharray="3,2" />`);
+  }
+
+  const dots = [];
+  for (let i = 0; i < 16; i++) {
+    const cx = crypto.randomInt(6, 154);
+    const cy = crypto.randomInt(6, 42);
+    dots.push(`<circle cx="${cx}" cy="${cy}" r="1.1" fill="#94a3b8" opacity="0.65" />`);
+  }
+
+  const chars = code.split("").map((ch, idx) => {
+    const x = 18 + idx * 28 + crypto.randomInt(-2, 3);
+    const y = 32 + crypto.randomInt(-3, 4);
+    const rot = crypto.randomInt(-14, 15);
+    const color = CAPTCHA_COLORS[crypto.randomInt(0, CAPTCHA_COLORS.length)];
+    return `<text x="${x}" y="${y}" transform="rotate(${rot} ${x} ${y})" font-family="monospace, sans-serif" font-size="25" font-weight="900" fill="${color}">${ch}</text>`;
+  });
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="48" viewBox="0 0 160 48"><rect width="160" height="48" rx="6" fill="#f1f5f9"/>${lines.join("")}${dots.join("")}${chars.join("")}</svg>`;
+  const svgDataUri = `data:image/svg+xml;base64,${Buffer.from(svg, "utf8").toString("base64")}`;
+
+  const nonce = crypto.randomBytes(8).toString("hex");
+  const exp = Date.now() + 5 * 60 * 1000;
+  const answerHash = crypto.createHash("sha256").update(`${code}:${nonce}`).digest("hex");
+  const payloadB64 = Buffer.from(JSON.stringify({ n: nonce, h: answerHash, exp }), "utf8").toString("base64url");
+  const sig = crypto.createHmac("sha256", getAppSecret()).update(payloadB64).digest("base64url");
+
+  return {
+    captchaToken: `${payloadB64}.${sig}`,
+    svgDataUri,
+    expiresIn: 300
+  };
+}
+
+export function verifySvgCaptcha(captchaToken, userInput) {
+  const cleanInput = String(userInput || "").trim().toUpperCase();
+  if (!captchaToken || typeof captchaToken !== "string" || !cleanInput) {
+    return { valid: false, error: "कृपया सुरक्षा कैप्चा (CAPTCHA) दर्ज करें।" };
+  }
+
+  const dotIdx = captchaToken.indexOf(".");
+  if (dotIdx <= 0) {
+    return { valid: false, error: "अमान्य सुरक्षा कैप्चा टोकन। कृपया नया कैप्चा लोड करें।" };
+  }
+
+  const payloadB64 = captchaToken.slice(0, dotIdx);
+  const sig = captchaToken.slice(dotIdx + 1);
+  const expectedSig = crypto.createHmac("sha256", getAppSecret()).update(payloadB64).digest("base64url");
+
+  const sigBuf = Buffer.from(sig);
+  const expSigBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expSigBuf.length || !crypto.timingSafeEqual(sigBuf, expSigBuf)) {
+    return { valid: false, error: "अमान्य सुरक्षा कैप्चा टोकन। कृपया नया कैप्चा लोड करें।" };
+  }
+
+  let payload;
+  try {
+    payload = JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf8"));
+  } catch {
+    return { valid: false, error: "अमान्य सुरक्षा कैप्चा टोकन। कृपया नया कैप्चा लोड करें।" };
+  }
+
+  const now = Date.now();
+  if (!payload?.n || !payload?.h || !payload?.exp || now > Number(payload.exp)) {
+    return { valid: false, error: "कैप्चा की समय-सीमा समाप्त हो गई है। कृपया नया कैप्चा लोड करें।" };
+  }
+
+  if (usedCaptchaNonces.size > 1000) {
+    for (const [k, exp] of usedCaptchaNonces.entries()) {
+      if (now > exp) usedCaptchaNonces.delete(k);
+    }
+  }
+
+  if (usedCaptchaNonces.has(payload.n)) {
+    return { valid: false, error: "यह कैप्चा पहले ही उपयोग हो चुका है। कृपया नया कैप्चा लोड करें।" };
+  }
+  // Consume immediately (one-time use) to prevent brute-force against a single token
+  usedCaptchaNonces.set(payload.n, Number(payload.exp));
+
+  const candidateHash = crypto.createHash("sha256").update(`${cleanInput}:${payload.n}`).digest("hex");
+  const candBuf = Buffer.from(candidateHash);
+  const hashBuf = Buffer.from(String(payload.h));
+  if (candBuf.length !== hashBuf.length || !crypto.timingSafeEqual(candBuf, hashBuf)) {
+    return { valid: false, error: "अमान्य सुरक्षा कैप्चा! कृपया चित्र में दिख रहे सही अक्षर दर्ज करें।" };
+  }
+
+  return { valid: true };
+}
 
 /**
  * 10. CSV Injection Prevention

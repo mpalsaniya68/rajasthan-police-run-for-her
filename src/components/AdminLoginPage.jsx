@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { apiAdminLogin, apiExpoLogin, apiAdminVerifyOtp, apiAdminResendOtp, apiForgotPasswordSendOtp, apiForgotPasswordReset } from '../services/api';
 import { useLanguage } from '../context/LanguageContext';
+import SvgCaptcha from './SvgCaptcha';
 
 export const EXPO_COUNTERS = [
   { id: "auto", name: "✨ प्रोफ़ाइल के अनुसार स्वतः निर्धारित (Auto Detect Station)" },
@@ -55,6 +56,9 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
   const [fpShowNewPassword, setFpShowNewPassword] = useState(false);
   const [fpSuccessMessage, setFpSuccessMessage] = useState('');
   const [isResettingPassword, setIsResettingPassword] = useState(false);
+  const [fpCaptchaToken, setFpCaptchaToken] = useState('');
+  const [fpCaptchaText, setFpCaptchaText] = useState('');
+  const [fpCaptchaRefresh, setFpCaptchaRefresh] = useState(0);
 
   // 60-second OTP countdown timer
   useEffect(() => {
@@ -262,12 +266,17 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
       return;
     }
 
+    if (!fpCaptchaText.trim()) {
+      setErrorMessage(isHindi ? 'कृपया सुरक्षा कैप्चा (CAPTCHA) दर्ज करें।' : 'Please enter the security CAPTCHA.');
+      return;
+    }
+
     setIsResettingPassword(true);
     setErrorMessage('');
     setFpSuccessMessage('');
 
     try {
-      const res = await apiForgotPasswordSendOtp(fpIdentifier.trim(), accessType);
+      const res = await apiForgotPasswordSendOtp(fpIdentifier.trim(), accessType, fpCaptchaToken, fpCaptchaText.trim());
       setIsResettingPassword(false);
       if (res && res.success && res.resetToken) {
         setFpResetToken(res.resetToken);
@@ -276,10 +285,12 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
         setFpOtp('');
         setStep('forgot-reset');
       } else {
+        setFpCaptchaRefresh((k) => k + 1);
         setErrorMessage(res?.error || 'OTP भेजने में असमर्थ। कृपया पुनः प्रयास करें।');
       }
     } catch {
       setIsResettingPassword(false);
+      setFpCaptchaRefresh((k) => k + 1);
       setErrorMessage('सर्वर से कनेक्ट नहीं हो सका। कृपया पुनः प्रयास करें।');
     }
   };
@@ -494,6 +505,14 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
                       }}
                     />
                   </div>
+
+                  <SvgCaptcha
+                    value={fpCaptchaText}
+                    onChange={setFpCaptchaText}
+                    onTokenChange={setFpCaptchaToken}
+                    isHindi={isHindi}
+                    refreshKey={fpCaptchaRefresh}
+                  />
 
                   <button
                     type="submit"

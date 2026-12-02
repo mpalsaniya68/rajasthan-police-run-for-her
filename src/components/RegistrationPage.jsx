@@ -24,6 +24,7 @@ import { PoliceEmblem, StateEmblemOfIndia } from './Emblems';
 import confetti from 'canvas-confetti';
 import QRCode from 'qrcode';
 import { apiRegister, apiSendOtp, apiVerifyOtp, apiSearchPass, apiSendPassOtp, apiVerifyPassOtp } from '../services/api';
+import SvgCaptcha from './SvgCaptcha';
 import {
   ALBERT_HALL_MAPS_URL,
   getJaipurRouteConfig,
@@ -118,6 +119,12 @@ export function RegistrationPage({
   const [otpToast, setOtpToast] = useState(null);
   const [serverOtp, setServerOtp] = useState('');
   const [otpVerificationToken, setOtpVerificationToken] = useState('');
+  const [regCaptchaToken, setRegCaptchaToken] = useState('');
+  const [regCaptchaText, setRegCaptchaText] = useState('');
+  const [regCaptchaRefresh, setRegCaptchaRefresh] = useState(0);
+  const [passCaptchaToken, setPassCaptchaToken] = useState('');
+  const [passCaptchaText, setPassCaptchaText] = useState('');
+  const [passCaptchaRefresh, setPassCaptchaRefresh] = useState(0);
   const [formStep, setFormStep] = useState(1);
   const [stepError, setStepError] = useState('');
 
@@ -297,11 +304,15 @@ export function RegistrationPage({
   const handleSendPassUnlockOtp = async (passObj) => {
     const targetPass = passObj || selectedPassToUnlock || findResults[0];
     if (!targetPass) return;
+    if (!passCaptchaText.trim()) {
+      setPassOtpError(isHindi ? "कृपया सुरक्षा कैप्चा (CAPTCHA) दर्ज करें।" : "Please enter security CAPTCHA.");
+      return;
+    }
     setIsSendingPassOtp(true);
     setPassOtpError("");
 
     try {
-      const res = await apiSendPassOtp(targetPass.passId, findQuery.trim());
+      const res = await apiSendPassOtp(targetPass.passId, findQuery.trim(), passCaptchaToken, passCaptchaText.trim());
       if (res && res.success) {
         setPassOtpSent(true);
         setPassOtpTimer(45);
@@ -310,17 +321,12 @@ export function RegistrationPage({
           setPassOtpToast({ mobile: res.maskedMobile || targetPass.maskedMobile, otp: passCode });
           setTimeout(() => setPassOtpToast(null), 12000);
         }
-      } else if (targetPass._localData) {
-        // Instant verified local OTP simulation
-        const mockOtp = "123456";
-        setPassOtpSent(true);
-        setPassOtpTimer(45);
-        setPassOtpToast({ mobile: targetPass.maskedMobile, otp: mockOtp });
-        setTimeout(() => setPassOtpToast(null), 12000);
       } else {
+        setPassCaptchaRefresh((k) => k + 1);
         setPassOtpError(res?.error || (isHindi ? "OTP भेजने में त्रुटि हुई।" : "Error sending OTP."));
       }
     } catch (err) {
+      setPassCaptchaRefresh((k) => k + 1);
       if (targetPass._localData) {
         const mockOtp = "123456";
         setPassOtpSent(true);
@@ -552,13 +558,17 @@ export function RegistrationPage({
       alert(isHindi ? "कृपया पहले 10-अंकीय वैध भारतीय मोबाइल नंबर दर्ज करें (6, 7, 8 या 9 से शुरू)।" : "Please enter a valid 10-digit Indian mobile number (starting with 6, 7, 8 or 9).");
       return;
     }
+    if (!regCaptchaText.trim()) {
+      setOtpError(isHindi ? "कृपया सुरक्षा कैप्चा (CAPTCHA) दर्ज करें।" : "Please enter security CAPTCHA.");
+      return;
+    }
 
     setOtpError('');
     setOtpTimer(45);
     setOtpSent(true);
 
     try {
-      const res = await apiSendOtp(clean);
+      const res = await apiSendOtp(clean, regCaptchaToken, regCaptchaText.trim());
       const otpCode = res?.code || res?.simulatedOtp;
       if (otpCode) {
         setServerOtp(String(otpCode));
@@ -572,10 +582,16 @@ export function RegistrationPage({
       if (res && res.success) {
         // Success
       } else {
+        setOtpSent(false);
+        setOtpTimer(0);
+        setRegCaptchaRefresh((k) => k + 1);
         setOtpError(res?.error || res?.message || (isHindi ? "OTP भेजने में विलंब हुआ। यदि कोड मिला है तो दर्ज करें।" : "Delay in sending OTP. If received, please enter the code."));
       }
     } catch (err) {
       console.warn("apiSendOtp error:", err);
+      setOtpSent(false);
+      setOtpTimer(0);
+      setRegCaptchaRefresh((k) => k + 1);
       setOtpError(isHindi ? "नेटवर्क विलंब: यदि OTP प्राप्त हुआ है तो दर्ज करें अथवा पुनः प्रयास करें।" : "Network delay: If OTP is received please enter or try again.");
     }
   };
@@ -2104,12 +2120,20 @@ export function RegistrationPage({
                         {/*
                         {/* OTP Unlock Section *}
                         {(!passOtpSent || selectedPassToUnlock?.passId !== r.passId) ? (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedPassToUnlock(r);
-                              handleSendPassUnlockOtp(r);
-                            }}
+                          <div>
+                            <SvgCaptcha
+                              value={passCaptchaText}
+                              onChange={setPassCaptchaText}
+                              onTokenChange={setPassCaptchaToken}
+                              isHindi={isHindi}
+                              refreshKey={passCaptchaRefresh}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedPassToUnlock(r);
+                                handleSendPassUnlockOtp(r);
+                              }}
                             disabled={isSendingPassOtp}
                             className="btn-primary"
                             style={{
@@ -2127,6 +2151,7 @@ export function RegistrationPage({
                             <KeyRound size={18} />
                             <span>{isSendingPassOtp ? (isHindi ? "OTP भेजा जा रहा है..." : "Sending OTP...") : (isHindi ? "ई-पास डाउनलोड करने हेतु OTP प्राप्त करें" : "Get OTP to Download E-Pass")}</span>
                           </button>
+                          </div>
                         ) : (
                           <div style={{
                             background: '#ffffff',
@@ -2373,9 +2398,17 @@ export function RegistrationPage({
                     }}
                   />
                   {!(otpSent || otpTimer > 0) && (
-                    <button
-                      type="button"
-                      onClick={handleSendOtp}
+                    <div style={{ width: '100%', marginTop: '10px' }}>
+                      <SvgCaptcha
+                        value={regCaptchaText}
+                        onChange={setRegCaptchaText}
+                        onTokenChange={setRegCaptchaToken}
+                        isHindi={isHindi}
+                        refreshKey={regCaptchaRefresh}
+                      />
+                      <button
+                        type="button"
+                        onClick={handleSendOtp}
                       disabled={!/^[6-9]\d{9}$/.test(formData.mobile.replace(/\D/g, '')) || otpTimer > 0}
                       style={{
                         background: /^[6-9]\d{9}$/.test(formData.mobile.replace(/\D/g, '')) ? 'var(--police-navy-900)' : '#94a3b8',
@@ -2396,6 +2429,7 @@ export function RegistrationPage({
                       <Shield size={16} color="#fde68a" />
                       <span>{otpTimer > 0 ? (isHindi ? `प्रतीक्षा (${otpTimer}s)` : `Wait (${otpTimer}s)`) : (isHindi ? 'ओटीपी भेजें' : 'Send OTP')}</span>
                     </button>
+                    </div>
                   )}
                 </div>
 

@@ -33,12 +33,25 @@ async function fetchWithRetry(url, options = {}, maxRetries = 2, delayMs = 600) 
   throw lastError;
 }
 
-export async function apiSendOtp(mobile) {
+export async function apiGetCaptcha() {
+  try {
+    const res = await fetchWithRetry(`${API_BASE}/captcha`, {
+      method: "GET",
+      cache: "no-store"
+    });
+    return await res.json();
+  } catch (err) {
+    console.error("apiGetCaptcha error:", err);
+    return { success: false, error: "कैप्चा लोड करने में त्रुटि हुई।" };
+  }
+}
+
+export async function apiSendOtp(mobile, captchaToken = "", captchaText = "") {
   try {
     const res = await fetchWithRetry(`${API_BASE}/otp/send`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ mobile })
+      body: JSON.stringify({ mobile, captchaToken, captchaText })
     });
     return await res.json();
   } catch (err) {
@@ -100,12 +113,12 @@ export async function apiSearchPass(query) {
   }
 }
 
-export async function apiSendPassOtp(passId, query) {
+export async function apiSendPassOtp(passId, query, captchaToken = "", captchaText = "") {
   try {
     const res = await fetchWithRetry(`${API_BASE}/pass/send-otp`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ passId, query })
+      body: JSON.stringify({ passId, query, captchaToken, captchaText })
     });
     return await res.json();
   } catch (err) {
@@ -331,12 +344,12 @@ export async function apiExpoLogin(operatorNameOrUser, counterIdOrPass, counterN
   }
 }
 
-export async function apiForgotPasswordSendOtp(identifier, accessType = "phq") {
+export async function apiForgotPasswordSendOtp(identifier, accessType = "phq", captchaToken = "", captchaText = "") {
   try {
     const res = await fetchWithRetry(`${API_BASE}/auth/forgot-password/send-otp`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ identifier, accessType })
+      body: JSON.stringify({ identifier, accessType, captchaToken, captchaText })
     });
     return await res.json();
   } catch (err) {

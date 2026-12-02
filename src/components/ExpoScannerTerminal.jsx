@@ -11,6 +11,7 @@ import { PoliceEmblem } from './Emblems';
 import { isJaipurDistrict } from '../data/mockData';
 import { formatCleanDistrictName, formatLocalizedDistrict } from '../utils/localization';
 import { useLanguage } from '../context/LanguageContext';
+import SvgCaptcha from './SvgCaptcha';
 
 // Single-Window Marathon Security Guard: All verified runners valid at Albert Hall, Jaipur
 export const checkDistrictMismatch = (runner, currentUser) => {
@@ -109,6 +110,9 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
   const [handoverOtpError, setHandoverOtpError] = useState('');
   const [handoverOtpSuccess, setHandoverOtpSuccess] = useState('');
   const [simulatedHandoverOtp, setSimulatedHandoverOtp] = useState('');
+  const [handoverCaptchaToken, setHandoverCaptchaToken] = useState('');
+  const [handoverCaptchaText, setHandoverCaptchaText] = useState('');
+  const [handoverCaptchaRefresh, setHandoverCaptchaRefresh] = useState(0);
   // Dynamic Physical Bib Number assigned at Expo Counter (Event Company RFID Bib e.g. 2101)
   const [physicalBibInput, setPhysicalBibInput] = useState('');
 
@@ -791,6 +795,10 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
   // Smart Handover Verification Handlers
   const handleSendHandoverOtp = async () => {
     if (!scannedRunner) return;
+    if (!handoverCaptchaText.trim()) {
+      setHandoverOtpError('कृपया सुरक्षा कैप्चा (CAPTCHA) दर्ज करें।');
+      return;
+    }
     setIsSendingHandoverOtp(true);
     setHandoverOtpError('');
     setHandoverOtpSuccess('');
@@ -803,7 +811,11 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${token}`
         },
-        body: JSON.stringify({ bibNumber: scannedRunner.bibNumber })
+        body: JSON.stringify({
+          bibNumber: scannedRunner.bibNumber,
+          captchaToken: handoverCaptchaToken,
+          captchaText: handoverCaptchaText.trim()
+        })
       });
       const data = await res.json();
       setIsSendingHandoverOtp(false);
@@ -816,10 +828,12 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
         }
         setHandoverOtpSuccess(data.message || `OTP भेजा गया (+91 ${data.maskedMobile || ''})`);
       } else {
+        setHandoverCaptchaRefresh((k) => k + 1);
         setHandoverOtpError(data.error || 'OTP भेजने में त्रुटि।');
       }
     } catch (e) {
       setIsSendingHandoverOtp(false);
+      setHandoverCaptchaRefresh((k) => k + 1);
       setHandoverOtpError('सर्वर से संपर्क नहीं हो सका।');
     }
   };
@@ -2125,10 +2139,18 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
                       </div>
 
                       {!handoverOtpSent ? (
-                        <button
-                          type="button"
-                          onClick={handleSendHandoverOtp}
-                          disabled={isSendingHandoverOtp}
+                        <div>
+                          <SvgCaptcha
+                            value={handoverCaptchaText}
+                            onChange={setHandoverCaptchaText}
+                            onTokenChange={setHandoverCaptchaToken}
+                            isHindi={isHindi}
+                            refreshKey={handoverCaptchaRefresh}
+                          />
+                          <button
+                            type="button"
+                            onClick={handleSendHandoverOtp}
+                            disabled={isSendingHandoverOtp}
                           style={{
                             background: '#0a1c3d',
                             color: '#ffffff',
@@ -2146,6 +2168,7 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
                           <KeyRound size={16} />
                           <span>{isSendingHandoverOtp ? 'भेजा जा रहा है...' : '📲 OTP भेजें (Send OTP)'}</span>
                         </button>
+                        </div>
                       ) : (
                         <div>
                           {/* Simulated OTP badge for dev/demo/test mode *}
