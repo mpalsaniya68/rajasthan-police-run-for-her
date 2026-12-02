@@ -3512,6 +3512,8 @@ export async function handleApiRequest(req, res) {
         return error("खोज क्वेरी (q) अधिकतम 100 अक्षरों की हो सकती है।", 400);
       }
       const category = parsedUrl.searchParams.get("category") || "";
+      const kitParam = (parsedUrl.searchParams.get("kit") || "").toLowerCase();
+      const tshirtParam = (parsedUrl.searchParams.get("tshirt") || "").trim().toUpperCase();
       let district = sanitizeDistrictParam(parsedUrl.searchParams.get("district"));
 
       // RBAC Enforcement: District SP can strictly ONLY query their assigned district
@@ -3535,6 +3537,15 @@ export async function handleApiRequest(req, res) {
       if (category && category !== "all") {
         whereClause += " AND category_id = ?";
         args.push(category);
+      }
+      if (kitParam === "collected") {
+        whereClause += " AND kit_collected = 1";
+      } else if (kitParam === "pending") {
+        whereClause += " AND (kit_collected = 0 OR kit_collected IS NULL)";
+      }
+      if (tshirtParam && tshirtParam !== "ALL") {
+        whereClause += " AND UPPER(tshirt_size) = ?";
+        args.push(tshirtParam);
       }
       if (district && district !== "all") {
         const distFilter = buildDistrictWhereFilter(district, "AND");

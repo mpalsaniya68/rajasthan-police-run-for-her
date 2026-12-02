@@ -159,6 +159,7 @@ export function AdminDashboard({
   // Live Backend Database States
 
   const [dbParticipants, setDbParticipants] = useState([]);
+  const [dbTotalParticipants, setDbTotalParticipants] = useState(0);
 
   const [liveStats, setLiveStats] = useState(null);
 
@@ -216,16 +217,54 @@ export function AdminDashboard({
 
 
 
-  // Load real-time database statistics and participants
+  // Load real-time database statistics and current page of participants
+  const loadParticipantsPage = async (page = currentPage, size = pageSize, filterDist = districtFilter) => {
+    setIsLoadingDb(true);
+    try {
+      const distParam = isDistrictRole
+        ? (adminUser.districtId || adminUser.districtName)
+        : (filterDist && filterDist !== 'all' ? (filterDist === 'jaipur' ? 'Jaipur' : filterDist) : undefined);
+      const safePage = Math.max(1, Number(page) || 1);
+      const safeSize = Math.min(500, Math.max(1, Number(size) || 15));
+      const partsRes = await apiGetAdminParticipants({
+        district: distParam,
+        category: selectedCatFilter,
+        kit: kitFilter,
+        tshirt: tshirtFilter,
+        q: debouncedSearch,
+        limit: safeSize,
+        offset: (safePage - 1) * safeSize
+      });
+      if (partsRes && partsRes.success && Array.isArray(partsRes.participants)) {
+        setDbParticipants(partsRes.participants);
+        setDbTotalParticipants(Number(partsRes.total) || 0);
+      }
+    } catch (err) {
+      console.error("Failed to load live participants page:", err);
+    } finally {
+      setIsLoadingDb(false);
+    }
+  };
+
   const loadLiveDashboardData = async (filterDist = districtFilter) => {
     setIsLoadingDb(true);
     try {
       const distParam = isDistrictRole 
         ? (adminUser.districtId || adminUser.districtName) 
         : (filterDist && filterDist !== 'all' ? (filterDist === 'jaipur' ? 'Jaipur' : filterDist) : undefined);
+      const safePage = Math.max(1, Number(currentPage) || 1);
+      const safeSize = Math.min(500, Math.max(1, Number(pageSize) || 15));
       const [statsRes, partsRes, certRes] = await Promise.all([
         apiGetAdminStats(distParam),
-        apiGetAdminParticipants({ district: distParam, limit: 500 }),
+        apiGetAdminParticipants({
+          district: distParam,
+          category: selectedCatFilter,
+          kit: kitFilter,
+          tshirt: tshirtFilter,
+          q: debouncedSearch,
+          limit: safeSize,
+          offset: (safePage - 1) * safeSize
+        }),
         apiGetCertificateStats(distParam)
       ]);
 
@@ -234,6 +273,7 @@ export function AdminDashboard({
       }
       if (partsRes && partsRes.success && Array.isArray(partsRes.participants)) {
         setDbParticipants(partsRes.participants);
+        setDbTotalParticipants(Number(partsRes.total) || 0);
       }
       if (certRes && certRes.success && certRes.stats) {
         setCertStats(certRes.stats);
@@ -294,6 +334,16 @@ export function AdminDashboard({
     }
 
   }, [isOpen]);
+
+  useEffect(() => {
+
+    if (isOpen) {
+
+      loadParticipantsPage(currentPage, pageSize, districtFilter);
+
+    }
+
+  }, [isOpen, currentPage, pageSize, districtFilter, selectedCatFilter, kitFilter, tshirtFilter, debouncedSearch]);
 
 
 
@@ -727,13 +777,18 @@ export function AdminDashboard({
 
   });
 
-  // Clean Pagination Slicing (15-20 entries per page to keep dashboard clean & uncluttered)
-  const totalFilteredCount = filteredList.length;
+  // Server-Side Pagination when connected to live DB (supports 17,000+ / 4,00,000+ records)
+  const useServerPagination = Boolean(liveStats);
+  const totalFilteredCount = useServerPagination ? dbTotalParticipants : filteredList.length;
   const totalPages = Math.max(1, Math.ceil(totalFilteredCount / pageSize));
   const validCurrentPage = Math.min(Math.max(1, currentPage), totalPages);
   const startIndex = (validCurrentPage - 1) * pageSize;
-  const endIndex = Math.min(startIndex + pageSize, totalFilteredCount);
-  const paginatedList = filteredList.slice(startIndex, endIndex);
+  const endIndex = useServerPagination
+    ? Math.min(startIndex + normalizedDbList.length, totalFilteredCount)
+    : Math.min(startIndex + pageSize, totalFilteredCount);
+  const paginatedList = useServerPagination
+    ? normalizedDbList
+    : filteredList.slice(startIndex, endIndex);
 
 
 
@@ -1805,7 +1860,10 @@ export function AdminDashboard({
                 {isHindi ? 'महिला प्रतिभागी' : 'Women Participants'}
               </div>
               <div style={{ fontSize: '1.45rem', fontWeight: 900, color: 'var(--crimson-600)' }}>
-                {registrations.filter(r => (r.gender || '').toLowerCase() === 'female').length.toLocaleString()}
+                {(liveStats
+                  ? (liveStats.byGender || []).reduce((sum, g) => ((g.gender || '').toLowerCase() === 'female' ? sum + Number(g.count || 0) : sum), 0)
+                  : registrations.filter(r => (r.gender || '').toLowerCase() === 'female').length
+                ).toLocaleString()}
               </div>
             </div>
 
@@ -1814,7 +1872,10 @@ export function AdminDashboard({
                 {isHindi ? 'पुरुष प्रतिभागी' : 'Men Participants'}
               </div>
               <div style={{ fontSize: '1.45rem', fontWeight: 900, color: 'var(--police-gold-700)' }}>
-                {registrations.filter(r => (r.gender || '').toLowerCase() === 'male').length.toLocaleString()}
+                {(liveStats
+                  ? (liveStats.byGender || []).reduce((sum, g) => ((g.gender || '').toLowerCase() === 'male' ? sum + Number(g.count || 0) : sum), 0)
+                  : registrations.filter(r => (r.gender || '').toLowerCase() === 'male').length
+                ).toLocaleString()}
               </div>
             </div>
 
@@ -1823,7 +1884,7 @@ export function AdminDashboard({
                 {isHindi ? 'किट वितरण स्थिति' : 'Kit Distribution'}
               </div>
               <div style={{ fontSize: '1.45rem', fontWeight: 900, color: '#059669' }}>
-                {registrations.filter(r => r.bibCollected).length.toLocaleString()} / {registrations.length.toLocaleString()}
+                {(liveStats ? Number(liveStats.kitsDistributed || 0) : registrations.filter(r => r.bibCollected).length).toLocaleString()} / {(liveStats ? Number(liveStats.total || 0) : registrations.length).toLocaleString()}
               </div>
             </div>
           </div>
