@@ -2342,29 +2342,33 @@ export function RegistrationPage({
                         isHindi={isHindi}
                         refreshKey={regCaptchaRefresh}
                       />
-                      <button
-                        type="button"
-                        onClick={handleSendOtp}
-                      disabled={!/^[6-9]\d{9}$/.test(formData.mobile.replace(/\D/g, '')) || otpTimer > 0}
-                      style={{
-                        background: /^[6-9]\d{9}$/.test(formData.mobile.replace(/\D/g, '')) ? 'var(--police-navy-900)' : '#94a3b8',
-                        color: '#ffffff',
-                        border: 'none',
-                        padding: '0 22px',
-                        borderRadius: '8px',
-                        fontSize: '0.92rem',
-                        fontWeight: 800,
-                        cursor: /^[6-9]\d{9}$/.test(formData.mobile.replace(/\D/g, '')) ? 'pointer' : 'not-allowed',
-                        whiteSpace: 'nowrap',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '8px',
-                        boxShadow: '0 2px 8px rgba(10,28,61,0.15)'
-                      }}
-                    >
-                      <Shield size={16} color="#fde68a" />
-                      <span>{otpTimer > 0 ? (isHindi ? `प्रतीक्षा (${otpTimer}s)` : `Wait (${otpTimer}s)`) : (isHindi ? 'ओटीपी भेजें' : 'Send OTP')}</span>
-                    </button>
+                      <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '6px' }}>
+                        <button
+                          type="button"
+                          onClick={handleSendOtp}
+                          disabled={!/^[6-9]\d{9}$/.test(formData.mobile.replace(/\D/g, '')) || otpTimer > 0}
+                          style={{
+                            background: /^[6-9]\d{9}$/.test(formData.mobile.replace(/\D/g, '')) ? 'var(--police-navy-900)' : '#94a3b8',
+                            color: '#ffffff',
+                            border: 'none',
+                            padding: '12px 24px',
+                            minHeight: '44px',
+                            borderRadius: '6px',
+                            fontSize: '0.94rem',
+                            fontWeight: 800,
+                            cursor: /^[6-9]\d{9}$/.test(formData.mobile.replace(/\D/g, '')) ? 'pointer' : 'not-allowed',
+                            whiteSpace: 'nowrap',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            gap: '8px',
+                            boxShadow: '0 2px 8px rgba(10,28,61,0.15)'
+                          }}
+                        >
+                          <Shield size={16} color="#fde68a" />
+                          <span>{otpTimer > 0 ? (isHindi ? `प्रतीक्षा (${otpTimer}s)` : `Wait (${otpTimer}s)`) : (isHindi ? 'ओटीपी भेजें' : 'Send OTP')}</span>
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>
