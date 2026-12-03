@@ -492,20 +492,88 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
     setScanStatus(null);
     setStatusMessage('');
 
+    const isVenueMapQr = (txt) => /google\.com\/maps/i.test(String(txt || ''));
+
+    const scanCroppedRegions = async (imgFile) => {
+      const imgUrl = URL.createObjectURL(imgFile);
+      try {
+        const img = await new Promise((resolve, reject) => {
+          const i = new Image();
+          i.onload = () => resolve(i);
+          i.onerror = reject;
+          i.src = imgUrl;
+        });
+        // Runner E-Pass QR sits in the upper half (top-right on desktop pass, top/center on mobile)
+        const regions = [
+          { x: 0.45, y: 0.0, w: 0.55, h: 0.68 },
+          { x: 0.0, y: 0.0, w: 1.0, h: 0.62 },
+          { x: 0.0, y: 0.0, w: 0.55, h: 0.68 }
+        ];
+        for (const reg of regions) {
+          const sx = Math.floor(img.naturalWidth * reg.x);
+          const sy = Math.floor(img.naturalHeight * reg.y);
+          const sw = Math.max(50, Math.floor(img.naturalWidth * reg.w));
+          const sh = Math.max(50, Math.floor(img.naturalHeight * reg.h));
+          const canvas = document.createElement('canvas');
+          canvas.width = sw;
+          canvas.height = sh;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+          const blob = await new Promise((res) => canvas.toBlob(res, 'image/png'));
+          if (!blob) continue;
+          const cropFile = new File([blob], 'epass-crop.png', { type: 'image/png' });
+          const cropScanner = new Html5Qrcode('qr-file-scanner-temp', {
+            formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE],
+            experimentalFeatures: { useBarCodeDetectorIfSupported: true },
+            verbose: false
+          });
+          try {
+            const text = await cropScanner.scanFile(cropFile, false);
+            try { await cropScanner.clear(); } catch {}
+            if (text && !isVenueMapQr(text)) {
+              return text;
+            }
+          } catch {
+            try { await cropScanner.clear(); } catch {}
+          }
+        }
+      } finally {
+        URL.revokeObjectURL(imgUrl);
+      }
+      return null;
+    };
+
     try {
       const html5Qr = new Html5Qrcode('qr-file-scanner-temp', {
         formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE],
         experimentalFeatures: { useBarCodeDetectorIfSupported: true },
         verbose: false
       });
-      const decodedText = await html5Qr.scanFile(file, true);
-      try { await html5Qr.clear(); } catch(err) {}
+      let decodedText = '';
+      try {
+        decodedText = await html5Qr.scanFile(file, false);
+      } catch {
+        decodedText = '';
+      }
+      try { await html5Qr.clear(); } catch {}
+
+      if (!decodedText || isVenueMapQr(decodedText)) {
+        const runnerQr = await scanCroppedRegions(file);
+        if (runnerQr) {
+          decodedText = runnerQr;
+        }
+      }
+
+      if (!decodedText) {
+        throw new Error('NO_QR_FOUND');
+      }
+
       setIsSearching(false);
       handleVerifyRunner(decodedText);
     } catch (err) {
       setIsSearching(false);
       console.error('File QR scan error:', err);
-      alert('इस फोटो में कोई मान्य QR कोड नहीं पहचाना जा सका। कृपया स्पष्ट फोटो चुनें अथवा नीचे बिब नंबर दर्ज करें।');
+      alert('इस फोटो में कोई मान्य धावक QR कोड नहीं पहचाना जा सका। कृपया स्पष्ट फोटो चुनें अथवा नीचे बिब नंबर दर्ज करें।');
     }
     e.target.value = '';
   };
@@ -525,6 +593,14 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
   const handleVerifyRunner = async (rawInput) => {
     if (!rawInput || !rawInput.trim()) return;
     const clean = rawInput.trim();
+    if (/google\.com\/maps/i.test(clean)) {
+      if (soundEnabled) playSound('error');
+      setIsSearching(false);
+      setScanStatus('INVALID');
+      setStatusMessage('⚠️ यह वेन्यू (Google Maps) का QR है। कृपया ई-पास पर ऊपर वाला धावक (Runner) QR स्कैन करें।');
+      setScannedRunner(null);
+      return;
+    }
     setIsSearching(true);
     setScanStatus(null);
     setStatusMessage('');
