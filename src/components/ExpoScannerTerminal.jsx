@@ -98,8 +98,8 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
 
   // Smart Handover Verification States (Runner Registered Mobile OTP)
   const [handoverVerification, setHandoverVerification] = useState({
-    verified: true, // /* OTP temporarily bypassed (was: false) */
-    mode: 'BYPASS', // 'OTP'
+    verified: false,
+    mode: null, // 'OTP'
     token: null
   });
   const [handoverOtpInput, setHandoverOtpInput] = useState('');
@@ -128,7 +128,7 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
   }, [handoverOtpCountdown]);
 
   const resetHandoverVerification = () => {
-    setHandoverVerification({ verified: true /* OTP temporarily bypassed (was: false) */, mode: 'BYPASS', token: null });
+    setHandoverVerification({ verified: false, mode: null, token: null });
     setHandoverOtpInput('');
     setHandoverOtpSent(false);
     setHandoverOtpCountdown(0);
@@ -2064,7 +2064,7 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
               </div>
             </div>
 
-            {/* OTP temporarily bypassed: Smart Handover Security Verification Box
+            {/* Smart Handover Security Verification Box (Only shown when pending handover) */}
             {!isKitAlreadyHandedOver && (
               <div style={{
                 background: handoverVerification.verified ? '#f0fdf4' : '#ffffff',
@@ -2075,7 +2075,7 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
                 boxShadow: handoverVerification.verified ? '0 2px 10px rgba(16,185,129,0.1)' : '0 2px 8px rgba(0,0,0,0.04)'
               }}>
                 {handoverVerification.verified ? (
-                  /* State: Verified & Authorized *
+                  /* State: Verified & Authorized */
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
                       <div style={{
@@ -2118,7 +2118,7 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
                     </button>
                   </div>
                 ) : (
-                  /* State: Pending Verification - Mobile OTP Only *
+                  /* State: Pending Verification - Mobile OTP Only */
                   <div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -2171,7 +2171,7 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
                         </div>
                       ) : (
                         <div>
-                          {/* Simulated OTP badge for dev/demo/test mode *}
+                          {/* Simulated OTP badge for dev/demo/test mode */}
                           {simulatedHandoverOtp && (
                             <div style={{
                               background: '#eff6ff',
@@ -2295,7 +2295,6 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
                 )}
               </div>
             )}
-            */}
 
             {/* Dynamic Physical Bib Number Tagging Box (Event Company RFID Bib Mapping) */}
             {!isKitAlreadyHandedOver && (
