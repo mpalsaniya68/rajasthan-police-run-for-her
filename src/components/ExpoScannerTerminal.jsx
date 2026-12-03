@@ -554,12 +554,16 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
     // 🚀 ULTRA-FAST OPTIMISTIC PATH 1: Instant (< 5ms) hydration
     const cleanLower = targetBibOrQuery.toLowerCase();
     const rawCleanLower = clean.toLowerCase();
-    const foundInRoster = counterRoster.find(r => 
-      (r.bibNumber && r.bibNumber.toLowerCase() === cleanLower) ||
-      (r.bibNumber && r.bibNumber.toLowerCase() === rawCleanLower) ||
-      (r.id && r.id.toLowerCase() === cleanLower) ||
-      (r.maskedMobile && r.maskedMobile.includes(targetBibOrQuery))
-    );
+    const queryDigits = targetBibOrQuery.replace(/\D/g, '');
+    const foundInRoster = counterRoster.find(r => {
+      const rMobDigits = (r.mobile || r.maskedMobile || '').replace(/\D/g, '');
+      return (
+        (r.bibNumber && r.bibNumber.toLowerCase() === cleanLower) ||
+        (r.bibNumber && r.bibNumber.toLowerCase() === rawCleanLower) ||
+        (r.id && r.id.toLowerCase() === cleanLower) ||
+        (queryDigits.length >= 10 && rMobDigits.length >= 10 && rMobDigits.slice(-10) === queryDigits.slice(-10))
+      );
+    });
 
     if (foundInRoster) {
       const isColl = Boolean(foundInRoster.kitCollected || foundInRoster.kit_collected);
@@ -609,13 +613,16 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
         const saved = localStorage.getItem('rpm_registrations');
         const list = saved ? JSON.parse(saved) : [];
 
-        const foundLocal = list.find(r => 
-          (r.bibNumber && r.bibNumber.toLowerCase() === cleanLower) ||
-          (r.bibNumber && r.bibNumber.toLowerCase() === rawCleanLower) ||
-          (r.id && r.id.toLowerCase() === cleanLower) ||
-          (r.certificateId && r.certificateId.toLowerCase() === cleanLower) ||
-          (r.mobile && r.mobile.replace(/\D/g, '').includes(targetBibOrQuery.replace(/\D/g, '')))
-        );
+        const foundLocal = list.find(r => {
+          const rMobDigits = (r.mobile || '').replace(/\D/g, '');
+          return (
+            (r.bibNumber && r.bibNumber.toLowerCase() === cleanLower) ||
+            (r.bibNumber && r.bibNumber.toLowerCase() === rawCleanLower) ||
+            (r.id && r.id.toLowerCase() === cleanLower) ||
+            (r.certificateId && r.certificateId.toLowerCase() === cleanLower) ||
+            (queryDigits.length >= 10 && rMobDigits.length >= 10 && rMobDigits.slice(-10) === queryDigits.slice(-10))
+          );
+        });
 
         if (foundLocal) {
           const collectedKits = JSON.parse(localStorage.getItem('rpm_collected_kits') || '{}');
