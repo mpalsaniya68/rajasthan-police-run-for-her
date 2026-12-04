@@ -269,12 +269,16 @@ export async function batchDispatchCertificateNotifications(runners = []) {
   return { processed: runners.length, queued: true };
 }
 
+function formatDltOtpSms(otp) {
+  return `${otp} is your OTP for Rajasthan Police Marathon. This will expire in next 5 minutes.DO NOT SHARE THIS WITH ANYONE. - RAJ POLICE`;
+}
+
 /**
  * Dispatch Admin 2FA Login OTP via Live Gateway or Secure Simulation
  */
 export async function sendAdminOtpNotification({ mobile, otp, username, role }) {
   const cleanMobile = String(mobile || "").replace(/\D/g, "").slice(-10);
-  const smsText = `राजस्थान पुलिस मैराथन 2027: आपका एडमिन लॉगिन OTP है ${otp}। यह 5 मिनट के लिए मान्य है। कृपया इसे किसी के साथ साझा न करें। - PHQ कंट्रोल रूम`;
+  const smsText = formatDltOtpSms(otp);
 
   const dispatchResult = await dispatchGatewaySms({
     mobile: cleanMobile,
@@ -326,7 +330,7 @@ export function isLiveSmsConfigured() {
  */
 export async function sendRegistrationOtpNotification({ mobile, otp }) {
   const cleanMobile = String(mobile || "").replace(/\D/g, "").slice(-10);
-  const smsText = `राजस्थान पुलिस मैराथन 2027: आपका पंजीकरण सत्यापन OTP है ${otp}। यह 5 मिनट के लिए मान्य है। कृपया इसे किसी के साथ साझा न करें। - राजस्थान पुलिस`;
+  const smsText = formatDltOtpSms(otp);
 
   const dispatchResult = await dispatchGatewaySms({
     mobile: cleanMobile,
@@ -346,7 +350,7 @@ export async function sendRegistrationOtpNotification({ mobile, otp }) {
  */
 export async function sendPassOtpNotification({ mobile, otp, fullName = "धावक" }) {
   const cleanMobile = String(mobile || "").replace(/\D/g, "").slice(-10);
-  const smsText = `राजस्थान पुलिस मैराथन 2027: नमस्ते ${fullName}, आपका ई-पास डाउनलोड सुरक्षा OTP है ${otp}। यह 5 मिनट के लिए मान्य है। - राजस्थान पुलिस`;
+  const smsText = formatDltOtpSms(otp);
 
   const dispatchResult = await dispatchGatewaySms({
     mobile: cleanMobile,
@@ -366,7 +370,7 @@ export async function sendPassOtpNotification({ mobile, otp, fullName = "धा�
  */
 export async function sendHandoverOtpNotification({ mobile, otp, fullName = "धावक", bibNumber = "" }) {
   const cleanMobile = String(mobile || "").replace(/\D/g, "").slice(-10);
-  const smsText = `राजस्थान पुलिस मैराथन 2027: नमस्ते ${fullName}${bibNumber ? ` (${bibNumber})` : ""}, आपका रेस किट हैंडओवर सत्यापन OTP है ${otp}। यह 10 मिनट के लिए मान्य है। - राजस्थान पुलिस`;
+  const smsText = formatDltOtpSms(otp);
 
   const dispatchResult = await dispatchGatewaySms({
     mobile: cleanMobile,
