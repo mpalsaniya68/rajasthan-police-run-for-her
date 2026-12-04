@@ -153,13 +153,14 @@ export function hashIdNumber(idType, idNumber) {
 }
 
 /**
- * Hash an OTP code with HMAC-SHA256 (64-char hex) before persisting in t_otp_codes
+ * Hash an OTP code with PBKDF2-SHA512 (100,000 rounds, 64-char hex) before persisting in t_otp_codes
  */
 export function hashOtpCode(key, otp) {
+  const cleanKey = String(key || "").trim();
+  const cleanOtp = String(otp || "").trim();
   return crypto
-    .createHmac("sha256", getAppSecret())
-    .update(`${String(key || "").trim()}:${String(otp || "").trim()}`)
-    .digest("hex");
+    .pbkdf2Sync(cleanOtp, `${getAppSecret()}:${cleanKey}`, 100000, 32, "sha512")
+    .toString("hex");
 }
 
 /**
