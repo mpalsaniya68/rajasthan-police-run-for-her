@@ -1078,7 +1078,7 @@ export async function initDatabase(force = false) {
         });
 
         if (conflictCheck.rows.length > 0) {
-          console.error(`[DB Bootstrap Conflict] Cannot provision super-admin: username '${bootstrapUsername}' is already taken by role '${conflictCheck.rows[0].role}'.`);
+          console.error("[DB Bootstrap Conflict] Cannot provision super-admin: configured username is already taken.");
         } else {
           try {
             await db.execute({
