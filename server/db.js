@@ -821,43 +821,6 @@ export async function initDatabase(force = false) {
             KEY idx_t_audit_created (created_at)
           ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
         `);
-
-        // 9b. Dynamic Site Announcements / Home Popup Table
-        await db.execute(`
-          CREATE TABLE IF NOT EXISTS m_site_announcements (
-            id INT NOT NULL PRIMARY KEY,
-            is_active TINYINT(1) NOT NULL DEFAULT 0,
-            severity VARCHAR(20) NOT NULL DEFAULT 'info',
-            title_hi VARCHAR(200) NOT NULL DEFAULT '',
-            title_en VARCHAR(200) NOT NULL DEFAULT '',
-            message_hi TEXT NOT NULL,
-            message_en TEXT NOT NULL,
-            cta_label_hi VARCHAR(80) NOT NULL DEFAULT '',
-            cta_label_en VARCHAR(80) NOT NULL DEFAULT '',
-            cta_page VARCHAR(40) NOT NULL DEFAULT '',
-            image_url MEDIUMTEXT,
-            updated_by VARCHAR(100) NOT NULL DEFAULT 'phq_admin',
-            updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-          ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-        `);
-
-        // 9b. Dynamic Site Announcements / Home Popup Table
-        await db.execute(`
-          CREATE TABLE IF NOT EXISTS m_site_announcements (
-            id INT NOT NULL PRIMARY KEY,
-            is_active TINYINT(1) NOT NULL DEFAULT 0,
-            severity VARCHAR(20) NOT NULL DEFAULT 'info',
-            title_hi VARCHAR(200) NOT NULL DEFAULT '',
-            title_en VARCHAR(200) NOT NULL DEFAULT '',
-            message_hi TEXT NOT NULL,
-            message_en TEXT NOT NULL,
-            cta_label_hi VARCHAR(80) NOT NULL DEFAULT '',
-            cta_label_en VARCHAR(80) NOT NULL DEFAULT '',
-            cta_page VARCHAR(40) NOT NULL DEFAULT '',
-            updated_by VARCHAR(100) NOT NULL DEFAULT 'phq_admin',
-            updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-          ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-        `);
       } catch (ddlErr) {
         if (ddlErr.errno === 1142 || ddlErr.code === "ER_TABLEACCESS_DENIED_ERROR") {
           console.warn(`[DB DDL Notice] DDL creation skipped for restricted user: ${ddlErr.message}`);
