@@ -641,7 +641,7 @@ export async function handleApiRequest(req, res) {
       const otpCode = String(crypto.randomInt(100000, 999999));
       const expiresAt = Date.now() + 5 * 60 * 1000;
       const sentAt = Date.now();
-      const fpOtpKey = `FP:${crypto.createHash("sha256").update(String(u.id)).digest("hex").slice(0, 12)}`;
+      const fpOtpKey = `FP:${String(u.id).replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 48)}`;
 
       await db.execute({
         sql: `REPLACE INTO otp_codes (mobile, code, expires_at, attempts, sent_at)
@@ -714,7 +714,7 @@ export async function handleApiRequest(req, res) {
         return error("पासवर्ड रीसेट सत्र समाप्त या अमान्य है। कृपया पुनः OTP भेजें।", 401);
       }
 
-      const fpOtpKey = `FP:${crypto.createHash("sha256").update(String(tokenPayload.id)).digest("hex").slice(0, 12)}`;
+      const fpOtpKey = `FP:${String(tokenPayload.id).replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 48)}`;
       const otpRow = await db.execute({
         sql: "SELECT code, expires_at, attempts FROM otp_codes WHERE mobile = ? LIMIT 1",
         args: [fpOtpKey]
