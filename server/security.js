@@ -333,6 +333,15 @@ export function hashPassword(password, secret = getAppSecret()) {
   return crypto.pbkdf2Sync(password, secret, 100000, 32, "sha512").toString("hex");
 }
 
+export function getPasswordResetOtpKey(userId) {
+  const digest = crypto
+    .createHmac("sha256", getAppSecret())
+    .update(`password-reset:${String(userId)}`)
+    .digest("hex")
+    .slice(0, 12);
+  return `FP:${digest}`;
+}
+
 export function verifyPassword(password, storedHash) {
   if (!password || !storedHash) return false;
 
