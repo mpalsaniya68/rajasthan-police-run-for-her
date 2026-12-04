@@ -10,10 +10,16 @@ import { INITIAL_REGISTRATIONS } from '../data/mockData';
 export function CertificateHub({ registrations = [] }) {
   const { t, isHindi } = useLanguage();
 
-  // Permanently lock the Canonical Sample Certificate to Madan Palsaniya
-  const madanRunner = registrations.find(
-    r => r.id === 'P-2fdfdd3a' || r.bibNumber === 'RJ-21K-1009'
+  // Permanently lock the Canonical Sample Certificate to Madan Palsaniya (displayed with new RP-RFH format)
+  const rawMadan = registrations.find(
+    r => r.id === 'P-2fdfdd3a' || r.bibNumber === 'RJ-21K-1009' || r.bibNumber === 'RP-RFH-8K4M2P'
   ) || INITIAL_REGISTRATIONS[0];
+  const madanRunner = rawMadan
+    ? {
+        ...rawMadan,
+        bibNumber: /^RJ-\d{2}K-/i.test(rawMadan.bibNumber || '') ? 'RP-RFH-8K4M2P' : (rawMadan.bibNumber || 'RP-RFH-8K4M2P')
+      }
+    : rawMadan;
 
   const [selectedRunner, setSelectedRunner] = useState(madanRunner);
   const [isSearchedResult, setIsSearchedResult] = useState(false);
@@ -26,7 +32,7 @@ export function CertificateHub({ registrations = [] }) {
 
   const checkRunnerIssued = (runner) => {
     if (!runner) return false;
-    const isDemoRunner = ['RJ-21K-1009', 'RJ-21K-1005', 'RJ-10K-2018', 'RJ-05K-3042', 'RJ-05K-9901'].includes(runner.bibNumber);
+    const isDemoRunner = ['RP-RFH-8K4M2P', 'RJ-21K-1009', 'RJ-21K-1005', 'RJ-10K-2018', 'RJ-05K-3042', 'RJ-05K-9901'].includes(runner.bibNumber);
     return Boolean(isDemoRunner || runner.isIssued || runner.status === 'CERT_ISSUED' || runner.status === 'FINISHED');
   };
 
@@ -383,7 +389,7 @@ export function CertificateHub({ registrations = [] }) {
 
       const colW = boxW / 5;
       const cols = [
-        { label: "REGISTRATION NO.", val: formatBibNumber(runner.bibNumber) || "RJ-05K-1003", color: "#dc2626", font: "bold 20px monospace" },
+        { label: "REGISTRATION NO.", val: formatBibNumber(runner.bibNumber) || "RP-RFH-8K4M2P", color: "#dc2626", font: "bold 20px monospace" },
         { label: "GUN TIME", val: runnerGunTime, color: "#0a1c3d", font: "bold 20px monospace" },
         { label: "CHIP TIME", val: runnerChipTime, color: "#0a1c3d", font: "bold 20px monospace" },
         { label: "AVG PACE", val: runnerAvgPace, color: "#0a1c3d", font: "bold 20px sans-serif" },
