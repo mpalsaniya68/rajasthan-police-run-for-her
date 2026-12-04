@@ -639,7 +639,7 @@ export async function handleApiRequest(req, res) {
       }
 
       const otpCode = String(crypto.randomInt(100000, 999999));
-      const expiresAt = Date.now() + 10 * 60 * 1000;
+      const expiresAt = Date.now() + 5 * 60 * 1000;
       const sentAt = Date.now();
       const fpOtpKey = `FP:${crypto.createHash("sha256").update(String(u.id)).digest("hex").slice(0, 12)}`;
 
@@ -3032,9 +3032,9 @@ export async function handleApiRequest(req, res) {
         return error("यह किट पूर्व में ही वितरित की जा चुकी है! पुनः वितरण हेतु OTP प्रेषण वर्जित है।", 409);
       }
 
-      // Generate 6-digit random code
+      // Generate 6-digit random code (5-minute lifetime matches registered DLT OTP template wording)
       const code = String(crypto.randomInt(100000, 999999));
-      const expiresAt = Date.now() + 10 * 60 * 1000; // 10 minutes in epoch ms
+      const expiresAt = Date.now() + 5 * 60 * 1000; // 5 minutes in epoch ms
       const sentAt = Date.now();
       const primaryOtpKey = `HANDOVER:${runner.bib_number.toUpperCase()}`;
       const compactOtpKey = `H:${crypto.createHash("sha256").update(runner.bib_number.toUpperCase()).digest("hex").slice(0, 12)}`;
@@ -3078,7 +3078,7 @@ export async function handleApiRequest(req, res) {
         message: `OTP भेजा गया (+91 ${safeMaskedMobile})`,
         maskedMobile: safeMaskedMobile,
         simulatedOtp: shouldSimulateOtp ? code : undefined,
-        expiresInSeconds: 600
+        expiresInSeconds: 300
       });
     }
 
