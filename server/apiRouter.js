@@ -23,6 +23,7 @@ import {
   decryptLoginPassword,
   createPasswordResetToken,
   verifyPasswordResetToken,
+  getPasswordResetOtpKey,
   createAdminToken,
   verifyAdminToken,
   otpManager,
