@@ -3,9 +3,6 @@ import { promisify } from "util";
 import { z } from "zod";
 
 const pbkdf2Async = promisify(crypto.pbkdf2);
-const VERIFIED_CACHE_TTL_MS = 5 * 60 * 1000;
-const VERIFIED_CACHE_MAX = 500;
-const verifiedPasswordCache = new Map(); // storedHash -> { hmac, expiresAt }
 
 export function getAppSecret() {
   return process.env.APP_SECRET || "rajpol_marathon_2026_super_secure_salt_jaipur";
@@ -409,27 +406,12 @@ export function decryptLoginPassword(encryptedBase64) {
   }
 }
 
-function computePasswordCacheHmac(password) {
-  return crypto.createHmac("sha256", getAppSecret()).update(String(password)).digest();
-}
-
 /**
- * Non-blocking async PBKDF2-SHA512 password verification with bounded verified-credential cache.
+ * Non-blocking async PBKDF2-SHA512 password verification.
  * Runs in libuv worker pool (never blocks Node event loop) and preserves full 100k-round security.
  */
 export async function verifyPasswordAsync(password, storedHash) {
   if (!password || !storedHash) return false;
-
-  const now = Date.now();
-  const cached = verifiedPasswordCache.get(storedHash);
-  if (cached && now < cached.expiresAt) {
-    const candidateHmac = computePasswordCacheHmac(password);
-    if (candidateHmac.length === cached.hmac.length && crypto.timingSafeEqual(candidateHmac, cached.hmac)) {
-      return true;
-    }
-  } else if (cached) {
-    verifiedPasswordCache.delete(storedHash);
-  }
 
   const candidateSecrets = Array.from(new Set([
     getAppSecret(),
@@ -443,14 +425,6 @@ export async function verifyPasswordAsync(password, storedHash) {
     if (computedPbkdf2.length === storedHash.length) {
       try {
         if (crypto.timingSafeEqual(Buffer.from(computedPbkdf2), Buffer.from(storedHash))) {
-          if (verifiedPasswordCache.size >= VERIFIED_CACHE_MAX) {
-            const oldestKey = verifiedPasswordCache.keys().next().value;
-            if (oldestKey) verifiedPasswordCache.delete(oldestKey);
-          }
-          verifiedPasswordCache.set(storedHash, {
-            hmac: computePasswordCacheHmac(password),
-            expiresAt: now + VERIFIED_CACHE_TTL_MS
-          });
           return true;
         }
       } catch { }
