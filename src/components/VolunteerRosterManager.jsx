@@ -137,8 +137,19 @@ export function VolunteerRosterManager() {
       setFormError("कृपया वॉलंटियर / पुलिस स्टाफ का पूरा नाम दर्ज करें।");
       return;
     }
-    if (!newVol.password.trim() || newVol.password.trim().length < 8) {
-      setFormError("कृपया कम से कम 8 अक्षरों का मजबूत सुरक्षा पासवर्ड सेट करें।");
+    const trimmedMobile = newVol.mobile.trim();
+    if (trimmedMobile && !/^[6-9]\d{9}$/.test(trimmedMobile)) {
+      setFormError("कृपया वैध 10-अंकीय भारतीय मोबाइल नंबर दर्ज करें (6-9 से शुरू)।");
+      return;
+    }
+    const candidateUsername = (newVol.username.trim() || `vol_${Date.now().toString(36)}`).toLowerCase();
+    if (candidateUsername.includes("..") || !/^[a-z0-9][a-z0-9_.-]{1,30}[a-z0-9]$/.test(candidateUsername)) {
+      setFormError("अमान्य यूजरनेम! 3–32 अक्षरों का यूजरनेम दर्ज करें (केवल a-z, 0-9, '_', '-', '.' अनुमत हैं)।");
+      return;
+    }
+    const candidatePassword = newVol.password.trim();
+    if (!/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9\s])\S{8,64}$/.test(candidatePassword)) {
+      setFormError("पासवर्ड मानक के अनुसार 8–64 अक्षरों का होना चाहिए जिसमें कम से कम 1 बड़ा अक्षर (A-Z), 1 छोटा अक्षर (a-z), 1 अंक (0-9) और 1 विशेष चिह्न (@#$% आदि) हो।");
       return;
     }
 
@@ -1083,8 +1094,9 @@ export function VolunteerRosterManager() {
                     <input
                       type="text"
                       required
+                      maxLength={32}
                       value={newVol.username}
-                      onChange={(e) => setNewVol(prev => ({ ...prev, username: e.target.value.toLowerCase().replace(/\s+/g, "_") }))}
+                      onChange={(e) => setNewVol(prev => ({ ...prev, username: e.target.value.toLowerCase().replace(/\s+/g, "_").replace(/[^a-z0-9_.-]/g, "") }))}
                       placeholder="vol_name_1234"
                       style={{
                         width: '100%',
@@ -1107,11 +1119,12 @@ export function VolunteerRosterManager() {
                     <input
                     type="password"
                       required
-                    minLength={12}
+                    minLength={8}
+                    maxLength={64}
                     autoComplete="new-password"
                     value={newVol.password}
                     onChange={(e) => setNewVol(prev => ({ ...prev, password: e.target.value }))}
-                    placeholder="कम से कम 12 अक्षर"
+                    placeholder="उदा. RajPol@2027 (8+ अक्षर)"
                       style={{
                         width: '100%',
                         padding: '8px 10px',
@@ -1127,7 +1140,7 @@ export function VolunteerRosterManager() {
                   </div>
                 </div>
                 <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '8px' }}>
-                  * वॉलंटियर इस यूजरनेम या मोबाइल नंबर और दिए गए पासवर्ड से सीधे टर्मिनल पर लॉगिन कर सकेंगे।
+                  * यूजरनेम: 3–32 अक्षर (a-z, 0-9, _, -, .) | पासवर्ड: 8+ अक्षर (1 बड़ा अक्षर, 1 छोटा अक्षर, 1 अंक व 1 विशेष चिह्न अनिवार्य)।
                 </div>
               </div>
 

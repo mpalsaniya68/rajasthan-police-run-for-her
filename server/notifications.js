@@ -22,20 +22,34 @@ export async function dispatchGatewaySms({ mobile, message, templateId = "" }) {
 
   const gatewayUrl = (process.env.SMS_GATEWAY_URL || "").trim();
   const provider = (process.env.SMS_PROVIDER || "").toLowerCase().trim();
-  const isRajSms = provider === "rajsms" || gatewayUrl.toLowerCase().includes("rajsms");
+  const isSewadwaar = provider === "sewadwaar" || gatewayUrl.toLowerCase().includes("sendsms_sewadwaar") || gatewayUrl.toLowerCase().includes("sewadwaar");
+  const isRajSms = !isSewadwaar && (provider === "rajsms" || gatewayUrl.toLowerCase().includes("rajsms"));
 
   const apiKey = (process.env.SMS_API_KEY || "").trim();
   const username = (process.env.SMS_USERNAME || apiKey || "").trim();
   const password = (process.env.SMS_PASSWORD || apiKey || "").trim();
   const senderId = (process.env.SMS_SENDER_ID || SMS_SENDER_ID || "RAJPOL").trim();
-  const dltTemplateId = (process.env.SMS_DLT_TEMPLATE_ID || templateId || "").trim();
+  const dltTemplateId = String(templateId || "").trim() || String(process.env.SMS_DLT_TEMPLATE_ID || "").trim();
   const dltEntityId = (process.env.SMS_DLT_ENTITY_ID || "").trim();
 
   // If live credentials provided, attempt real HTTP dispatch
   if (isLiveSmsConfigured()) {
     try {
       let res;
-      if (isRajSms) {
+      if (isSewadwaar) {
+        // 🏛️ Rajasthan Police Sewadwaar SMS API (JSON POST: mobile, message, templateid)
+        res = await fetch(gatewayUrl, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            mobile: cleanMobile,
+            message,
+            templateid: dltTemplateId
+          })
+        });
+      } else if (isRajSms) {
         // 🏛️ Official RajSMS Gateway (DOIT&C Government of Rajasthan)
         // Standard RajSMS postpush.do endpoint accepts form-urlencoded / query parameters
         const formParams = new URLSearchParams();
@@ -98,11 +112,21 @@ export async function dispatchGatewaySms({ mobile, message, templateId = "" }) {
       let parsed = textResp;
       try { parsed = JSON.parse(textResp); } catch { }
 
-      console.log(`[SMS Gateway (${isRajSms ? 'RajSMS' : 'Live'})]: Sent to +91-${cleanMobile} | Status: ${res.status}`);
+      const gatewayRespStr = typeof parsed === "object" ? JSON.stringify(parsed) : String(textResp || "");
+      console.log(`[SMS Gateway (${isSewadwaar ? 'Sewadwaar' : (isRajSms ? 'RajSMS' : 'Live')})]: Sent to +91-${cleanMobile} | Status: ${res.status} | Response: ${gatewayRespStr.slice(0, 300)}`);
+      const gatewayRejected = Boolean(
+        parsed && typeof parsed === "object" && (
+          parsed.success === false ||
+          parsed.status === false ||
+          String(parsed.status ?? "").trim() === "0" ||
+          String(parsed.Status || parsed.status || "").toLowerCase() === "error" ||
+          String(parsed.Status || parsed.status || "").toLowerCase() === "failed"
+        )
+      );
       return {
-        success: res.ok,
+        success: res.ok && !gatewayRejected,
         simulated: false,
-        gatewayResponse: typeof parsed === "object" ? JSON.stringify(parsed) : parsed
+        gatewayResponse: gatewayRespStr
       };
     } catch (err) {
       console.error(`[SMS Gateway Error]:`, err.message);
@@ -255,12 +279,16 @@ export async function batchDispatchCertificateNotifications(runners = []) {
   return { processed: runners.length, queued: true };
 }
 
+function formatDltOtpSms(otp) {
+  return `${otp} is your OTP for Rajasthan Police Marathon. This will expire in next 5 minutes.DO NOT SHARE THIS WITH ANYONE. - RAJ POLICE`;
+}
+
 /**
  * Dispatch Admin 2FA Login OTP via Live Gateway or Secure Simulation
  */
 export async function sendAdminOtpNotification({ mobile, otp, username, role }) {
   const cleanMobile = String(mobile || "").replace(/\D/g, "").slice(-10);
-  const smsText = `राजस्थान पुलिस मैराथन 2027: आपका एडमिन लॉगिन OTP है ${otp}। यह 5 मिनट के लिए मान्य है। कृपया इसे किसी के साथ साझा न करें। - PHQ कंट्रोल रूम`;
+  const smsText = formatDltOtpSms(otp);
 
   const dispatchResult = await dispatchGatewaySms({
     mobile: cleanMobile,
@@ -285,11 +313,14 @@ export async function sendAdminOtpNotification({ mobile, otp, username, role }) 
  */
 export function isLiveSmsConfigured() {
   const gatewayUrl = (process.env.SMS_GATEWAY_URL || "").trim();
+  const provider = (process.env.SMS_PROVIDER || "").toLowerCase().trim();
+  const isSewadwaar = provider === "sewadwaar" || gatewayUrl.toLowerCase().includes("sendsms_sewadwaar") || gatewayUrl.toLowerCase().includes("sewadwaar");
   const apiKey = (process.env.SMS_API_KEY || "").trim();
   const username = (process.env.SMS_USERNAME || "").trim();
   const password = (process.env.SMS_PASSWORD || "").trim();
 
   if (!gatewayUrl) return false;
+  if (isSewadwaar) return true;
   if (!apiKey && (!username || !password)) return false;
 
   const isPlaceholder = (val) => {
@@ -309,7 +340,7 @@ export function isLiveSmsConfigured() {
  */
 export async function sendRegistrationOtpNotification({ mobile, otp }) {
   const cleanMobile = String(mobile || "").replace(/\D/g, "").slice(-10);
-  const smsText = `राजस्थान पुलिस मैराथन 2027: आपका पंजीकरण सत्यापन OTP है ${otp}। यह 5 मिनट के लिए मान्य है। कृपया इसे किसी के साथ साझा न करें। - राजस्थान पुलिस`;
+  const smsText = formatDltOtpSms(otp);
 
   const dispatchResult = await dispatchGatewaySms({
     mobile: cleanMobile,
@@ -329,7 +360,7 @@ export async function sendRegistrationOtpNotification({ mobile, otp }) {
  */
 export async function sendPassOtpNotification({ mobile, otp, fullName = "धावक" }) {
   const cleanMobile = String(mobile || "").replace(/\D/g, "").slice(-10);
-  const smsText = `राजस्थान पुलिस मैराथन 2027: नमस्ते ${fullName}, आपका ई-पास डाउनलोड सुरक्षा OTP है ${otp}। यह 5 मिनट के लिए मान्य है। - राजस्थान पुलिस`;
+  const smsText = formatDltOtpSms(otp);
 
   const dispatchResult = await dispatchGatewaySms({
     mobile: cleanMobile,
@@ -349,7 +380,7 @@ export async function sendPassOtpNotification({ mobile, otp, fullName = "धा�
  */
 export async function sendHandoverOtpNotification({ mobile, otp, fullName = "धावक", bibNumber = "" }) {
   const cleanMobile = String(mobile || "").replace(/\D/g, "").slice(-10);
-  const smsText = `राजस्थान पुलिस मैराथन 2027: नमस्ते ${fullName}${bibNumber ? ` (${bibNumber})` : ""}, आपका रेस किट हैंडओवर सत्यापन OTP है ${otp}। यह 10 मिनट के लिए मान्य है। - राजस्थान पुलिस`;
+  const smsText = formatDltOtpSms(otp);
 
   const dispatchResult = await dispatchGatewaySms({
     mobile: cleanMobile,

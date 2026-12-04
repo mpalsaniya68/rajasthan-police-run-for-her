@@ -229,12 +229,13 @@ async function encryptPasswordForTransit(plainPassword, forceRefresh = false) {
   }
 }
 
-export async function apiAdminLogin(username, password) {
+export async function apiAdminLogin(username, password, captchaToken = "", captchaText = "") {
   try {
     const encryptedPassword = await encryptPasswordForTransit(password);
+    const captchaFields = { captchaToken, captchaText };
     const requestPayload = encryptedPassword
-      ? { username, encryptedPassword, alg: "RSA-OAEP-256" }
-      : { username, password };
+      ? { username, encryptedPassword, alg: "RSA-OAEP-256", ...captchaFields }
+      : { username, password, ...captchaFields };
 
     let res = await fetchWithRetry(`${API_BASE}/admin/login`, {
       method: "POST",
@@ -257,7 +258,7 @@ export async function apiAdminLogin(username, password) {
         res = await fetchWithRetry(`${API_BASE}/admin/login`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ username, encryptedPassword: freshEncrypted, alg: "RSA-OAEP-256" })
+          body: JSON.stringify({ username, encryptedPassword: freshEncrypted, alg: "RSA-OAEP-256", ...captchaFields })
         });
         text = await res.text();
         parsed = JSON.parse(text);
@@ -270,7 +271,7 @@ export async function apiAdminLogin(username, password) {
   }
 }
 
-export async function apiExpoLogin(operatorNameOrUser, counterIdOrPass, counterName, passcode) {
+export async function apiExpoLogin(operatorNameOrUser, counterIdOrPass, counterName, passcode, captchaToken = "", captchaText = "") {
   let payload = {};
   let rawSecret = "";
   let secretMode = "password";
@@ -283,7 +284,7 @@ export async function apiExpoLogin(operatorNameOrUser, counterIdOrPass, counterN
     // Individual credential login: (username, password)
     rawSecret = counterIdOrPass;
     secretMode = "password";
-    payload = { username: operatorNameOrUser };
+    payload = { username: operatorNameOrUser, captchaToken, captchaText };
   } else {
     // Counter/Gate selection mode: (operatorName, counterId, counterName, passcode)
     rawSecret = passcode;
@@ -291,7 +292,9 @@ export async function apiExpoLogin(operatorNameOrUser, counterIdOrPass, counterN
     payload = {
       operatorName: operatorNameOrUser,
       counterId: counterIdOrPass,
-      counterName: counterName
+      counterName: counterName,
+      captchaToken,
+      captchaText
     };
   }
 
@@ -650,6 +653,49 @@ export async function apiGetBroadcastHistory() {
   } catch (err) {
     console.error("apiGetBroadcastHistory error:", err);
     return { success: false, logs: [] };
+  }
+}
+
+export async function apiGetPublicAnnouncement() {
+  try {
+    const res = await fetch(`${API_BASE}/public/announcement`);
+    return await res.json();
+  } catch (err) {
+    console.error("apiGetPublicAnnouncement error:", err);
+    return { success: false, announcement: null };
+  }
+}
+
+export async function apiGetAdminAnnouncement() {
+  try {
+    const token = typeof sessionStorage !== "undefined" ? sessionStorage.getItem("rajpol_admin_token") : null;
+    const res = await fetchWithRetry(`${API_BASE}/admin/announcement`, {
+      headers: {
+        ...(token ? { "Authorization": `Bearer ${token}` } : {})
+      }
+    });
+    return await res.json();
+  } catch (err) {
+    console.error("apiGetAdminAnnouncement error:", err);
+    return { success: false, announcement: null };
+  }
+}
+
+export async function apiSaveAdminAnnouncement(payload) {
+  try {
+    const token = typeof sessionStorage !== "undefined" ? sessionStorage.getItem("rajpol_admin_token") : null;
+    const res = await fetchWithRetry(`${API_BASE}/admin/announcement`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { "Authorization": `Bearer ${token}` } : {})
+      },
+      body: JSON.stringify(payload)
+    });
+    return await res.json();
+  } catch (err) {
+    console.error("apiSaveAdminAnnouncement error:", err);
+    return { success: false, error: "होम पेज सूचना सेव करने में त्रुटि हुई।" };
   }
 }
 

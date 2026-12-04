@@ -129,7 +129,8 @@ const TABLE_MAPPINGS = {
   audit_logs: "t_audit_logs",
   schema_migrations: "m_schema_migrations",
   race_categories: "m_race_categories",
-  districts: "m_districts"
+  districts: "m_districts",
+  site_announcements: "m_site_announcements"
 };
 
 const LITERAL_OR_COMMENT_REGEX = /('(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.|"")*"|\/\*[\s\S]*?\*\/|--[^\r\n]*|#[^\r\n]*)/g;
@@ -778,15 +779,20 @@ export async function initDatabase(force = false) {
           ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
         `);
 
-        // 8. OTP Codes Table (Numeric Epoch Expiry)
+        // 8. OTP Codes Table (Mix Security & Audit Schema: Numeric Epoch Expiry + Hashed Code + Audit Timestamps)
         await db.execute(`
           CREATE TABLE IF NOT EXISTS t_otp_codes (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
             mobile VARCHAR(64) NOT NULL,
-            code VARCHAR(10) NOT NULL,
+            code VARCHAR(64) NOT NULL,
             expires_at VARCHAR(64) NOT NULL,
-            attempts INT UNSIGNED DEFAULT 0,
+            attempts INT UNSIGNED NOT NULL DEFAULT 0,
             sent_at VARCHAR(64) NOT NULL,
-            PRIMARY KEY (mobile)
+            record_status CHAR(1) NOT NULL DEFAULT 'C',
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            PRIMARY KEY (id),
+            UNIQUE KEY uk_t_otp_mobile (mobile)
           ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
         `);
 
@@ -882,29 +888,137 @@ export async function initDatabase(force = false) {
       }
     }
 
-    // Ensure t_otp_codes.mobile supports prefixed handover keys (VARCHAR(64)) even when schema probe passes
+    // Ensure t_otp_codes supports Mix schema (mobile VARCHAR(64), code VARCHAR(64) for SHA-256, id, record_status, timestamps)
+    let otpCodeColLen = null;
     try {
-      const colCheck = await db.execute({
-        sql: `SELECT CHARACTER_MAXIMUM_LENGTH AS max_len
+      const colsRes = await db.execute({
+        sql: `SELECT column_name, CHARACTER_MAXIMUM_LENGTH AS max_len
               FROM information_schema.columns
               WHERE table_schema = DATABASE()
-                AND table_name = 't_otp_codes'
-                AND column_name = 'mobile'
-              LIMIT 1;`,
+                AND table_name = 't_otp_codes';`,
         args: []
       });
-      const maxLen = Number(colCheck.rows[0]?.max_len);
-      if (Number.isFinite(maxLen) && maxLen > 0 && maxLen < 64) {
-        await db.execute("ALTER TABLE t_otp_codes MODIFY COLUMN mobile VARCHAR(64) NOT NULL;");
+      const colMap = new Map(colsRes.rows.map(r => [String(r.column_name || r.COLUMN_NAME).toLowerCase(), Number(r.max_len ?? r.MAX_LEN)]));
+      let alteredOtpSchema = false;
+
+      if (colMap.size > 0) {
+        otpCodeColLen = colMap.get("code") || 0;
+        if ((colMap.get("mobile") || 0) < 64) {
+          await db.execute("ALTER TABLE t_otp_codes MODIFY COLUMN mobile VARCHAR(64) NOT NULL;");
+          alteredOtpSchema = true;
+        }
+        if (otpCodeColLen < 64) {
+          await db.execute("ALTER TABLE t_otp_codes MODIFY COLUMN code VARCHAR(64) NOT NULL;");
+          otpCodeColLen = 64;
+          alteredOtpSchema = true;
+        }
+        if (!colMap.has("id")) {
+          await db.execute("ALTER TABLE t_otp_codes ADD COLUMN id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT UNIQUE FIRST;");
+          alteredOtpSchema = true;
+        }
+        if (!colMap.has("record_status")) {
+          await db.execute("ALTER TABLE t_otp_codes ADD COLUMN record_status CHAR(1) NOT NULL DEFAULT 'C';");
+          alteredOtpSchema = true;
+        }
+        if (!colMap.has("created_at")) {
+          await db.execute("ALTER TABLE t_otp_codes ADD COLUMN created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP;");
+          alteredOtpSchema = true;
+        }
+        if (!colMap.has("updated_at")) {
+          await db.execute("ALTER TABLE t_otp_codes ADD COLUMN updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP;");
+          alteredOtpSchema = true;
+        }
+        if (alteredOtpSchema) {
+          try {
+            await db.execute("CREATE OR REPLACE VIEW `otp_codes` AS SELECT * FROM `t_otp_codes`;");
+          } catch (e) {}
+        }
       }
     } catch (colErr) {
+      if (otpCodeColLen !== null && otpCodeColLen < 64) {
+        throw new Error(`t_otp_codes.code must be at least 64 characters for SHA-256 OTP hashes: ${colErr.message}`);
+      }
       if (
         colErr.errno !== 1142 &&
         colErr.code !== "ER_TABLEACCESS_DENIED_ERROR" &&
         colErr.errno !== 1044 &&
         colErr.code !== "ER_DBACCESS_DENIED_ERROR"
       ) {
-        console.warn(`[DB Schema Note] Could not verify t_otp_codes.mobile length: ${colErr.message}`);
+        console.warn(`[DB Schema Note] Could not verify t_otp_codes Mix schema: ${colErr.message}`);
+      }
+    }
+    if (otpCodeColLen !== null && otpCodeColLen < 64) {
+      throw new Error(`Incomplete schema: t_otp_codes.code is ${otpCodeColLen} chars (< 64 required for SHA-256 OTP hashes).`);
+    }
+
+    // Ensure m_site_announcements exists and has default row id=1 even on pre-existing schemas
+    try {
+      await db.execute(`
+        CREATE TABLE IF NOT EXISTS m_site_announcements (
+          id INT NOT NULL PRIMARY KEY,
+          is_active TINYINT(1) NOT NULL DEFAULT 0,
+          severity VARCHAR(20) NOT NULL DEFAULT 'info',
+          title_hi VARCHAR(200) NOT NULL DEFAULT '',
+          title_en VARCHAR(200) NOT NULL DEFAULT '',
+          message_hi TEXT NOT NULL,
+          message_en TEXT NOT NULL,
+          cta_label_hi VARCHAR(80) NOT NULL DEFAULT '',
+          cta_label_en VARCHAR(80) NOT NULL DEFAULT '',
+          cta_page VARCHAR(40) NOT NULL DEFAULT '',
+          image_url MEDIUMTEXT,
+          updated_by VARCHAR(100) NOT NULL DEFAULT 'phq_admin',
+          updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+      `);
+      try {
+        const imgColCheck = await db.execute({
+          sql: `SELECT 1 FROM information_schema.columns
+                WHERE table_schema = DATABASE() AND table_name = 'm_site_announcements' AND column_name = 'image_url' LIMIT 1;`,
+          args: []
+        });
+        if (imgColCheck.rows.length === 0) {
+          await db.execute("ALTER TABLE m_site_announcements ADD COLUMN image_url MEDIUMTEXT AFTER cta_page;");
+        }
+      } catch (e) {}
+      await db.execute(`
+        INSERT IGNORE INTO m_site_announcements
+          (id, is_active, severity, title_hi, title_en, message_hi, message_en, cta_label_hi, cta_label_en, cta_page, updated_by)
+        VALUES
+          (1, 0, 'info', 'महत्वपूर्ण सूचना', 'Important Notice', '', '', '', '', '', 'system');
+      `);
+    } catch (annErr) {
+      if (annErr.errno !== 1142 && annErr.code !== "ER_TABLEACCESS_DENIED_ERROR") {
+        console.warn(`[DB Notice] Could not ensure m_site_announcements: ${annErr.message}`);
+      }
+    }
+
+    // Ensure m_site_announcements exists and has default row id=1 even on pre-existing schemas
+    try {
+      await db.execute(`
+        CREATE TABLE IF NOT EXISTS m_site_announcements (
+          id INT NOT NULL PRIMARY KEY,
+          is_active TINYINT(1) NOT NULL DEFAULT 0,
+          severity VARCHAR(20) NOT NULL DEFAULT 'info',
+          title_hi VARCHAR(200) NOT NULL DEFAULT '',
+          title_en VARCHAR(200) NOT NULL DEFAULT '',
+          message_hi TEXT NOT NULL,
+          message_en TEXT NOT NULL,
+          cta_label_hi VARCHAR(80) NOT NULL DEFAULT '',
+          cta_label_en VARCHAR(80) NOT NULL DEFAULT '',
+          cta_page VARCHAR(40) NOT NULL DEFAULT '',
+          updated_by VARCHAR(100) NOT NULL DEFAULT 'phq_admin',
+          updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+      `);
+      await db.execute(`
+        INSERT IGNORE INTO m_site_announcements
+          (id, is_active, severity, title_hi, title_en, message_hi, message_en, cta_label_hi, cta_label_en, cta_page, updated_by)
+        VALUES
+          (1, 0, 'info', 'महत्वपूर्ण सूचना', 'Important Notice', '', '', '', '', '', 'system');
+      `);
+    } catch (annErr) {
+      if (annErr.errno !== 1142 && annErr.code !== "ER_TABLEACCESS_DENIED_ERROR") {
+        console.warn(`[DB Notice] Could not ensure m_site_announcements: ${annErr.message}`);
       }
     }
 

@@ -40,6 +40,7 @@ export function RegistrationPage({
   initialCategory = "21k",
   initialDistrict = "JPR-COMM",
   initialTab = "register",
+  isRegistrationClosed: propRegistrationClosed,
   onTabChange,
   onNavigate,
   onRegisterSuccess
@@ -585,14 +586,23 @@ export function RegistrationPage({
         setOtpSent(false);
         setOtpTimer(0);
         setRegCaptchaRefresh((k) => k + 1);
-        setOtpError(res?.error || res?.message || (isHindi ? "OTP भेजने में विलंब हुआ। यदि कोड मिला है तो दर्ज करें।" : "Delay in sending OTP. If received, please enter the code."));
+        const rawErr = res?.error || res?.message || "";
+        const isCaptchaFail = Boolean(res?.captchaError) || /captcha|कैप्चा/i.test(rawErr);
+        if (isCaptchaFail) {
+          setOtpError(isHindi ? "अमान्य सुरक्षा कैप्चा। कृपया सही कोड दर्ज करें।" : "Invalid security CAPTCHA. Please try again.");
+        } else if (!isHindi) {
+          const hasHindiText = /[\u0900-\u097F]/.test(rawErr);
+          setOtpError(hasHindiText || !rawErr ? "Unable to send OTP. Please try again." : rawErr);
+        } else {
+          setOtpError(rawErr || "OTP भेजने में त्रुटि हुई। कृपया पुनः प्रयास करें।");
+        }
       }
     } catch (err) {
       console.warn("apiSendOtp error:", err);
       setOtpSent(false);
       setOtpTimer(0);
       setRegCaptchaRefresh((k) => k + 1);
-      setOtpError(isHindi ? "नेटवर्क विलंब: यदि OTP प्राप्त हुआ है तो दर्ज करें अथवा पुनः प्रयास करें।" : "Network delay: If OTP is received please enter or try again.");
+      setOtpError(isHindi ? "नेटवर्क त्रुटि। कृपया पुनः प्रयास करें।" : "Network error. Please try again.");
     }
   };
 
@@ -730,9 +740,12 @@ export function RegistrationPage({
       return;
     }
 
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (formData.email && formData.email.trim() && (formData.email.trim().length > 254 || !emailRegex.test(formData.email.trim()))) {
-      alert(isHindi ? "कृपया वैध ईमेल पता दर्ज करें।" : "Please enter a valid email address.");
+    const trimmedEmail = (formData.email || "").trim();
+    const strictEmailRegex = /^[a-zA-Z0-9](?:[a-zA-Z0-9._%+'-]{0,62}[a-zA-Z0-9])?@(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,24}$/;
+    if (trimmedEmail && (trimmedEmail.length > 254 || trimmedEmail.includes("..") || !strictEmailRegex.test(trimmedEmail))) {
+      const msg = isHindi ? "कृपया वैध ईमेल पता दर्ज करें (उदा. runner@example.com)।" : "Please enter a valid email address (e.g. runner@example.com).";
+      setStepError(msg);
+      alert(msg);
       return;
     }
 
@@ -1916,9 +1929,12 @@ export function RegistrationPage({
                         width: '100%',
                         padding: '12px 14px 12px 38px',
                         borderRadius: '8px',
-                        border: '1.5px solid var(--police-navy-300)',
+                        border: '1.5px solid #64748b',
+                        background: '#f8fafc',
+                        color: '#0f172a',
                         fontSize: '0.96rem',
-                        fontWeight: 600
+                        fontWeight: 600,
+                        boxSizing: 'border-box'
                       }}
                     />
                     <Search size={18} color="var(--text-muted)" style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)' }} />
@@ -2234,6 +2250,125 @@ export function RegistrationPage({
               </div>
             </div>
           </div>
+        ) : (propRegistrationClosed ?? (Date.now() >= Date.parse('2027-01-24T07:00:00+05:30'))) ? (
+          /* REGISTRATION CLOSED INTERACTIVE STATE (After 24 Jan 2027, 07:00 AM IST) */
+          <div style={{
+            background: '#ffffff',
+            borderRadius: '16px',
+            border: '2px solid #fca5a5',
+            boxShadow: 'var(--shadow-lg)',
+            overflow: 'hidden'
+          }}>
+            <div style={{
+              background: 'linear-gradient(135deg, #7f1d1d 0%, #991b1b 55%, #0a1c3d 100%)',
+              color: '#ffffff',
+              padding: '24px',
+              borderBottom: '3px solid var(--police-gold-500)',
+              textAlign: 'center'
+            }}>
+              <div style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '8px',
+                background: 'rgba(255,255,255,0.14)',
+                border: '1px solid rgba(255,255,255,0.28)',
+                borderRadius: '999px',
+                padding: '4px 14px',
+                fontSize: '0.78rem',
+                fontWeight: 800,
+                marginBottom: '10px'
+              }}>
+                <span>⏱️</span>
+                <span>{isHindi ? 'पंजीकरण समय-सीमा पूर्ण' : 'REGISTRATION WINDOW CLOSED'}</span>
+              </div>
+              <h1 style={{ fontSize: 'clamp(1.35rem, 2.8vw, 1.85rem)', margin: 0, color: '#ffffff', fontWeight: 900 }}>
+                {isHindi ? 'ऑनलाइन पंजीकरण अब बंद हो चुका है' : 'Registration is Closed Now'}
+              </h1>
+            </div>
+
+            <div style={{ padding: '28px 24px', textAlign: 'center' }}>
+              <div style={{
+                maxWidth: '580px',
+                margin: '0 auto 22px',
+                background: '#fef2f2',
+                border: '1px solid #fecaca',
+                borderRadius: '10px',
+                padding: '16px 18px',
+                color: '#7f1d1d',
+                fontSize: '0.94rem',
+                fontWeight: 700,
+                lineHeight: 1.6
+              }}>
+                {isHindi
+                  ? 'राजस्थान पुलिस मैराथन 2027 (RUN FOR HER) के लिए ऑनलाइन पंजीकरण 24 जनवरी 2027 को प्रातः 07:00 बजे तक ही स्वीकार किए गए थे। अब नए पंजीकरण बंद हैं।'
+                  : 'Online registrations for Rajasthan Police Marathon 2027 (RUN FOR HER) closed on 24 January 2027 at 07:00 AM IST. New registrations are no longer accepted.'}
+              </div>
+
+              <div style={{ fontSize: '0.88rem', color: '#475569', fontWeight: 700, marginBottom: '16px' }}>
+                {isHindi ? 'यदि आप पहले से पंजीकृत हैं, तो नीचे दिए गए विकल्पों का उपयोग करें:' : 'Already registered? Use the quick actions below:'}
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  onClick={() => handleTabSwitch('find')}
+                  style={{
+                    background: 'var(--police-navy-900)',
+                    color: '#ffffff',
+                    border: 'none',
+                    padding: '12px 22px',
+                    borderRadius: '8px',
+                    fontSize: '0.9rem',
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '8px'
+                  }}
+                >
+                  <Search size={16} />
+                  <span>{isHindi ? 'अपना ई-पास खोजें / डाउनलोड करें' : 'Find / Download Your E-Pass'}</span>
+                </button>
+
+                {onNavigate && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('certificates')}
+                      style={{
+                        background: '#fef3c7',
+                        color: '#92400e',
+                        border: '1.5px solid #f59e0b',
+                        padding: '12px 20px',
+                        borderRadius: '8px',
+                        fontSize: '0.9rem',
+                        fontWeight: 800,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      {isHindi ? 'सर्टिफिकेट व रिजल्ट' : 'Certificates & Results'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('home')}
+                      style={{
+                        background: '#f1f5f9',
+                        color: '#0f172a',
+                        border: '1px solid #cbd5e1',
+                        padding: '12px 20px',
+                        borderRadius: '8px',
+                        fontSize: '0.9rem',
+                        fontWeight: 800,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      {isHindi ? 'मुख्य पृष्ठ पर जाएं' : 'Back to Home'}
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
         ) : !isMobileVerified ? (
           /* STEP 1: OFFICIAL RUNNER MOBILE VERIFICATION GATEWAY */
           <div style={{
@@ -2337,37 +2472,69 @@ export function RegistrationPage({
                     <div style={{ width: '100%', marginTop: '10px' }}>
                       <SvgCaptcha
                         value={regCaptchaText}
-                        onChange={setRegCaptchaText}
+                        onChange={(val) => {
+                          setRegCaptchaText(val);
+                          if (val) setOtpError('');
+                        }}
                         onTokenChange={setRegCaptchaToken}
                         isHindi={isHindi}
                         refreshKey={regCaptchaRefresh}
                       />
+                      {otpError && (
+                        <div style={{
+                          marginTop: '6px',
+                          marginBottom: '6px',
+                          padding: '7px 10px',
+                          borderRadius: '6px',
+                          background: '#fef2f2',
+                          border: '1px solid #fecaca',
+                          color: '#dc2626',
+                          fontSize: '0.8rem',
+                          fontWeight: 700,
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '6px'
+                        }}>
+                          <span>⚠️</span>
+                          <span>{otpError}</span>
+                        </div>
+                      )}
                       <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '6px' }}>
-                        <button
-                          type="button"
-                          onClick={handleSendOtp}
-                          disabled={!/^[6-9]\d{9}$/.test(formData.mobile.replace(/\D/g, '')) || otpTimer > 0}
-                          style={{
-                            background: /^[6-9]\d{9}$/.test(formData.mobile.replace(/\D/g, '')) ? 'var(--police-navy-900)' : '#94a3b8',
-                            color: '#ffffff',
-                            border: 'none',
-                            padding: '12px 24px',
-                            minHeight: '44px',
-                            borderRadius: '6px',
-                            fontSize: '0.94rem',
-                            fontWeight: 800,
-                            cursor: /^[6-9]\d{9}$/.test(formData.mobile.replace(/\D/g, '')) ? 'pointer' : 'not-allowed',
-                            whiteSpace: 'nowrap',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            gap: '8px',
-                            boxShadow: '0 2px 8px rgba(10,28,61,0.15)'
-                          }}
-                        >
-                          <Shield size={16} color="#fde68a" />
-                          <span>{otpTimer > 0 ? (isHindi ? `प्रतीक्षा (${otpTimer}s)` : `Wait (${otpTimer}s)`) : (isHindi ? 'ओटीपी भेजें' : 'Send OTP')}</span>
-                        </button>
+                        {(() => {
+                          const canSendOtp =
+                            /^[6-9]\d{9}$/.test(formData.mobile.replace(/\D/g, '')) &&
+                            regCaptchaText.trim().length >= 5 &&
+                            Boolean(regCaptchaToken) &&
+                            otpTimer === 0;
+                          return (
+                            <button
+                              type="button"
+                              onClick={handleSendOtp}
+                              disabled={!canSendOtp}
+                              style={{
+                                background: canSendOtp ? 'var(--police-navy-900)' : '#94a3b8',
+                                color: '#ffffff',
+                                border: 'none',
+                                padding: '12px 24px',
+                                minHeight: '44px',
+                                borderRadius: '6px',
+                                fontSize: '0.94rem',
+                                fontWeight: 800,
+                                cursor: canSendOtp ? 'pointer' : 'not-allowed',
+                                opacity: canSendOtp ? 1 : 0.75,
+                                whiteSpace: 'nowrap',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                gap: '8px',
+                                boxShadow: '0 2px 8px rgba(10,28,61,0.15)'
+                              }}
+                            >
+                              <Shield size={16} color="#fde68a" />
+                              <span>{otpTimer > 0 ? (isHindi ? `प्रतीक्षा (${otpTimer}s)` : `Wait (${otpTimer}s)`) : (isHindi ? 'ओटीपी भेजें' : 'Send OTP')}</span>
+                            </button>
+                          );
+                        })()}
                       </div>
                     </div>
                   )}
@@ -2857,7 +3024,7 @@ export function RegistrationPage({
                             <option value="Retired Police Personnel">{isHindi ? 'सेवानिवृत्त पुलिस कर्मी' : 'Retired Police Personnel'}</option>
                             <option value="Student / Youth">{isHindi ? 'कॉलेज / यूनिवर्सिटी / स्कूल' : 'College / University / School'}</option>
                             <option value="NCC / NSS / Scouts">{isHindi ? 'NCC / NSS / स्काउट्स' : 'NCC / NSS / Scouts'}</option>
-                            <option value="Other">{isHindi ? 'अन्य' : 'Other'}</option>
+                            <option value="Other">{isHindi ? 'अन्य (जैसे: विदेशी, रक्षा / डिफेंस आदि)' : 'Others (e.g., Foreign, Defense)'}</option>
                           </>
                         )}
                       </select>
@@ -3168,21 +3335,45 @@ export function RegistrationPage({
                       <label style={{ display: 'block', fontSize: '0.86rem', fontWeight: 700, color: 'var(--police-navy-900)', marginBottom: '6px' }}>
                         {isHindi ? 'ईमेल' : 'Email'}:
                       </label>
-                      <input
-                        type="email"
-                        maxLength={254}
-                        placeholder={isHindi ? "अपना ईमेल पता दर्ज करें" : "Enter your email address"}
-                        value={formData.email}
-                        onChange={(e) => {
-                          setFormData({ ...formData, email: e.target.value });
-                          setStepError('');
-                        }}
-                        style={{ width: '100%', padding: '11px 13px', borderRadius: '8px', border: '1px solid var(--border-medium)', fontSize: '0.94rem' }}
-                      />
-                      <div style={{ fontSize: '0.78rem', color: '#64748b', marginTop: '5px', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                        <span>ℹ️</span>
-                        <span>{isHindi ? 'ई-प्रमाण पत्र एवं रेस सूचना इसी ईमेल पर भेजी जाएगी।' : 'E-Certificate and race updates will be sent to this email.'}</span>
-                      </div>
+                      {(() => {
+                        const emailVal = (formData.email || "").trim();
+                        const isEmailInvalid = Boolean(emailVal) && (
+                          emailVal.length > 254 ||
+                          emailVal.includes("..") ||
+                          !/^[a-zA-Z0-9](?:[a-zA-Z0-9._%+'-]{0,62}[a-zA-Z0-9])?@(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,24}$/.test(emailVal)
+                        );
+                        return (
+                          <>
+                            <input
+                              type="email"
+                              maxLength={254}
+                              placeholder={isHindi ? "उदा. runner@example.com" : "e.g. runner@example.com"}
+                              value={formData.email}
+                              onChange={(e) => {
+                                setFormData({ ...formData, email: e.target.value });
+                                setStepError('');
+                              }}
+                              style={{
+                                width: '100%',
+                                padding: '11px 13px',
+                                borderRadius: '8px',
+                                border: isEmailInvalid ? '1.5px solid #dc2626' : '1px solid var(--border-medium)',
+                                fontSize: '0.94rem'
+                              }}
+                            />
+                            {isEmailInvalid ? (
+                              <div style={{ fontSize: '0.78rem', color: '#dc2626', fontWeight: 600, marginTop: '5px' }}>
+                                ⚠️ {isHindi ? 'अमान्य ईमेल प्रारूप! कृपया सही ईमेल दर्ज करें (उदा. name@gmail.com)।' : 'Invalid email format! Please enter a valid email (e.g. name@gmail.com).'}
+                              </div>
+                            ) : (
+                              <div style={{ fontSize: '0.78rem', color: '#64748b', marginTop: '5px', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                <span>ℹ️</span>
+                                <span>{isHindi ? 'ई-प्रमाण पत्र एवं रेस सूचना इसी ईमेल पर भेजी जाएगी।' : 'E-Certificate and race updates will be sent to this email.'}</span>
+                              </div>
+                            )}
+                          </>
+                        );
+                      })()}
                     </div>
                   </div>
 
