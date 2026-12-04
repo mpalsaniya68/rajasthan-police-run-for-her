@@ -163,7 +163,10 @@ export async function sendRegistrationNotification(participant) {
     emergencyContact
   } = participant;
 
-  const smsText = `राजस्थान पुलिस मैराथन 2027 'RUN FOR HER': प्रिय ${fullName}, आपका पंजीकरण सफल रहा! पंजीकरण संख्या: ${bibNumber}, श्रेणी: ${categoryName}। ई-पास: https://police.rajasthan.gov.in/epass/${certificateId} | सहायता: 112/1090`;
+  const safeName = String(fullName || "Runner").trim().slice(0, 30);
+  const safeRegId = String(bibNumber || certificateId || "").trim().slice(0, 30);
+  const safeCat = String(categoryName || "").trim().slice(0, 30);
+  const smsText = `Dear ${safeName}, your registration for Rajasthan Police Marathon 2027 is confirmed. Registration ID: ${safeRegId}, Category: ${safeCat}. Download E-Pass from portal. - RAJ POLICE`;
 
   const dispatchResult = await dispatchGatewaySms({
     mobile,
