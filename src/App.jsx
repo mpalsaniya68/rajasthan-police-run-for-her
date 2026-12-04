@@ -135,6 +135,7 @@ export default function App() {
   const [isRegistrationClosed, setIsRegistrationClosed] = useState(() => Date.now() >= REGISTRATION_DEADLINE_MS);
 
   useEffect(() => {
+    if (activePage !== 'home') return;
     apiGetPublicAnnouncement().then((res) => {
       if (res?.success) {
         if (typeof res.registrationClosed === 'boolean') {
@@ -146,10 +147,12 @@ export default function App() {
           const alreadyDismissed = typeof sessionStorage !== 'undefined' && sessionStorage.getItem(dismissKey) === '1';
           setHomeAnnouncement(ann);
           setIsPopupDismissed(alreadyDismissed);
+        } else {
+          setHomeAnnouncement(null);
         }
       }
     });
-  }, []);
+  }, [activePage]);
 
   const handleDismissHomePopup = () => {
     if (homeAnnouncement && typeof sessionStorage !== 'undefined') {

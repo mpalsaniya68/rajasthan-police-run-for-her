@@ -193,11 +193,11 @@ export function AdminDashboard({
     }
   }, [isOpen, adminTab, isDistrictRole]);
 
-  const handleSaveAnnouncement = async (e) => {
-    if (e) e.preventDefault();
+  const saveAnnouncementWithState = async (nextActive) => {
     setIsSavingAnnouncement(true);
     setAnnouncementFeedback(null);
-    const res = await apiSaveAdminAnnouncement(siteAnnouncement);
+    const payload = { ...siteAnnouncement, isActive: nextActive };
+    const res = await apiSaveAdminAnnouncement(payload);
     setIsSavingAnnouncement(false);
     if (res?.success) {
       if (res.announcement) setSiteAnnouncement((prev) => ({ ...prev, ...res.announcement }));
@@ -205,6 +205,11 @@ export function AdminDashboard({
     } else {
       setAnnouncementFeedback({ type: "error", text: res?.error || "सूचना सेव करने में त्रुटि हुई।" });
     }
+  };
+
+  const handleSaveAnnouncement = async (e) => {
+    if (e) e.preventDefault();
+    await saveAnnouncementWithState(true);
   };
 
 
@@ -4089,7 +4094,26 @@ export function AdminDashboard({
                 )}
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '4px' }}>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '4px', flexWrap: 'wrap' }}>
+                {siteAnnouncement.isActive && (
+                  <button
+                    type="button"
+                    disabled={isSavingAnnouncement}
+                    onClick={() => saveAnnouncementWithState(false)}
+                    style={{
+                      background: '#fee2e2',
+                      color: '#b91c1c',
+                      border: '1px solid #fecaca',
+                      padding: '10px 18px',
+                      borderRadius: '6px',
+                      fontWeight: 800,
+                      fontSize: '0.86rem',
+                      cursor: isSavingAnnouncement ? 'wait' : 'pointer'
+                    }}
+                  >
+                    {isHindi ? 'पॉपअप बंद करें (Turn OFF)' : 'Turn OFF Popup'}
+                  </button>
+                )}
                 <button
                   type="submit"
                   disabled={isSavingAnnouncement}
@@ -4106,7 +4130,7 @@ export function AdminDashboard({
                 >
                   {isSavingAnnouncement
                     ? (isHindi ? 'सेव हो रहा है...' : 'Saving...')
-                    : (isHindi ? 'सूचना सेव व पब्लिश करें' : 'Save & Publish Notice')}
+                    : (isHindi ? 'सेव व लाइव पब्लिश करें (ON)' : 'Save & Publish Live (ON)')}
                 </button>
               </div>
             </form>
