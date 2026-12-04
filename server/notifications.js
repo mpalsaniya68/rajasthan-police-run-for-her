@@ -112,11 +112,20 @@ export async function dispatchGatewaySms({ mobile, message, templateId = "" }) {
       let parsed = textResp;
       try { parsed = JSON.parse(textResp); } catch { }
 
-      console.log(`[SMS Gateway (${isSewadwaar ? 'Sewadwaar' : (isRajSms ? 'RajSMS' : 'Live')})]: Sent to +91-${cleanMobile} | Status: ${res.status}`);
+      const gatewayRespStr = typeof parsed === "object" ? JSON.stringify(parsed) : String(textResp || "");
+      console.log(`[SMS Gateway (${isSewadwaar ? 'Sewadwaar' : (isRajSms ? 'RajSMS' : 'Live')})]: Sent to +91-${cleanMobile} | Status: ${res.status} | Response: ${gatewayRespStr.slice(0, 300)}`);
+      const gatewayRejected = Boolean(
+        parsed && typeof parsed === "object" && (
+          parsed.success === false ||
+          parsed.status === false ||
+          String(parsed.Status || parsed.status || "").toLowerCase() === "error" ||
+          String(parsed.Status || parsed.status || "").toLowerCase() === "failed"
+        )
+      );
       return {
-        success: res.ok,
+        success: res.ok && !gatewayRejected,
         simulated: false,
-        gatewayResponse: typeof parsed === "object" ? JSON.stringify(parsed) : parsed
+        gatewayResponse: gatewayRespStr
       };
     } catch (err) {
       console.error(`[SMS Gateway Error]:`, err.message);
