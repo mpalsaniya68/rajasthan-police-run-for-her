@@ -741,7 +741,7 @@ export function RegistrationPage({
     }
 
     const trimmedEmail = (formData.email || "").trim();
-    const strictEmailRegex = /^[a-zA-Z0-9](?:[a-zA-Z0-9._%+-]{0,62}[a-zA-Z0-9])?@(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,24}$/;
+    const strictEmailRegex = /^[a-zA-Z0-9](?:[a-zA-Z0-9._%+'-]{0,62}[a-zA-Z0-9])?@(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,24}$/;
     if (trimmedEmail && (trimmedEmail.length > 254 || trimmedEmail.includes("..") || !strictEmailRegex.test(trimmedEmail))) {
       const msg = isHindi ? "कृपया वैध ईमेल पता दर्ज करें (उदा. runner@example.com)।" : "Please enter a valid email address (e.g. runner@example.com).";
       setStepError(msg);
@@ -3337,7 +3337,7 @@ export function RegistrationPage({
                         const isEmailInvalid = Boolean(emailVal) && (
                           emailVal.length > 254 ||
                           emailVal.includes("..") ||
-                          !/^[a-zA-Z0-9](?:[a-zA-Z0-9._%+-]{0,62}[a-zA-Z0-9])?@(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,24}$/.test(emailVal)
+                          !/^[a-zA-Z0-9](?:[a-zA-Z0-9._%+'-]{0,62}[a-zA-Z0-9])?@(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,24}$/.test(emailVal)
                         );
                         return (
                           <>

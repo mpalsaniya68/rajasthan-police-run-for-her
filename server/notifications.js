@@ -29,7 +29,7 @@ export async function dispatchGatewaySms({ mobile, message, templateId = "" }) {
   const username = (process.env.SMS_USERNAME || apiKey || "").trim();
   const password = (process.env.SMS_PASSWORD || apiKey || "").trim();
   const senderId = (process.env.SMS_SENDER_ID || SMS_SENDER_ID || "RAJPOL").trim();
-  const dltTemplateId = (templateId || process.env.SMS_DLT_TEMPLATE_ID || "").trim();
+  const dltTemplateId = String(templateId || "").trim() || String(process.env.SMS_DLT_TEMPLATE_ID || "").trim();
   const dltEntityId = (process.env.SMS_DLT_ENTITY_ID || "").trim();
 
   // If live credentials provided, attempt real HTTP dispatch

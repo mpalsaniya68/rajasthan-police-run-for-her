@@ -2286,11 +2286,6 @@ export async function handleApiRequest(req, res) {
       }
 
       const body = await parseJsonBody(req);
-      const captchaCheck = verifySvgCaptcha(body.captchaToken, body.captchaText);
-      if (!captchaCheck.valid) {
-        return json({ success: false, captchaError: true, error: captchaCheck.error }, 400);
-      }
-
       const rawUsername = (body.username || "").trim().toLowerCase();
       let password = "";
       if (body.encryptedPassword) {
@@ -2301,6 +2296,11 @@ export async function handleApiRequest(req, res) {
         password = decrypted.trim();
       } else {
         password = (body.password || "").trim();
+      }
+
+      const captchaCheck = verifySvgCaptcha(body.captchaToken, body.captchaText);
+      if (!captchaCheck.valid) {
+        return json({ success: false, captchaError: true, error: captchaCheck.error }, 400);
       }
 
       if (!rawUsername || !password) {
@@ -2492,11 +2492,6 @@ export async function handleApiRequest(req, res) {
     // 7c. Dedicated Expo Counter & Gate Volunteer Login (Supports Individual PHQ-issued Credentials + Station Fallback)
     if (pathname === "/expo/login" && method === "POST") {
       const body = await parseJsonBody(req);
-      const captchaCheck = verifySvgCaptcha(body.captchaToken, body.captchaText);
-      if (!captchaCheck.valid) {
-        return json({ success: false, captchaError: true, error: captchaCheck.error }, 400);
-      }
-
       const loginIdentifier = (body.username || body.loginId || body.mobile || body.operatorName || "").trim();
       let inputPasscode = "";
       if (body.encryptedPassword || body.encryptedPasscode) {
@@ -2507,6 +2502,11 @@ export async function handleApiRequest(req, res) {
         inputPasscode = decrypted.trim();
       } else {
         inputPasscode = (body.passcode || body.password || "").trim();
+      }
+
+      const captchaCheck = verifySvgCaptcha(body.captchaToken, body.captchaText);
+      if (!captchaCheck.valid) {
+        return json({ success: false, captchaError: true, error: captchaCheck.error }, 400);
       }
       let counterId = (body.counterId || "").trim();
       let counterName = (body.counterName || "").trim();

@@ -840,6 +840,24 @@ export async function initDatabase(force = false) {
             updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
           ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
         `);
+
+        // 9b. Dynamic Site Announcements / Home Popup Table
+        await db.execute(`
+          CREATE TABLE IF NOT EXISTS m_site_announcements (
+            id INT NOT NULL PRIMARY KEY,
+            is_active TINYINT(1) NOT NULL DEFAULT 0,
+            severity VARCHAR(20) NOT NULL DEFAULT 'info',
+            title_hi VARCHAR(200) NOT NULL DEFAULT '',
+            title_en VARCHAR(200) NOT NULL DEFAULT '',
+            message_hi TEXT NOT NULL,
+            message_en TEXT NOT NULL,
+            cta_label_hi VARCHAR(80) NOT NULL DEFAULT '',
+            cta_label_en VARCHAR(80) NOT NULL DEFAULT '',
+            cta_page VARCHAR(40) NOT NULL DEFAULT '',
+            updated_by VARCHAR(100) NOT NULL DEFAULT 'phq_admin',
+            updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+          ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        `);
       } catch (ddlErr) {
         if (ddlErr.errno === 1142 || ddlErr.code === "ER_TABLEACCESS_DENIED_ERROR") {
           console.warn(`[DB DDL Notice] DDL creation skipped for restricted user: ${ddlErr.message}`);
@@ -999,6 +1017,36 @@ export async function initDatabase(force = false) {
           await db.execute("ALTER TABLE m_site_announcements ADD COLUMN image_url MEDIUMTEXT AFTER cta_page;");
         }
       } catch (e) {}
+      await db.execute(`
+        INSERT IGNORE INTO m_site_announcements
+          (id, is_active, severity, title_hi, title_en, message_hi, message_en, cta_label_hi, cta_label_en, cta_page, updated_by)
+        VALUES
+          (1, 0, 'info', 'महत्वपूर्ण सूचना', 'Important Notice', '', '', '', '', '', 'system');
+      `);
+    } catch (annErr) {
+      if (annErr.errno !== 1142 && annErr.code !== "ER_TABLEACCESS_DENIED_ERROR") {
+        console.warn(`[DB Notice] Could not ensure m_site_announcements: ${annErr.message}`);
+      }
+    }
+
+    // Ensure m_site_announcements exists and has default row id=1 even on pre-existing schemas
+    try {
+      await db.execute(`
+        CREATE TABLE IF NOT EXISTS m_site_announcements (
+          id INT NOT NULL PRIMARY KEY,
+          is_active TINYINT(1) NOT NULL DEFAULT 0,
+          severity VARCHAR(20) NOT NULL DEFAULT 'info',
+          title_hi VARCHAR(200) NOT NULL DEFAULT '',
+          title_en VARCHAR(200) NOT NULL DEFAULT '',
+          message_hi TEXT NOT NULL,
+          message_en TEXT NOT NULL,
+          cta_label_hi VARCHAR(80) NOT NULL DEFAULT '',
+          cta_label_en VARCHAR(80) NOT NULL DEFAULT '',
+          cta_page VARCHAR(40) NOT NULL DEFAULT '',
+          updated_by VARCHAR(100) NOT NULL DEFAULT 'phq_admin',
+          updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+      `);
       await db.execute(`
         INSERT IGNORE INTO m_site_announcements
           (id, is_active, severity, title_hi, title_en, message_hi, message_en, cta_label_hi, cta_label_en, cta_page, updated_by)
