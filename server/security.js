@@ -397,10 +397,6 @@ export function decryptLoginPassword(encryptedBase64) {
   }
 }
 
-function computePasswordCacheHmac(password) {
-  return crypto.createHmac("sha256", getAppSecret()).update(String(password)).digest();
-}
-
 /**
  * Non-blocking async PBKDF2-SHA512 password verification.
  * Runs in libuv worker pool (never blocks Node event loop) and preserves full 100k-round security.
