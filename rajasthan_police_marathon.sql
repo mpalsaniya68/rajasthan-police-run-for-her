@@ -158,14 +158,19 @@ CREATE TABLE IF NOT EXISTS `t_timing_scans` (
   KEY `idx_t_timing_checkpoint` (`checkpoint_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 8. Transaction: OTP Codes (मोबाइल लॉगिन सत्यापन)
+-- 8. Transaction: OTP Codes (मोबाइल लॉगिन सत्यापन - Mix Security & Audit Schema)
 CREATE TABLE IF NOT EXISTS `t_otp_codes` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `mobile` VARCHAR(64) NOT NULL,
-  `code` VARCHAR(10) NOT NULL,
+  `code` VARCHAR(64) NOT NULL,
   `expires_at` BIGINT NOT NULL,
-  `attempts` INT UNSIGNED DEFAULT 0,
+  `attempts` INT UNSIGNED NOT NULL DEFAULT 0,
   `sent_at` BIGINT NOT NULL,
-  PRIMARY KEY (`mobile`)
+  `record_status` CHAR(1) NOT NULL DEFAULT 'C',
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_t_otp_mobile` (`mobile`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- 9. Transaction: Audit Logs (सिस्टम सुरक्षा ऑडिट ट्रेल)
@@ -180,6 +185,22 @@ CREATE TABLE IF NOT EXISTS `t_audit_logs` (
   KEY `idx_t_audit_action` (`action`),
   KEY `idx_t_audit_actor` (`actor`),
   KEY `idx_t_audit_created` (`created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 9b. Master: Site Announcements / Home Popup Notice
+CREATE TABLE IF NOT EXISTS `m_site_announcements` (
+  `id` INT NOT NULL PRIMARY KEY,
+  `is_active` TINYINT(1) NOT NULL DEFAULT 0,
+  `severity` VARCHAR(20) NOT NULL DEFAULT 'info',
+  `title_hi` VARCHAR(200) NOT NULL DEFAULT '',
+  `title_en` VARCHAR(200) NOT NULL DEFAULT '',
+  `message_hi` TEXT NOT NULL,
+  `message_en` TEXT NOT NULL,
+  `cta_label_hi` VARCHAR(80) NOT NULL DEFAULT '',
+  `cta_label_en` VARCHAR(80) NOT NULL DEFAULT '',
+  `cta_page` VARCHAR(40) NOT NULL DEFAULT '',
+  `updated_by` VARCHAR(100) NOT NULL DEFAULT 'phq_admin',
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 
@@ -197,6 +218,7 @@ CREATE OR REPLACE VIEW `audit_logs` AS SELECT * FROM `t_audit_logs`;
 CREATE OR REPLACE VIEW `schema_migrations` AS SELECT * FROM `m_schema_migrations`;
 CREATE OR REPLACE VIEW `race_categories` AS SELECT * FROM `m_race_categories`;
 CREATE OR REPLACE VIEW `districts` AS SELECT * FROM `m_districts`;
+CREATE OR REPLACE VIEW `site_announcements` AS SELECT * FROM `m_site_announcements`;
 
 
 -- ========================================================
@@ -238,3 +260,4 @@ CREATE OR REPLACE VIEW `audit_logs` AS SELECT * FROM `t_audit_logs`;
 CREATE OR REPLACE VIEW `schema_migrations` AS SELECT * FROM `m_schema_migrations`;
 CREATE OR REPLACE VIEW `race_categories` AS SELECT * FROM `m_race_categories`;
 CREATE OR REPLACE VIEW `districts` AS SELECT * FROM `m_districts`;
+CREATE OR REPLACE VIEW `site_announcements` AS SELECT * FROM `m_site_announcements`;

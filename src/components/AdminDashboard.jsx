@@ -9,7 +9,7 @@ import {
   Zap, RefreshCw, ArrowLeft,
 
   PackageCheck, Trophy, QrCode, Users, Award, Eye, Mail, Check, HeartPulse,
-  Printer, Radio, Filter, X, Phone
+  Printer, Radio, Filter, X, Phone, Bell
 } from 'lucide-react';
 
 import { PoliceEmblem, OfficialGoldSeal, RunForHerBadge } from './Emblems';
@@ -42,7 +42,9 @@ import {
 
   apiGetCertificateStats,
   apiBatchGenerateCertificates,
-  apiDispatchCertificate
+  apiDispatchCertificate,
+  apiGetAdminAnnouncement,
+  apiSaveAdminAnnouncement
 } from '../services/api';
 
 /**
@@ -164,6 +166,45 @@ export function AdminDashboard({
   const [liveStats, setLiveStats] = useState(null);
 
   const [isLoadingDb, setIsLoadingDb] = useState(false);
+
+  // Home Page Popup Announcement States (PHQ Admin)
+  const [siteAnnouncement, setSiteAnnouncement] = useState({
+    isActive: false,
+    severity: "info",
+    titleHi: "महत्वपूर्ण सूचना",
+    titleEn: "Important Notice",
+    messageHi: "",
+    messageEn: "",
+    ctaLabelHi: "",
+    ctaLabelEn: "",
+    ctaPage: ""
+  });
+  const [isSavingAnnouncement, setIsSavingAnnouncement] = useState(false);
+  const [announcementFeedback, setAnnouncementFeedback] = useState(null);
+
+  useEffect(() => {
+    if (isOpen && adminTab === "home_notice" && !isDistrictRole) {
+      apiGetAdminAnnouncement().then((res) => {
+        if (res?.success && res.announcement) {
+          setSiteAnnouncement((prev) => ({ ...prev, ...res.announcement }));
+        }
+      });
+    }
+  }, [isOpen, adminTab, isDistrictRole]);
+
+  const handleSaveAnnouncement = async (e) => {
+    if (e) e.preventDefault();
+    setIsSavingAnnouncement(true);
+    setAnnouncementFeedback(null);
+    const res = await apiSaveAdminAnnouncement(siteAnnouncement);
+    setIsSavingAnnouncement(false);
+    if (res?.success) {
+      if (res.announcement) setSiteAnnouncement((prev) => ({ ...prev, ...res.announcement }));
+      setAnnouncementFeedback({ type: "success", text: res.message || "सूचना सफलतापूर्वक सेव व प्रकाशित हो गई!" });
+    } else {
+      setAnnouncementFeedback({ type: "error", text: res?.error || "सूचना सेव करने में त्रुटि हुई।" });
+    }
+  };
 
 
 
@@ -1670,6 +1711,28 @@ export function AdminDashboard({
                 <Send size={15} color={adminTab === "broadcast" ? "#059669" : "#64748b"} />
                 <span>{isHindi ? 'संदेश प्रसारण' : 'Broadcast Center'}</span>
               </button>
+
+              {/* Point 6: Home Page Dynamic Popup Notice Manager */}
+              <button
+                onClick={() => setAdminTab("home_notice")}
+                style={{
+                  padding: '12px 16px',
+                  fontSize: '0.85rem',
+                  fontWeight: adminTab === "home_notice" ? 800 : 600,
+                  background: 'transparent',
+                  border: 'none',
+                  borderBottom: adminTab === "home_notice" ? '3px solid #dc2626' : '3px solid transparent',
+                  color: adminTab === "home_notice" ? '#b91c1c' : '#475569',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  whiteSpace: 'nowrap'
+                }}
+              >
+                <Bell size={15} color={adminTab === "home_notice" ? "#dc2626" : "#64748b"} />
+                <span>{isHindi ? 'होम पॉपअप सूचना' : 'Home Popup Notice'}</span>
+              </button>
             </>
           ) : (
             <>
@@ -1735,6 +1798,28 @@ export function AdminDashboard({
               >
                 <Send size={15} color={adminTab === "broadcast" ? "#059669" : "#64748b"} />
                 <span>{isHindi ? 'संदेश प्रसारण' : 'Broadcast Center'}</span>
+              </button>
+
+              {/* Point 6: Home Page Dynamic Popup Notice Manager */}
+              <button
+                onClick={() => setAdminTab("home_notice")}
+                style={{
+                  padding: '12px 16px',
+                  fontSize: '0.85rem',
+                  fontWeight: adminTab === "home_notice" ? 800 : 600,
+                  background: 'transparent',
+                  border: 'none',
+                  borderBottom: adminTab === "home_notice" ? '3px solid #dc2626' : '3px solid transparent',
+                  color: adminTab === "home_notice" ? '#b91c1c' : '#475569',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  whiteSpace: 'nowrap'
+                }}
+              >
+                <Bell size={15} color={adminTab === "home_notice" ? "#dc2626" : "#64748b"} />
+                <span>{isHindi ? 'होम पॉपअप सूचना' : 'Home Popup Notice'}</span>
               </button>
             </>
           )}
@@ -3761,6 +3846,210 @@ export function AdminDashboard({
       {/* TAB 4: VOLUNTEER & GATE ROSTER MANAGEMENT (PHQ Admin Exclusive) */}
       {!isDistrictRole && adminTab === "volunteers" && (
         <VolunteerRosterManager />
+      )}
+
+      {/* TAB: HOME PAGE POPUP ANNOUNCEMENT MANAGER (PHQ Admin Exclusive) */}
+      {!isDistrictRole && adminTab === "home_notice" && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+          <div className="gov-card" style={{ padding: '22px', background: '#ffffff', borderRadius: '8px', border: '1.5px solid #e2e8f0' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '16px', borderBottom: '1px solid #e2e8f0', paddingBottom: '12px' }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '1.08rem', fontWeight: 900, color: 'var(--police-navy-950)', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <Bell size={18} color="#dc2626" />
+                  <span>{isHindi ? 'होम पेज लाइव पॉपअप सूचना प्रबंधन' : 'Home Page Live Popup Notice Manager'}</span>
+                </h3>
+                <p style={{ margin: '4px 0 0', fontSize: '0.82rem', color: '#475569' }}>
+                  {isHindi
+                    ? 'यहाँ से कोई भी नई सूचना या निर्देश सेट करें — बिना कोड बदले वेबसाइट के होम पेज पर तुरंत पॉपअप दिखेगा।'
+                    : 'Publish or update any notice from here — it appears immediately as a popup on the home page without code changes.'}
+                </p>
+              </div>
+              <label style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '8px',
+                padding: '8px 14px',
+                borderRadius: '8px',
+                background: siteAnnouncement.isActive ? '#dcfce7' : '#f1f5f9',
+                border: siteAnnouncement.isActive ? '1.5px solid #16a34a' : '1.5px solid #cbd5e1',
+                cursor: 'pointer',
+                fontWeight: 800,
+                fontSize: '0.85rem',
+                color: siteAnnouncement.isActive ? '#15803d' : '#475569'
+              }}>
+                <input
+                  type="checkbox"
+                  checked={Boolean(siteAnnouncement.isActive)}
+                  onChange={(e) => setSiteAnnouncement((prev) => ({ ...prev, isActive: e.target.checked }))}
+                  style={{ width: '16px', height: '16px' }}
+                />
+                <span>{siteAnnouncement.isActive ? (isHindi ? 'पॉपअप चालू है (ACTIVE)' : 'Popup ACTIVE') : (isHindi ? 'पॉपअप बंद है (OFF)' : 'Popup OFF')}</span>
+              </label>
+            </div>
+
+            {announcementFeedback && (
+              <div style={{
+                marginBottom: '14px',
+                padding: '10px 14px',
+                borderRadius: '6px',
+                background: announcementFeedback.type === 'success' ? '#dcfce7' : '#fef2f2',
+                border: announcementFeedback.type === 'success' ? '1px solid #86efac' : '1px solid #fecaca',
+                color: announcementFeedback.type === 'success' ? '#166534' : '#b91c1c',
+                fontSize: '0.85rem',
+                fontWeight: 700
+              }}>
+                {announcementFeedback.text}
+              </div>
+            )}
+
+            <form onSubmit={handleSaveAnnouncement} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 800, color: '#334155', marginBottom: '5px' }}>
+                    {isHindi ? 'सूचना श्रेणी (Priority Style):' : 'Notice Severity:'}
+                  </label>
+                  <select
+                    value={siteAnnouncement.severity}
+                    onChange={(e) => setSiteAnnouncement((prev) => ({ ...prev, severity: e.target.value }))}
+                    style={{ width: '100%', padding: '9px 12px', borderRadius: '6px', border: '1.5px solid #cbd5e1', fontSize: '0.88rem' }}
+                  >
+                    <option value="info">{isHindi ? 'सामान्य सूचना (Blue Info)' : 'Info (Blue)'}</option>
+                    <option value="warning">{isHindi ? 'महत्वपूर्ण चेतावनी (Amber Warning)' : 'Warning (Amber)'}</option>
+                    <option value="urgent">{isHindi ? 'अत्यावश्यक अलर्ट (Red Urgent)' : 'Urgent Alert (Red)'}</option>
+                    <option value="success">{isHindi ? 'विशेष अपडेट / बधाई (Green)' : 'Success / Update (Green)'}</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 800, color: '#334155', marginBottom: '5px' }}>
+                    {isHindi ? 'पॉपअप बटन लिंक (वैकल्पिक):' : 'Optional Action Button Link:'}
+                  </label>
+                  <select
+                    value={siteAnnouncement.ctaPage}
+                    onChange={(e) => setSiteAnnouncement((prev) => ({ ...prev, ctaPage: e.target.value }))}
+                    style={{ width: '100%', padding: '9px 12px', borderRadius: '6px', border: '1.5px solid #cbd5e1', fontSize: '0.88rem' }}
+                  >
+                    <option value="">{isHindi ? 'कोई अतिरिक्त बटन नहीं' : 'No extra button'}</option>
+                    <option value="register">{isHindi ? 'पंजीकरण पेज (/register)' : 'Registration Page'}</option>
+                    <option value="find-pass">{isHindi ? 'ई-पास डाउनलोड (/find-pass)' : 'Find / Download E-Pass'}</option>
+                    <option value="tracker">{isHindi ? 'लाइव ट्रैकर (/tracker)' : 'Live Tracker'}</option>
+                    <option value="certificates">{isHindi ? 'प्रमाण पत्र हब (/certificates)' : 'Certificate Hub'}</option>
+                  </select>
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '12px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 800, color: '#334155', marginBottom: '5px' }}>
+                    {isHindi ? 'शीर्षक (हिंदी):' : 'Title (Hindi):'}
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={200}
+                    value={siteAnnouncement.titleHi}
+                    onChange={(e) => setSiteAnnouncement((prev) => ({ ...prev, titleHi: e.target.value }))}
+                    placeholder="उदा. महत्वपूर्ण सूचना: किट वितरण समय"
+                    style={{ width: '100%', padding: '9px 12px', borderRadius: '6px', border: '1.5px solid #cbd5e1', fontSize: '0.88rem', boxSizing: 'border-box' }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 800, color: '#334155', marginBottom: '5px' }}>
+                    {isHindi ? 'शीर्षक (English):' : 'Title (English):'}
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={200}
+                    value={siteAnnouncement.titleEn}
+                    onChange={(e) => setSiteAnnouncement((prev) => ({ ...prev, titleEn: e.target.value }))}
+                    placeholder="e.g. Important Notice: Expo Kit Timings"
+                    style={{ width: '100%', padding: '9px 12px', borderRadius: '6px', border: '1.5px solid #cbd5e1', fontSize: '0.88rem', boxSizing: 'border-box' }}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '12px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 800, color: '#334155', marginBottom: '5px' }}>
+                    {isHindi ? 'मुख्य संदेश (हिंदी):' : 'Message (Hindi):'}
+                  </label>
+                  <textarea
+                    rows={4}
+                    maxLength={3000}
+                    value={siteAnnouncement.messageHi}
+                    onChange={(e) => setSiteAnnouncement((prev) => ({ ...prev, messageHi: e.target.value }))}
+                    placeholder="यहाँ अपना मुख्य संदेश लिखें जो होम पेज पॉपअप में दिखेगा..."
+                    style={{ width: '100%', padding: '10px 12px', borderRadius: '6px', border: '1.5px solid #cbd5e1', fontSize: '0.88rem', boxSizing: 'border-box', resize: 'vertical' }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 800, color: '#334155', marginBottom: '5px' }}>
+                    {isHindi ? 'मुख्य संदेश (English):' : 'Message (English):'}
+                  </label>
+                  <textarea
+                    rows={4}
+                    maxLength={3000}
+                    value={siteAnnouncement.messageEn}
+                    onChange={(e) => setSiteAnnouncement((prev) => ({ ...prev, messageEn: e.target.value }))}
+                    placeholder="Enter the English announcement shown in the home page popup..."
+                    style={{ width: '100%', padding: '10px 12px', borderRadius: '6px', border: '1.5px solid #cbd5e1', fontSize: '0.88rem', boxSizing: 'border-box', resize: 'vertical' }}
+                  />
+                </div>
+              </div>
+
+              {siteAnnouncement.ctaPage && (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px' }}>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 800, color: '#334155', marginBottom: '5px' }}>
+                      {isHindi ? 'बटन टेक्स्ट (हिंदी):' : 'Button Label (Hindi):'}
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={80}
+                      value={siteAnnouncement.ctaLabelHi}
+                      onChange={(e) => setSiteAnnouncement((prev) => ({ ...prev, ctaLabelHi: e.target.value }))}
+                      placeholder="उदा. अभी देखें"
+                      style={{ width: '100%', padding: '9px 12px', borderRadius: '6px', border: '1.5px solid #cbd5e1', fontSize: '0.88rem', boxSizing: 'border-box' }}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 800, color: '#334155', marginBottom: '5px' }}>
+                      {isHindi ? 'बटन टेक्स्ट (English):' : 'Button Label (English):'}
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={80}
+                      value={siteAnnouncement.ctaLabelEn}
+                      onChange={(e) => setSiteAnnouncement((prev) => ({ ...prev, ctaLabelEn: e.target.value }))}
+                      placeholder="e.g. View Now"
+                      style={{ width: '100%', padding: '9px 12px', borderRadius: '6px', border: '1.5px solid #cbd5e1', fontSize: '0.88rem', boxSizing: 'border-box' }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '4px' }}>
+                <button
+                  type="submit"
+                  disabled={isSavingAnnouncement}
+                  style={{
+                    background: 'var(--police-navy-900)',
+                    color: '#ffffff',
+                    border: 'none',
+                    padding: '10px 22px',
+                    borderRadius: '6px',
+                    fontWeight: 800,
+                    fontSize: '0.88rem',
+                    cursor: isSavingAnnouncement ? 'wait' : 'pointer'
+                  }}
+                >
+                  {isSavingAnnouncement
+                    ? (isHindi ? 'सेव हो रहा है...' : 'Saving...')
+                    : (isHindi ? 'सूचना सेव व पब्लिश करें' : 'Save & Publish Notice')}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
 
       {/* TAB: CERTIFICATE MANAGEMENT (Unified for District SP & PHQ Command) */}

@@ -15,6 +15,10 @@ import {
   verifyPassword,
   verifyPasswordAsync,
   hashPassword,
+  isValidUsername,
+  isValidStrongPassword,
+  hashOtpCode,
+  verifyOtpCodeHash,
   getLoginPublicKeyPem,
   decryptLoginPassword,
   createPasswordResetToken,
@@ -642,7 +646,7 @@ export async function handleApiRequest(req, res) {
       await db.execute({
         sql: `REPLACE INTO otp_codes (mobile, code, expires_at, attempts, sent_at)
               VALUES (?, ?, ?, 0, ?)`,
-        args: [fpOtpKey, otpCode, expiresAt, sentAt]
+        args: [fpOtpKey, hashOtpCode(fpOtpKey, otpCode), expiresAt, sentAt]
       });
 
       const resetToken = createPasswordResetToken({
@@ -733,9 +737,7 @@ export async function handleApiRequest(req, res) {
         return error("अत्यधिक गलत OTP प्रयास। कृपया नया OTP मंगाएं।", 429);
       }
 
-      const savedBuf = Buffer.from(String(savedCode || ""), "utf8");
-      const enteredBuf = Buffer.from(enteredOtp, "utf8");
-      if (savedBuf.length !== enteredBuf.length || !crypto.timingSafeEqual(savedBuf, enteredBuf)) {
+      if (!verifyOtpCodeHash(fpOtpKey, enteredOtp, savedCode)) {
         await db.execute({ sql: "UPDATE otp_codes SET attempts = attempts + 1 WHERE mobile = ?", args: [fpOtpKey] });
         return error("अमान्य OTP कोड! कृपया सही 6-अंकीय OTP दर्ज करें।", 400);
       }
@@ -817,8 +819,129 @@ export async function handleApiRequest(req, res) {
     }
 
     
+    // 1a. Public Site Announcement & Registration Cutoff Status
+    const REGISTRATION_DEADLINE_ISO = "2027-01-24T07:00:00+05:30";
+    const isRegistrationClosedNow = () => Date.now() >= Date.parse(REGISTRATION_DEADLINE_ISO);
+
+    const mapAnnouncementRow = (row) => {
+      if (!row) {
+        return {
+          isActive: false,
+          severity: "info",
+          titleHi: "",
+          titleEn: "",
+          messageHi: "",
+          messageEn: "",
+          ctaLabelHi: "",
+          ctaLabelEn: "",
+          ctaPage: "",
+          updatedAt: null
+        };
+      }
+      return {
+        isActive: Number(row.is_active) === 1,
+        severity: row.severity || "info",
+        titleHi: row.title_hi || "",
+        titleEn: row.title_en || "",
+        messageHi: row.message_hi || "",
+        messageEn: row.message_en || "",
+        ctaLabelHi: row.cta_label_hi || "",
+        ctaLabelEn: row.cta_label_en || "",
+        ctaPage: row.cta_page || "",
+        updatedBy: row.updated_by || "phq_admin",
+        updatedAt: row.updated_at || null
+      };
+    };
+
+    if (pathname === "/public/announcement" && method === "GET") {
+      let row = null;
+      try {
+        const resAnn = await db.execute("SELECT * FROM m_site_announcements WHERE id = 1 LIMIT 1;");
+        row = resAnn.rows[0] || null;
+      } catch (e) {}
+      return json({
+        success: true,
+        announcement: mapAnnouncementRow(row),
+        registrationClosed: isRegistrationClosedNow(),
+        registrationDeadlineIso: REGISTRATION_DEADLINE_ISO
+      });
+    }
+
+    if (pathname === "/admin/announcement" && method === "GET") {
+      const adminUser = extractAdminUser(req, parsedUrl);
+      if (!adminUser) {
+        return error("अनधिकृत पहुंच (401 Unauthorized)।", 401);
+      }
+      if (adminUser.role !== "PHQ" && adminUser.role !== "SUPER_ADMIN") {
+        return error("अनधिकृत पहुंच (403 Forbidden)।", 403);
+      }
+      const resAnn = await db.execute("SELECT * FROM m_site_announcements WHERE id = 1 LIMIT 1;");
+      return json({
+        success: true,
+        announcement: mapAnnouncementRow(resAnn.rows[0] || null)
+      });
+    }
+
+    if (pathname === "/admin/announcement" && method === "POST") {
+      const adminUser = extractAdminUser(req, parsedUrl);
+      if (!adminUser) {
+        return error("अनधिकृत पहुंच (401 Unauthorized)।", 401);
+      }
+      if (adminUser.role !== "PHQ" && adminUser.role !== "SUPER_ADMIN") {
+        return error("अनधिकृत पहुंच (403 Forbidden)। केवल PHQ एडमिन होम पेज सूचना अपडेट कर सकते हैं।", 403);
+      }
+      const body = await parseJsonBody(req);
+      const isActive = body.isActive ? 1 : 0;
+      const allowedSeverities = new Set(["info", "warning", "urgent", "success"]);
+      const severity = allowedSeverities.has(String(body.severity || "").toLowerCase())
+        ? String(body.severity).toLowerCase()
+        : "info";
+      const titleHi = String(body.titleHi || "").trim().slice(0, 200);
+      const titleEn = String(body.titleEn || "").trim().slice(0, 200);
+      const messageHi = String(body.messageHi || "").trim().slice(0, 3000);
+      const messageEn = String(body.messageEn || "").trim().slice(0, 3000);
+      const ctaLabelHi = String(body.ctaLabelHi || "").trim().slice(0, 80);
+      const ctaLabelEn = String(body.ctaLabelEn || "").trim().slice(0, 80);
+      const allowedPages = new Set(["", "register", "find-pass", "tracker", "certificates", "pledge-safety"]);
+      const ctaPage = allowedPages.has(String(body.ctaPage || "").trim()) ? String(body.ctaPage || "").trim() : "";
+
+      if (isActive && !messageHi && !messageEn) {
+        return error("पॉपअप सक्रिय करने के लिए कृपया सूचना संदेश (हिंदी या अंग्रेज़ी) दर्ज करें।", 400);
+      }
+
+      const nowIst = getIstMysqlDatetime();
+      await db.execute({
+        sql: `INSERT INTO m_site_announcements
+                (id, is_active, severity, title_hi, title_en, message_hi, message_en, cta_label_hi, cta_label_en, cta_page, updated_by, updated_at)
+              VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ON DUPLICATE KEY UPDATE
+                is_active = VALUES(is_active),
+                severity = VALUES(severity),
+                title_hi = VALUES(title_hi),
+                title_en = VALUES(title_en),
+                message_hi = VALUES(message_hi),
+                message_en = VALUES(message_en),
+                cta_label_hi = VALUES(cta_label_hi),
+                cta_label_en = VALUES(cta_label_en),
+                cta_page = VALUES(cta_page),
+                updated_by = VALUES(updated_by),
+                updated_at = VALUES(updated_at);`,
+        args: [isActive, severity, titleHi, titleEn, messageHi, messageEn, ctaLabelHi, ctaLabelEn, ctaPage, adminUser.username || "phq_admin", nowIst]
+      });
+
+      const updatedRes = await db.execute("SELECT * FROM m_site_announcements WHERE id = 1 LIMIT 1;");
+      return json({
+        success: true,
+        message: isActive ? "होम पेज पॉपअप सूचना सफलतापूर्वक प्रकाशित हो गई है!" : "होम पेज पॉपअप सूचना बंद कर दी गई है।",
+        announcement: mapAnnouncementRow(updatedRes.rows[0] || null)
+      });
+    }
+
     // 1b. Mobile Security OTP Dispatch (SMS / Verification)
     if (pathname === "/otp/send" && method === "POST") {
+      if (isRegistrationClosedNow()) {
+        return error("पंजीकरण समय-सीमा (24 जनवरी 2027, प्रातः 07:00 बजे) समाप्त हो चुकी है। अब नए पंजीकरण बंद हैं।", 403);
+      }
       if (otpRequestLimiter.isRateLimited(clientIp)) {
         return error("अत्यधिक OTP अनुरोध। कृपया 1 मिनट बाद पुनः प्रयास करें (Rate limit exceeded)।", 429);
       }
@@ -870,7 +993,7 @@ export async function handleApiRequest(req, res) {
           sql: `INSERT INTO otp_codes (mobile, code, expires_at, attempts, sent_at)
                 VALUES (?, ?, ?, 0, ?)
                 ON CONFLICT(mobile) DO UPDATE SET code = excluded.code, expires_at = excluded.expires_at, attempts = 0, sent_at = excluded.sent_at;`,
-          args: [mobile, result.code, Date.now() + 5 * 60 * 1000, Date.now()]
+          args: [mobile, hashOtpCode(mobile, result.code), Date.now() + 5 * 60 * 1000, Date.now()]
         });
       } catch (e) {}
 
@@ -918,7 +1041,7 @@ export async function handleApiRequest(req, res) {
             } else if (Number(r.attempts) >= 3) {
               await db.execute({ sql: "DELETE FROM otp_codes WHERE mobile = ?", args: [mobile] });
               return error("3 बार गलत प्रयास किए गए। कृपया नया OTP प्राप्त करें।", 400);
-            } else if (String(r.code).trim() !== String(otp).trim()) {
+            } else if (!verifyOtpCodeHash(mobile, otp, r.code)) {
               await db.execute({ sql: "UPDATE otp_codes SET attempts = attempts + 1 WHERE mobile = ?", args: [mobile] });
               return error(`अमान्य OTP कोड! शेष प्रयास: ${2 - Number(r.attempts)}`, 400);
             } else {
@@ -1230,7 +1353,7 @@ export async function handleApiRequest(req, res) {
           sql: `INSERT INTO otp_codes (mobile, code, expires_at, attempts, sent_at)
                 VALUES (?, ?, ?, 0, ?)
                 ON CONFLICT(mobile) DO UPDATE SET code = excluded.code, expires_at = excluded.expires_at, attempts = 0, sent_at = excluded.sent_at;`,
-          args: [r.mobile, result.code, Date.now() + 5 * 60 * 1000, Date.now()]
+          args: [r.mobile, hashOtpCode(r.mobile, result.code), Date.now() + 5 * 60 * 1000, Date.now()]
         });
       } catch (e) {}
 
@@ -1358,7 +1481,7 @@ export async function handleApiRequest(req, res) {
             } else if (Number(row.attempts) >= 3) {
               await db.execute({ sql: "DELETE FROM otp_codes WHERE mobile = ?", args: [r.mobile] });
               return error("3 बार गलत प्रयास किए गए। कृपया नया OTP प्राप्त करें।", 400);
-            } else if (String(row.code).trim() !== String(otp).trim()) {
+            } else if (!verifyOtpCodeHash(r.mobile, otp, row.code)) {
               await db.execute({ sql: "UPDATE otp_codes SET attempts = attempts + 1 WHERE mobile = ?", args: [r.mobile] });
               return error(`अमान्य OTP कोड! शेष प्रयास: ${2 - Number(row.attempts)}`, 400);
             } else {
@@ -1406,6 +1529,9 @@ export async function handleApiRequest(req, res) {
 
     // 2. Individual Runner Registration
     if (pathname === "/register" && method === "POST") {
+      if (isRegistrationClosedNow()) {
+        return error("पंजीकरण समय-सीमा (24 जनवरी 2027, प्रातः 07:00 बजे) समाप्त हो चुकी है। अब नए पंजीकरण बंद हैं।", 403);
+      }
       if (registrationLimiter.isRateLimited(clientIp)) {
         return error("अत्यधिक प्रयास। कृपया 1 मिनट बाद पुनः प्रयास करें (Rate limit exceeded).", 429);
       }
@@ -2145,6 +2271,11 @@ export async function handleApiRequest(req, res) {
       }
 
       const body = await parseJsonBody(req);
+      const captchaCheck = verifySvgCaptcha(body.captchaToken, body.captchaText);
+      if (!captchaCheck.valid) {
+        return json({ success: false, captchaError: true, error: captchaCheck.error }, 400);
+      }
+
       const rawUsername = (body.username || "").trim().toLowerCase();
       let password = "";
       if (body.encryptedPassword) {
@@ -2346,6 +2477,11 @@ export async function handleApiRequest(req, res) {
     // 7c. Dedicated Expo Counter & Gate Volunteer Login (Supports Individual PHQ-issued Credentials + Station Fallback)
     if (pathname === "/expo/login" && method === "POST") {
       const body = await parseJsonBody(req);
+      const captchaCheck = verifySvgCaptcha(body.captchaToken, body.captchaText);
+      if (!captchaCheck.valid) {
+        return json({ success: false, captchaError: true, error: captchaCheck.error }, 400);
+      }
+
       const loginIdentifier = (body.username || body.loginId || body.mobile || body.operatorName || "").trim();
       let inputPasscode = "";
       if (body.encryptedPassword || body.encryptedPasscode) {
@@ -2597,8 +2733,11 @@ export async function handleApiRequest(req, res) {
       if (!fullName) {
         return error("वॉलंटियर / अधिकारी का पूरा नाम आवश्यक है।", 400);
       }
-      if (!password || password.length < 3) {
-        return error("कृपया कम से कम 3 अक्षरों का सुरक्षा पासवर्ड दर्ज करें।", 400);
+      if (mobile && !/^[6-9]\d{9}$/.test(mobile)) {
+        return error("कृपया वैध 10-अंकीय भारतीय मोबाइल नंबर दर्ज करें (6-9 से शुरू)।", 400);
+      }
+      if (!isValidStrongPassword(password)) {
+        return error("पासवर्ड मानक के अनुसार 8–64 अक्षरों का होना चाहिए जिसमें कम से कम 1 बड़ा अक्षर (A-Z), 1 छोटा अक्षर (a-z), 1 अंक (0-9) और 1 विशेष चिह्न (@#$% आदि) हो तथा कोई स्पेस न हो।", 400);
       }
 
       // Generate username if not provided
@@ -2607,6 +2746,10 @@ export async function handleApiRequest(req, res) {
         const rand = Math.floor(100 + Math.random() * 900);
         const prefix = isDistrict ? `sp_${districtId.slice(0, 4)}` : 'vol';
         username = `${prefix}_${cleanName || 'staff'}_${rand}`;
+      }
+
+      if (!isValidUsername(username)) {
+        return error("अमान्य यूजरनेम! यूजरनेम 3–32 अक्षरों का होना चाहिए (केवल छोटे अंग्रेज़ी अक्षर a-z, अंक 0-9, '_', '-', '.' अनुमत हैं और शुरुआत/अंत अक्षर या अंक से होना चाहिए)।", 400);
       }
 
       // Check for collision
@@ -2693,14 +2836,18 @@ export async function handleApiRequest(req, res) {
       const newCounterId = body.counterId !== undefined ? body.counterId : curr.counter_id;
       const newCounterName = body.counterName !== undefined ? body.counterName : curr.counter_name;
       const newDesignation = body.designation !== undefined ? body.designation : curr.designation;
-      const newMobile = body.mobile !== undefined ? body.mobile : curr.mobile;
+      const hasSuppliedMobile = body.mobile !== undefined;
+      const newMobile = hasSuppliedMobile ? String(body.mobile || "").trim() : curr.mobile;
+      if (hasSuppliedMobile && newMobile && !/^[6-9]\d{9}$/.test(newMobile)) {
+        return error("कृपया वैध 10-अंकीय भारतीय मोबाइल नंबर दर्ज करें (6-9 से शुरू)।", 400);
+      }
       const newRole = newCounterId?.startsWith('gate_') ? 'GATE_MARSHAL' : (body.role || curr.role);
 
       let newPassHash = curr.password_hash;
       if (body.password && body.password.trim()) {
         const password = body.password.trim();
-        if (password.length < 3) {
-          return error("कृपया कम से कम 3 अक्षरों का सुरक्षा पासवर्ड दर्ज करें।", 400);
+        if (!isValidStrongPassword(password)) {
+          return error("पासवर्ड मानक के अनुसार 8–64 अक्षरों का होना चाहिए जिसमें कम से कम 1 बड़ा अक्षर (A-Z), 1 छोटा अक्षर (a-z), 1 अंक (0-9) और 1 विशेष चिह्न (@#$% आदि) हो तथा कोई स्पेस न हो।", 400);
         }
         newPassHash = hashPassword(password);
       }
@@ -2881,14 +3028,14 @@ export async function handleApiRequest(req, res) {
         await db.execute({
           sql: `REPLACE INTO otp_codes (mobile, code, expires_at, attempts, sent_at)
                 VALUES (?, ?, ?, 0, ?)`,
-          args: [primaryOtpKey, code, expiresAt, sentAt]
+          args: [primaryOtpKey, hashOtpCode(primaryOtpKey, code), expiresAt, sentAt]
         });
       } catch (otpDbErr) {
         if (otpDbErr.errno === 1406 || otpDbErr.code === "ER_DATA_TOO_LONG") {
           await db.execute({
             sql: `REPLACE INTO otp_codes (mobile, code, expires_at, attempts, sent_at)
                   VALUES (?, ?, ?, 0, ?)`,
-            args: [compactOtpKey, code, expiresAt, sentAt]
+            args: [compactOtpKey, hashOtpCode(compactOtpKey, code), expiresAt, sentAt]
           });
         } else {
           throw otpDbErr;
@@ -2961,7 +3108,7 @@ export async function handleApiRequest(req, res) {
         return error("अत्यधिक विफल प्रयास (5+)। सुरक्षा कारणों से यह OTP रद्द कर दिया गया है। कृपया नया OTP भेजें अथवा मूल पहचान पत्र का उपयोग करें।", 429);
       }
 
-      if (savedCode !== code) {
+      if (!verifyOtpCodeHash(activeOtpKey, code, savedCode)) {
         await db.execute({ sql: "UPDATE otp_codes SET attempts = attempts + 1 WHERE mobile = ?", args: [activeOtpKey] });
         return error("अमान्य OTP कोड! कृपया धावक के मोबाइल पर आया सही 6-अंकीय कोड दर्ज करें।", 400);
       }

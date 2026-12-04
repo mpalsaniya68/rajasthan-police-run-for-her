@@ -16,13 +16,35 @@ const APP_SECRET = getAppSecret();
 /**
  * 1. Zod Validation Schemas
  */
+export const USERNAME_REGEX = /^[a-z0-9][a-z0-9_.-]{1,30}[a-z0-9]$/;
+export const STRONG_PASSWORD_REGEX = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9\s])\S{8,64}$/;
+export const STRICT_EMAIL_REGEX = /^[a-zA-Z0-9](?:[a-zA-Z0-9._%+-]{0,62}[a-zA-Z0-9])?@(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,24}$/;
+
+export function isValidUsername(username) {
+  if (typeof username !== "string") return false;
+  const normalized = username.trim().toLowerCase();
+  return !normalized.includes("..") && USERNAME_REGEX.test(normalized);
+}
+
+export function isValidStrongPassword(password) {
+  if (typeof password !== "string") return false;
+  return STRONG_PASSWORD_REGEX.test(password);
+}
+
+export function isValidEmail(email) {
+  if (typeof email !== "string") return false;
+  const trimmed = email.trim();
+  if (!trimmed || trimmed.length > 254 || trimmed.includes("..")) return false;
+  return STRICT_EMAIL_REGEX.test(trimmed);
+}
+
 export const registrationSchema = z.object({
   fullName: z.string().min(2, "नाम कम से कम 2 अक्षर का होना चाहिए").max(100).trim(),
   gender: z.string().transform(v => v.toLowerCase()).pipe(z.enum(["female", "male", "other"])),
   dob: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "अमान्य जन्म तिथि प्रारूप (YYYY-MM-DD)"),
   mobile: z.string().regex(/^[6-9]\d{9}$/, "वैध 10-अंकीय भारतीय मोबाइल नंबर दर्ज करें (6, 7, 8 या 9 से शुरू होना आवश्यक है)"),
   email: z.string().trim().optional().default("").refine(
-    v => !v || (v.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)),
+    v => !v || isValidEmail(v),
     { message: "वैध ईमेल पता दर्ज करें (उदा. runner@example.com)" }
   ),
   emergencyContact: z.string().regex(/^[6-9]\d{9}$/, "वैध 10-अंकीय आपातकालीन मोबाइल नंबर दर्ज करें"),
@@ -131,6 +153,30 @@ export function hashIdNumber(idType, idNumber) {
   }
   const clean = idNumber.replace(/\s+/g, "").toUpperCase();
   return crypto.createHmac("sha256", APP_SECRET).update(`${idType || "ID"}:${clean}`).digest("hex");
+}
+
+/**
+ * Hash an OTP code with HMAC-SHA256 (64-char hex) before persisting in t_otp_codes
+ */
+export function hashOtpCode(key, otp) {
+  return crypto
+    .createHmac("sha256", getAppSecret())
+    .update(`${String(key || "").trim()}:${String(otp || "").trim()}`)
+    .digest("hex");
+}
+
+/**
+ * Constant-time verification supporting both 64-char HMAC-SHA256 hashes and legacy plaintext codes
+ */
+export function verifyOtpCodeHash(key, enteredOtp, storedCode) {
+  const cleanEntered = String(enteredOtp || "").trim();
+  const cleanStored = String(storedCode || "").trim();
+  if (!cleanEntered || !cleanStored) return false;
+
+  const candidate = cleanStored.length === 64 ? hashOtpCode(key, cleanEntered) : cleanEntered;
+  const candidateBuf = Buffer.from(candidate, "utf8");
+  const storedBuf = Buffer.from(cleanStored, "utf8");
+  return candidateBuf.length === storedBuf.length && crypto.timingSafeEqual(candidateBuf, storedBuf);
 }
 
 /**

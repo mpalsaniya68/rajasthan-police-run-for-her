@@ -22,20 +22,34 @@ export async function dispatchGatewaySms({ mobile, message, templateId = "" }) {
 
   const gatewayUrl = (process.env.SMS_GATEWAY_URL || "").trim();
   const provider = (process.env.SMS_PROVIDER || "").toLowerCase().trim();
-  const isRajSms = provider === "rajsms" || gatewayUrl.toLowerCase().includes("rajsms");
+  const isSewadwaar = provider === "sewadwaar" || gatewayUrl.toLowerCase().includes("sendsms_sewadwaar") || gatewayUrl.toLowerCase().includes("sewadwaar");
+  const isRajSms = !isSewadwaar && (provider === "rajsms" || gatewayUrl.toLowerCase().includes("rajsms"));
 
   const apiKey = (process.env.SMS_API_KEY || "").trim();
   const username = (process.env.SMS_USERNAME || apiKey || "").trim();
   const password = (process.env.SMS_PASSWORD || apiKey || "").trim();
   const senderId = (process.env.SMS_SENDER_ID || SMS_SENDER_ID || "RAJPOL").trim();
-  const dltTemplateId = (process.env.SMS_DLT_TEMPLATE_ID || templateId || "").trim();
+  const dltTemplateId = (templateId || process.env.SMS_DLT_TEMPLATE_ID || "").trim();
   const dltEntityId = (process.env.SMS_DLT_ENTITY_ID || "").trim();
 
   // If live credentials provided, attempt real HTTP dispatch
   if (isLiveSmsConfigured()) {
     try {
       let res;
-      if (isRajSms) {
+      if (isSewadwaar) {
+        // 🏛️ Rajasthan Police Sewadwaar SMS API (JSON POST: mobile, message, templateid)
+        res = await fetch(gatewayUrl, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            mobile: cleanMobile,
+            message,
+            templateid: dltTemplateId
+          })
+        });
+      } else if (isRajSms) {
         // 🏛️ Official RajSMS Gateway (DOIT&C Government of Rajasthan)
         // Standard RajSMS postpush.do endpoint accepts form-urlencoded / query parameters
         const formParams = new URLSearchParams();
@@ -98,7 +112,7 @@ export async function dispatchGatewaySms({ mobile, message, templateId = "" }) {
       let parsed = textResp;
       try { parsed = JSON.parse(textResp); } catch { }
 
-      console.log(`[SMS Gateway (${isRajSms ? 'RajSMS' : 'Live'})]: Sent to +91-${cleanMobile} | Status: ${res.status}`);
+      console.log(`[SMS Gateway (${isSewadwaar ? 'Sewadwaar' : (isRajSms ? 'RajSMS' : 'Live')})]: Sent to +91-${cleanMobile} | Status: ${res.status}`);
       return {
         success: res.ok,
         simulated: false,
@@ -285,11 +299,14 @@ export async function sendAdminOtpNotification({ mobile, otp, username, role }) 
  */
 export function isLiveSmsConfigured() {
   const gatewayUrl = (process.env.SMS_GATEWAY_URL || "").trim();
+  const provider = (process.env.SMS_PROVIDER || "").toLowerCase().trim();
+  const isSewadwaar = provider === "sewadwaar" || gatewayUrl.toLowerCase().includes("sendsms_sewadwaar") || gatewayUrl.toLowerCase().includes("sewadwaar");
   const apiKey = (process.env.SMS_API_KEY || "").trim();
   const username = (process.env.SMS_USERNAME || "").trim();
   const password = (process.env.SMS_PASSWORD || "").trim();
 
   if (!gatewayUrl) return false;
+  if (isSewadwaar) return true;
   if (!apiKey && (!username || !password)) return false;
 
   const isPlaceholder = (val) => {

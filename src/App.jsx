@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, lazy, Suspense } from 'react';
 
 import { Shield } from 'lucide-react';
 
@@ -14,23 +14,28 @@ import { SafetyPledge } from './components/SafetyPledge';
 
 import { ScheduleExpo } from './components/ScheduleExpo';
 
-import { CertificateHub } from './components/CertificateHub';
-
 import { Footer } from './components/Footer';
-
-import { AdminDashboard } from './components/AdminDashboard';
-
-import { AdminLoginPage } from './components/AdminLoginPage';
-
-import { ExpoScannerTerminal } from './components/ExpoScannerTerminal';
 
 import { PatronDesk } from './components/PatronDesk';
 import { PrizePodiumSection } from './components/PrizePodiumSection';
 
-import { RegistrationPage } from './components/RegistrationPage';
-
 import { FAQSection } from './components/FAQSection';
 import { useLanguage } from './context/LanguageContext';
+import { apiGetPublicAnnouncement } from './services/api';
+
+const REGISTRATION_DEADLINE_MS = Date.parse('2027-01-24T07:00:00+05:30');
+
+const CertificateHub = lazy(() => import('./components/CertificateHub').then(m => ({ default: m.CertificateHub })));
+const AdminDashboard = lazy(() => import('./components/AdminDashboard').then(m => ({ default: m.AdminDashboard })));
+const AdminLoginPage = lazy(() => import('./components/AdminLoginPage').then(m => ({ default: m.AdminLoginPage })));
+const ExpoScannerTerminal = lazy(() => import('./components/ExpoScannerTerminal').then(m => ({ default: m.ExpoScannerTerminal })));
+const RegistrationPage = lazy(() => import('./components/RegistrationPage').then(m => ({ default: m.RegistrationPage })));
+
+const RouteFallback = () => (
+  <div style={{ padding: '48px 20px', textAlign: 'center', color: '#475569', fontSize: '0.92rem', fontWeight: 700 }}>
+    लोड हो रहा है... / Loading...
+  </div>
+);
 
 class ErrorBoundary extends React.Component {
   constructor(props) {
@@ -125,6 +130,33 @@ export default function App() {
   const [isAdminAuthenticated, setIsAdminAuthenticated] = useState(() => {
     return typeof sessionStorage !== 'undefined' && sessionStorage.getItem('rajpol_admin_auth') === 'true';
   });
+  const [homeAnnouncement, setHomeAnnouncement] = useState(null);
+  const [isPopupDismissed, setIsPopupDismissed] = useState(false);
+  const [isRegistrationClosed, setIsRegistrationClosed] = useState(() => Date.now() >= REGISTRATION_DEADLINE_MS);
+
+  useEffect(() => {
+    apiGetPublicAnnouncement().then((res) => {
+      if (res?.success) {
+        if (typeof res.registrationClosed === 'boolean') {
+          setIsRegistrationClosed(res.registrationClosed || Date.now() >= REGISTRATION_DEADLINE_MS);
+        }
+        const ann = res.announcement;
+        if (ann && ann.isActive && (ann.messageHi || ann.messageEn)) {
+          const dismissKey = `rajpol_notice_dismissed_${ann.updatedAt || 'v1'}`;
+          const alreadyDismissed = typeof sessionStorage !== 'undefined' && sessionStorage.getItem(dismissKey) === '1';
+          setHomeAnnouncement(ann);
+          setIsPopupDismissed(alreadyDismissed);
+        }
+      }
+    });
+  }, []);
+
+  const handleDismissHomePopup = () => {
+    if (homeAnnouncement && typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem(`rajpol_notice_dismissed_${homeAnnouncement.updatedAt || 'v1'}`, '1');
+    }
+    setIsPopupDismissed(true);
+  };
 
   const [adminUser, setAdminUser] = useState(() => {
     try {
@@ -323,6 +355,7 @@ export default function App() {
 
       <main id="main-content" tabIndex="-1" style={{ flex: 1 }}>
         <ErrorBoundary>
+          <Suspense fallback={<RouteFallback />}>
 
         {/* 0. DEDICATED FULL-PAGE ONLINE RUNNER REGISTRATION & E-PASS SEARCH */}
 
@@ -337,6 +370,8 @@ export default function App() {
               initialDistrict={selectedDistrictForRegister}
 
               initialTab={activePage === 'find-pass' ? 'find' : selectedRegTab}
+
+              isRegistrationClosed={isRegistrationClosed}
 
               onTabChange={(tab) => {
                 setSelectedRegTab(tab);
@@ -662,8 +697,151 @@ export default function App() {
 
         )}
 
-              </ErrorBoundary>
+          </Suspense>
+        </ErrorBoundary>
       </main>
+
+      {/* Dynamic Admin-Controlled Home Page Popup Announcement */}
+      {activePage === 'home' && homeAnnouncement?.isActive && !isPopupDismissed && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 9999,
+            background: 'rgba(10, 22, 46, 0.72)',
+            backdropFilter: 'blur(4px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px'
+          }}
+        >
+          {(() => {
+            const sev = homeAnnouncement.severity || 'info';
+            const themeMap = {
+              urgent: { border: '#dc2626', headerBg: 'linear-gradient(135deg, #991b1b 0%, #dc2626 100%)', badgeBg: '#fee2e2', badgeColor: '#991b1b' },
+              warning: { border: '#d97706', headerBg: 'linear-gradient(135deg, #92400e 0%, #d97706 100%)', badgeBg: '#fef3c7', badgeColor: '#92400e' },
+              success: { border: '#16a34a', headerBg: 'linear-gradient(135deg, #166534 0%, #16a34a 100%)', badgeBg: '#dcfce7', badgeColor: '#166534' },
+              info: { border: '#1d4ed8', headerBg: 'linear-gradient(135deg, #0a1c3d 0%, #1e3a8a 100%)', badgeBg: '#dbeafe', badgeColor: '#1e40af' }
+            };
+            const t = themeMap[sev] || themeMap.info;
+            const title = isHindi ? (homeAnnouncement.titleHi || homeAnnouncement.titleEn || 'महत्वपूर्ण सूचना') : (homeAnnouncement.titleEn || homeAnnouncement.titleHi || 'Important Notice');
+            const message = isHindi ? (homeAnnouncement.messageHi || homeAnnouncement.messageEn) : (homeAnnouncement.messageEn || homeAnnouncement.messageHi);
+            const ctaLabel = isHindi ? (homeAnnouncement.ctaLabelHi || homeAnnouncement.ctaLabelEn || 'आगे देखें') : (homeAnnouncement.ctaLabelEn || homeAnnouncement.ctaLabelHi || 'View Details');
+            return (
+              <div style={{
+                width: '100%',
+                maxWidth: '520px',
+                background: '#ffffff',
+                borderRadius: '14px',
+                border: `2px solid ${t.border}`,
+                boxShadow: '0 24px 60px rgba(0,0,0,0.35)',
+                overflow: 'hidden'
+              }}>
+                <div style={{
+                  background: t.headerBg,
+                  color: '#ffffff',
+                  padding: '16px 20px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '12px'
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                    <Shield size={20} color="#fde68a" />
+                    <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 900, color: '#ffffff' }}>{title}</h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleDismissHomePopup}
+                    aria-label="Close"
+                    style={{
+                      background: 'rgba(255,255,255,0.18)',
+                      border: 'none',
+                      color: '#ffffff',
+                      width: '30px',
+                      height: '30px',
+                      borderRadius: '50%',
+                      cursor: 'pointer',
+                      fontWeight: 900,
+                      fontSize: '0.95rem'
+                    }}
+                  >
+                    ✕
+                  </button>
+                </div>
+                <div style={{ padding: '20px 22px' }}>
+                  <div style={{
+                    display: 'inline-block',
+                    padding: '3px 10px',
+                    borderRadius: '999px',
+                    background: t.badgeBg,
+                    color: t.badgeColor,
+                    fontSize: '0.72rem',
+                    fontWeight: 800,
+                    marginBottom: '12px',
+                    textTransform: 'uppercase'
+                  }}>
+                    {isHindi ? 'राजस्थान पुलिस मुख्यालय सूचना' : 'Rajasthan Police HQ Notice'}
+                  </div>
+                  <p style={{
+                    margin: '0 0 18px',
+                    fontSize: '0.95rem',
+                    lineHeight: 1.65,
+                    color: '#1e293b',
+                    whiteSpace: 'pre-line',
+                    fontWeight: 600
+                  }}>
+                    {message}
+                  </p>
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', flexWrap: 'wrap' }}>
+                    {homeAnnouncement.ctaPage && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = homeAnnouncement.ctaPage;
+                          handleDismissHomePopup();
+                          navigateToPage(target);
+                        }}
+                        style={{
+                          background: '#0a1c3d',
+                          color: '#ffffff',
+                          border: 'none',
+                          padding: '9px 18px',
+                          borderRadius: '6px',
+                          fontWeight: 800,
+                          fontSize: '0.86rem',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        {ctaLabel}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleDismissHomePopup}
+                      style={{
+                        background: '#f1f5f9',
+                        color: '#0f172a',
+                        border: '1px solid #cbd5e1',
+                        padding: '9px 18px',
+                        borderRadius: '6px',
+                        fontWeight: 800,
+                        fontSize: '0.86rem',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      {isHindi ? 'ठीक है / बंद करें' : 'OK / Close'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+        </div>
+      )}
 
       {/* Footer with Helpline Matrix & Quick Page Navigation */}
 

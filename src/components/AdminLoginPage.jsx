@@ -59,6 +59,9 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
   const [fpCaptchaToken, setFpCaptchaToken] = useState('');
   const [fpCaptchaText, setFpCaptchaText] = useState('');
   const [fpCaptchaRefresh, setFpCaptchaRefresh] = useState(0);
+  const [loginCaptchaToken, setLoginCaptchaToken] = useState('');
+  const [loginCaptchaText, setLoginCaptchaText] = useState('');
+  const [loginCaptchaRefresh, setLoginCaptchaRefresh] = useState(0);
 
   // 60-second OTP countdown timer
   useEffect(() => {
@@ -95,12 +98,16 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
         setErrorMessage('कृपया सुरक्षा पासवर्ड अथवा पिन दर्ज करें।');
         return;
       }
+      if (!loginCaptchaText.trim() || !loginCaptchaToken) {
+        setErrorMessage(isHindi ? 'कृपया सुरक्षा कैप्चा (CAPTCHA) दर्ज करें।' : 'Please enter the security CAPTCHA.');
+        return;
+      }
 
       setIsLoading(true);
       setErrorMessage('');
 
       try {
-        const res = await apiExpoLogin(operatorName.trim(), "", "", password.trim());
+        const res = await apiExpoLogin(operatorName.trim(), "", "", password.trim(), loginCaptchaToken, loginCaptchaText.trim());
         setIsLoading(false);
 
         if (res && res.success && res.requireOtp) {
@@ -121,10 +128,12 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
             onLoginSuccess(res.user);
           }
         } else {
+          setLoginCaptchaRefresh((k) => k + 1);
           setErrorMessage(res?.error || 'अमान्य एक्सपो सुरक्षा पासकोड! कृपया अधिकृत पिन दर्ज करें।');
         }
       } catch (err) {
         setIsLoading(false);
+        setLoginCaptchaRefresh((k) => k + 1);
         console.error('Expo login error:', err);
         setErrorMessage('सर्वर से कनेक्ट करने में असमर्थ।');
       }
@@ -136,12 +145,16 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
       setErrorMessage('कृपया अधिकृत यूजर आईडी एवं पासवर्ड दोनों दर्ज करें।');
       return;
     }
+    if (!loginCaptchaText.trim() || !loginCaptchaToken) {
+      setErrorMessage(isHindi ? 'कृपया सुरक्षा कैप्चा (CAPTCHA) दर्ज करें।' : 'Please enter the security CAPTCHA.');
+      return;
+    }
 
     setIsLoading(true);
     setErrorMessage('');
 
     try {
-      const res = await apiAdminLogin(username.trim(), password.trim());
+      const res = await apiAdminLogin(username.trim(), password.trim(), loginCaptchaToken, loginCaptchaText.trim());
       setIsLoading(false);
 
       if (res && res.success && res.requireOtp) {
@@ -162,11 +175,13 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
           onLoginSuccess(res.user);
         }
       } else {
+        setLoginCaptchaRefresh((k) => k + 1);
         const errMsg = res?.error || 'अमान्य क्रेडेंशियल्स! कृपया सही अधिकृत पुलिस आईडी और पासवर्ड दर्ज करें।';
         setErrorMessage(errMsg);
       }
     } catch (err) {
       setIsLoading(false);
+      setLoginCaptchaRefresh((k) => k + 1);
       console.error('Login error:', err);
       setErrorMessage('सर्वर से कनेक्ट करने में असमर्थ। कृपया पुनः प्रयास करें।');
     }
@@ -1153,10 +1168,21 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
                     </div>
                   </div>
 
+                  {/* Security CAPTCHA before Login / OTP Dispatch */}
+                  <div style={{ marginBottom: '16px' }}>
+                    <SvgCaptcha
+                      value={loginCaptchaText}
+                      onChange={setLoginCaptchaText}
+                      onTokenChange={setLoginCaptchaToken}
+                      isHindi={isHindi}
+                      refreshKey={loginCaptchaRefresh}
+                    />
+                  </div>
+
                   {/* Submit Button */}
                   <button
                     type="submit"
-                    disabled={isLoading}
+                    disabled={isLoading || loginCaptchaText.trim().length < 5 || !loginCaptchaToken}
                     style={{
                       width: '100%',
                       padding: '12px 16px',
