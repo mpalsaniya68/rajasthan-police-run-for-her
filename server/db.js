@@ -835,6 +835,7 @@ export async function initDatabase(force = false) {
             cta_label_hi VARCHAR(80) NOT NULL DEFAULT '',
             cta_label_en VARCHAR(80) NOT NULL DEFAULT '',
             cta_page VARCHAR(40) NOT NULL DEFAULT '',
+            image_url MEDIUMTEXT,
             updated_by VARCHAR(100) NOT NULL DEFAULT 'phq_admin',
             updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
           ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -983,10 +984,21 @@ export async function initDatabase(force = false) {
           cta_label_hi VARCHAR(80) NOT NULL DEFAULT '',
           cta_label_en VARCHAR(80) NOT NULL DEFAULT '',
           cta_page VARCHAR(40) NOT NULL DEFAULT '',
+          image_url MEDIUMTEXT,
           updated_by VARCHAR(100) NOT NULL DEFAULT 'phq_admin',
           updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
       `);
+      try {
+        const imgColCheck = await db.execute({
+          sql: `SELECT 1 FROM information_schema.columns
+                WHERE table_schema = DATABASE() AND table_name = 'm_site_announcements' AND column_name = 'image_url' LIMIT 1;`,
+          args: []
+        });
+        if (imgColCheck.rows.length === 0) {
+          await db.execute("ALTER TABLE m_site_announcements ADD COLUMN image_url MEDIUMTEXT AFTER cta_page;");
+        }
+      } catch (e) {}
       await db.execute(`
         INSERT IGNORE INTO m_site_announcements
           (id, is_active, severity, title_hi, title_en, message_hi, message_en, cta_label_hi, cta_label_en, cta_page, updated_by)

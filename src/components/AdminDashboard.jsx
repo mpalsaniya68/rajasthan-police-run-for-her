@@ -177,7 +177,8 @@ export function AdminDashboard({
     messageEn: "",
     ctaLabelHi: "",
     ctaLabelEn: "",
-    ctaPage: ""
+    ctaPage: "",
+    imageUrl: ""
   });
   const [isSavingAnnouncement, setIsSavingAnnouncement] = useState(false);
   const [announcementFeedback, setAnnouncementFeedback] = useState(null);
@@ -4026,6 +4027,67 @@ export function AdminDashboard({
                   </div>
                 </div>
               )}
+
+              {/* Optional Poster / Banner Image (URL or File Upload) */}
+              <div style={{ padding: '12px', background: '#f8fafc', borderRadius: '8px', border: '1px dashed #cbd5e1' }}>
+                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 800, color: '#334155', marginBottom: '6px' }}>
+                  {isHindi ? 'पॉपअप पोस्टर / बैनर इमेज (वैकल्पिक — इमेज अपलोड करें या URL डालें):' : 'Popup Poster / Banner Image (Optional — Upload or paste URL):'}
+                </label>
+                <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
+                  <input
+                    type="text"
+                    value={siteAnnouncement.imageUrl?.startsWith('data:') ? '' : (siteAnnouncement.imageUrl || '')}
+                    onChange={(e) => setSiteAnnouncement((prev) => ({ ...prev, imageUrl: e.target.value }))}
+                    placeholder="https://... (या नीचे से फ़ाइल चुनें)"
+                    style={{ flex: 1, minWidth: '220px', padding: '8px 12px', borderRadius: '6px', border: '1.5px solid #cbd5e1', fontSize: '0.85rem' }}
+                  />
+                  <label style={{
+                    background: '#e2e8f0',
+                    color: '#0f172a',
+                    padding: '8px 14px',
+                    borderRadius: '6px',
+                    fontSize: '0.82rem',
+                    fontWeight: 700,
+                    cursor: 'pointer'
+                  }}>
+                    {isHindi ? 'इमेज चुनें (Max 1MB)' : 'Upload Image (Max 1MB)'}
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/gif"
+                      style={{ display: 'none' }}
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        if (file.size > 1024 * 1024) {
+                          setAnnouncementFeedback({ type: 'error', text: isHindi ? 'इमेज 1 MB से कम होनी चाहिए।' : 'Image must be under 1 MB.' });
+                          return;
+                        }
+                        const reader = new FileReader();
+                        reader.onload = () => {
+                          if (typeof reader.result === 'string') {
+                            setSiteAnnouncement((prev) => ({ ...prev, imageUrl: reader.result }));
+                          }
+                        };
+                        reader.readAsDataURL(file);
+                      }}
+                    />
+                  </label>
+                  {siteAnnouncement.imageUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setSiteAnnouncement((prev) => ({ ...prev, imageUrl: '' }))}
+                      style={{ background: '#fee2e2', color: '#b91c1c', border: 'none', padding: '8px 12px', borderRadius: '6px', fontSize: '0.8rem', fontWeight: 700, cursor: 'pointer' }}
+                    >
+                      {isHindi ? 'इमेज हटाएं' : 'Remove'}
+                    </button>
+                  )}
+                </div>
+                {siteAnnouncement.imageUrl && (
+                  <div style={{ marginTop: '10px', textAlign: 'center' }}>
+                    <img src={siteAnnouncement.imageUrl} alt="Popup Preview" style={{ maxHeight: '140px', maxWidth: '100%', borderRadius: '6px', border: '1px solid #cbd5e1' }} />
+                  </div>
+                )}
+              </div>
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '4px' }}>
                 <button

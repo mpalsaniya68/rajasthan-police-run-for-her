@@ -199,6 +199,7 @@ CREATE TABLE IF NOT EXISTS `m_site_announcements` (
   `cta_label_hi` VARCHAR(80) NOT NULL DEFAULT '',
   `cta_label_en` VARCHAR(80) NOT NULL DEFAULT '',
   `cta_page` VARCHAR(40) NOT NULL DEFAULT '',
+  `image_url` MEDIUMTEXT,
   `updated_by` VARCHAR(100) NOT NULL DEFAULT 'phq_admin',
   `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -835,6 +835,7 @@ export async function handleApiRequest(req, res) {
           ctaLabelHi: "",
           ctaLabelEn: "",
           ctaPage: "",
+          imageUrl: "",
           updatedAt: null
         };
       }
@@ -848,6 +849,7 @@ export async function handleApiRequest(req, res) {
         ctaLabelHi: row.cta_label_hi || "",
         ctaLabelEn: row.cta_label_en || "",
         ctaPage: row.cta_page || "",
+        imageUrl: row.image_url || "",
         updatedBy: row.updated_by || "phq_admin",
         updatedAt: row.updated_at || null
       };
@@ -904,16 +906,28 @@ export async function handleApiRequest(req, res) {
       const ctaLabelEn = String(body.ctaLabelEn || "").trim().slice(0, 80);
       const allowedPages = new Set(["", "register", "find-pass", "tracker", "certificates", "pledge-safety"]);
       const ctaPage = allowedPages.has(String(body.ctaPage || "").trim()) ? String(body.ctaPage || "").trim() : "";
+      const rawImageUrl = String(body.imageUrl || "").trim();
+      const isSafeImageUrl =
+        !rawImageUrl ||
+        /^https?:\/\/[^\s"'<>]+$/i.test(rawImageUrl) ||
+        /^\/[^\s"'<>]+$/.test(rawImageUrl) ||
+        /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(rawImageUrl);
+      if (!isSafeImageUrl) {
+        return error("अमान्य इमेज URL/फ़ाइल। कृपया केवल HTTPS URL या PNG/JPG/WEBP इमेज अपलोड करें।", 400);
+      }
+      if (rawImageUrl.length > 2 * 1024 * 1024) {
+        return error("इमेज का आकार बहुत बड़ा है (अधिकतम 1.5 MB)।", 400);
+      }
 
-      if (isActive && !messageHi && !messageEn) {
-        return error("पॉपअप सक्रिय करने के लिए कृपया सूचना संदेश (हिंदी या अंग्रेज़ी) दर्ज करें।", 400);
+      if (isActive && !messageHi && !messageEn && !rawImageUrl) {
+        return error("पॉपअप सक्रिय करने के लिए कृपया सूचना संदेश या पोस्टर इमेज जोड़ें।", 400);
       }
 
       const nowIst = getIstMysqlDatetime();
       await db.execute({
         sql: `INSERT INTO m_site_announcements
-                (id, is_active, severity, title_hi, title_en, message_hi, message_en, cta_label_hi, cta_label_en, cta_page, updated_by, updated_at)
-              VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (id, is_active, severity, title_hi, title_en, message_hi, message_en, cta_label_hi, cta_label_en, cta_page, image_url, updated_by, updated_at)
+              VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
               ON DUPLICATE KEY UPDATE
                 is_active = VALUES(is_active),
                 severity = VALUES(severity),
@@ -924,9 +938,10 @@ export async function handleApiRequest(req, res) {
                 cta_label_hi = VALUES(cta_label_hi),
                 cta_label_en = VALUES(cta_label_en),
                 cta_page = VALUES(cta_page),
+                image_url = VALUES(image_url),
                 updated_by = VALUES(updated_by),
                 updated_at = VALUES(updated_at);`,
-        args: [isActive, severity, titleHi, titleEn, messageHi, messageEn, ctaLabelHi, ctaLabelEn, ctaPage, adminUser.username || "phq_admin", nowIst]
+        args: [isActive, severity, titleHi, titleEn, messageHi, messageEn, ctaLabelHi, ctaLabelEn, ctaPage, rawImageUrl, adminUser.username || "phq_admin", nowIst]
       });
 
       const updatedRes = await db.execute("SELECT * FROM m_site_announcements WHERE id = 1 LIMIT 1;");
