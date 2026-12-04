@@ -11,6 +11,26 @@ import { sendLiveConfirmationEmail } from "./emailService.js";
 
 const SMS_SENDER_ID = process.env.SMS_SENDER_ID || "RAJPOL";
 
+async function fetchSmsWithRetry(url, options) {
+  let lastErr;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      return await fetch(url, {
+        ...options,
+        signal: typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+          ? AbortSignal.timeout(12000)
+          : undefined
+      });
+    } catch (err) {
+      lastErr = err;
+      if (attempt < 2) {
+        await new Promise((r) => setTimeout(r, 500));
+      }
+    }
+  }
+  throw lastErr;
+}
+
 /**
  * Unified SMS Gateway Dispatcher with Native RajSMS (DOIT&C Rajasthan) + Generic Support
  */
@@ -38,7 +58,7 @@ export async function dispatchGatewaySms({ mobile, message, templateId = "" }) {
       let res;
       if (isSewadwaar) {
         // 🏛️ Rajasthan Police Sewadwaar SMS API (JSON POST: mobile, message, templateid)
-        res = await fetch(gatewayUrl, {
+        res = await fetchSmsWithRetry(gatewayUrl, {
           method: "POST",
           headers: {
             "Content-Type": "application/json"
@@ -62,7 +82,7 @@ export async function dispatchGatewaySms({ mobile, message, templateId = "" }) {
         if (dltEntityId) formParams.append("entityId", dltEntityId);
 
         if (gatewayUrl.endsWith(".do") || gatewayUrl.includes("postpush")) {
-          res = await fetch(gatewayUrl, {
+          res = await fetchSmsWithRetry(gatewayUrl, {
             method: "POST",
             headers: {
               "Content-Type": "application/x-www-form-urlencoded"
@@ -71,7 +91,7 @@ export async function dispatchGatewaySms({ mobile, message, templateId = "" }) {
           });
         } else {
           // Newer RajSMS REST endpoint (JSON)
-          res = await fetch(gatewayUrl, {
+          res = await fetchSmsWithRetry(gatewayUrl, {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
@@ -91,7 +111,7 @@ export async function dispatchGatewaySms({ mobile, message, templateId = "" }) {
         }
       } else {
         // Standard Generic / MSG91 / NIC JSON Gateway
-        res = await fetch(gatewayUrl, {
+        res = await fetchSmsWithRetry(gatewayUrl, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
