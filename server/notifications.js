@@ -118,6 +118,7 @@ export async function dispatchGatewaySms({ mobile, message, templateId = "" }) {
         parsed && typeof parsed === "object" && (
           parsed.success === false ||
           parsed.status === false ||
+          String(parsed.status ?? "").trim() === "0" ||
           String(parsed.Status || parsed.status || "").toLowerCase() === "error" ||
           String(parsed.Status || parsed.status || "").toLowerCase() === "failed"
         )
