@@ -1929,9 +1929,12 @@ export function RegistrationPage({
                         width: '100%',
                         padding: '12px 14px 12px 38px',
                         borderRadius: '8px',
-                        border: '1.5px solid var(--police-navy-300)',
+                        border: '1.5px solid #94a3b8',
+                        background: '#f8fafc',
+                        color: '#0f172a',
                         fontSize: '0.96rem',
-                        fontWeight: 600
+                        fontWeight: 600,
+                        boxSizing: 'border-box'
                       }}
                     />
                     <Search size={18} color="var(--text-muted)" style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)' }} />
