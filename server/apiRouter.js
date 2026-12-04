@@ -4215,13 +4215,27 @@ export async function handleApiRequest(req, res) {
       } catch (e) {}
 
       // Non-blocking dispatch
+      const toAlpVar = (str, fallback) => {
+        const cleaned = String(str || "").replace(/[^A-Za-z ]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 30);
+        return cleaned || fallback;
+      };
+      const broadcastDltId = (process.env.SMS_DLT_TEMPLATE_ID || "").trim();
+
       for (const r of runners.slice(0, 50)) {
         const personalMsg = resolveMessagePlaceholders(message, r);
         if (targetChannel === "WHATSAPP" || targetChannel === "BOTH") {
           dispatchGatewayWhatsApp({ mobile: r.mobile, message: personalMsg });
         }
         if (targetChannel === "SMS" || targetChannel === "BOTH") {
-          dispatchGatewaySms({ mobile: r.mobile, message: personalMsg });
+          let smsPayloadMsg = personalMsg;
+          if (broadcastDltId) {
+            const alpName = toAlpVar(r.full_name || r.fullName, "Runner");
+            const cleanBody = personalMsg.replace(/[^A-Za-z ]+/g, " ").replace(/\s+/g, " ").trim();
+            const part1 = cleanBody.slice(0, 30).trim() || "Important event update";
+            const part2 = cleanBody.slice(30, 60).trim() || "please check portal";
+            smsPayloadMsg = `Rajasthan Police Marathon 2027 Update: Dear ${alpName}, ${part1} ${part2}. For assistance call 112/1090. - RAJ POLICE`;
+          }
+          dispatchGatewaySms({ mobile: r.mobile, message: smsPayloadMsg, templateId: broadcastDltId });
         }
       }
 
