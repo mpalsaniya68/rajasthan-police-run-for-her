@@ -1929,7 +1929,7 @@ export function RegistrationPage({
                         width: '100%',
                         padding: '12px 14px 12px 38px',
                         borderRadius: '8px',
-                        border: '1.5px solid #94a3b8',
+                        border: '1.5px solid #64748b',
                         background: '#f8fafc',
                         color: '#0f172a',
                         fontSize: '0.96rem',
