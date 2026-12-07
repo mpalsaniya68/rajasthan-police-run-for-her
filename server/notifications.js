@@ -308,7 +308,7 @@ export async function batchDispatchCertificateNotifications(runners = []) {
 }
 
 function formatDltOtpSms(otp) {
-  return `${otp} is your OTP for Rajasthan Police Marathon. This will expire in next 5 minutes.DO NOT SHARE THIS WITH ANYONE. - RAJ POLICE`;
+  return `${otp} is your OTP for Rajasthan Police Marathon. This will expire in next 5 minutes. DO NOT SHARE THIS WITH ANYONE. - RAJ POLICE`;
 }
 
 /**
