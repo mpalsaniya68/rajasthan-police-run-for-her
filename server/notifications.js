@@ -269,7 +269,9 @@ export async function sendCertificateNotification(runner) {
 
   if (isJaipurTimed && finishTime) {
     // PHQ / Jaipur Flagship Timed Half Marathon
-    const safeCertInfo = normalizeDltCategory(categoryName);
+    const safeCat = normalizeDltCategory(categoryName);
+    const safeFinishTime = toDltAlp(String(finishTime).replace(/:/g, "-"), "");
+    const safeCertInfo = toDltAlp(safeFinishTime ? `${safeCat} - ${safeFinishTime}` : safeCat, safeCat);
     smsText = `Congratulations ${safeCertName}! You have completed Rajasthan Police Marathon 2027 (${safeCertInfo}). Download your E-Certificate (ID: ${safeCertId}) from portal. - RAJ POLICE`;
     emailSubject = `फिनिशर प्रमाण पत्र | राजस्थान पुलिस हाफ मैराथन 2027 (${categoryName})`;
     emailBody = `प्रिय ${fullName},\n\nहार्दिक बधाई! राजस्थान पुलिस हाफ मैराथन 2027 'रन फॉर हर' में आपने ${categoryName} दौड़ समय ${finishTime} में सफलतापूर्वक पूर्ण की है।\n\nपुलिस महानिदेशक (DGP) राजस्थान द्वारा जारी आपका डिजिटल प्रमाण पत्र पोर्टल पर जारी कर दिया गया है।\nसर्टिफिकेट क्रमांक: ${certificateId}\nडाउनलोड लिंक: https://police.rajasthan.gov.in/cert/${certificateId}\n\nराजस्थान पुलिस परिवार आपकी खेल भावना और नारी सुरक्षा संकल्प को सलाम करता है।\n\nकार्यालय महानिदेशक पुलिस, राजस्थान, जयपुर।`;
