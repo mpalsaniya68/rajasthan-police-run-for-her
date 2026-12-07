@@ -169,6 +169,25 @@ export async function dispatchGatewaySms({ mobile, message, templateId = "" }) {
 /**
  * Dispatch Official Runner Registration SMS / WhatsApp
  */
+const toDltAlp = (val, fallback = "Runner") => {
+  const cleaned = String(val || "")
+    .replace(/&/g, "and")
+    .replace(/[^A-Za-z0-9 .-]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 30);
+  return cleaned || fallback;
+};
+
+const normalizeDltCategory = (cat) => {
+  const raw = String(cat || "").toLowerCase();
+  if (raw.includes("21")) return "21km";
+  if (raw.includes("10")) return "10km";
+  if (raw.includes("5")) return "5km";
+  if (raw.includes("2")) return "2km";
+  return toDltAlp(cat, "Marathon");
+};
+
 export async function sendRegistrationNotification(participant) {
   const {
     fullName,
@@ -183,9 +202,9 @@ export async function sendRegistrationNotification(participant) {
     emergencyContact
   } = participant;
 
-  const safeName = String(fullName || "Runner").trim().slice(0, 30);
-  const safeRegId = String(bibNumber || certificateId || "").trim().slice(0, 30);
-  const safeCat = String(categoryName || "").trim().slice(0, 30);
+  const safeName = toDltAlp(fullName, "Runner");
+  const safeRegId = toDltAlp(bibNumber || certificateId, "RPM-2027");
+  const safeCat = normalizeDltCategory(categoryName);
   const smsText = `Dear ${safeName}, your registration for Rajasthan Police Marathon 2027 is confirmed. Registration ID: ${safeRegId}, Category: ${safeCat}. Download E-Pass from portal. - RAJ POLICE`;
 
   const dispatchResult = await dispatchGatewaySms({
@@ -245,12 +264,12 @@ export async function sendCertificateNotification(runner) {
   let emailSubject = "";
   let emailBody = "";
 
-  const safeCertName = String(fullName || "Runner").trim().slice(0, 30);
-  const safeCertId = String(certificateId || "").trim().slice(0, 30);
+  const safeCertName = toDltAlp(fullName, "Runner");
+  const safeCertId = toDltAlp(certificateId, "RPM-2027");
 
   if (isJaipurTimed && finishTime) {
     // PHQ / Jaipur Flagship Timed Half Marathon
-    const safeCertInfo = String(`${categoryName} - ${finishTime}`).trim().slice(0, 30);
+    const safeCertInfo = normalizeDltCategory(categoryName);
     smsText = `Congratulations ${safeCertName}! You have completed Rajasthan Police Marathon 2027 (${safeCertInfo}). Download your E-Certificate (ID: ${safeCertId}) from portal. - RAJ POLICE`;
     emailSubject = `फिनिशर प्रमाण पत्र | राजस्थान पुलिस हाफ मैराथन 2027 (${categoryName})`;
     emailBody = `प्रिय ${fullName},\n\nहार्दिक बधाई! राजस्थान पुलिस हाफ मैराथन 2027 'रन फॉर हर' में आपने ${categoryName} दौड़ समय ${finishTime} में सफलतापूर्वक पूर्ण की है।\n\nपुलिस महानिदेशक (DGP) राजस्थान द्वारा जारी आपका डिजिटल प्रमाण पत्र पोर्टल पर जारी कर दिया गया है।\nसर्टिफिकेट क्रमांक: ${certificateId}\nडाउनलोड लिंक: https://police.rajasthan.gov.in/cert/${certificateId}\n\nराजस्थान पुलिस परिवार आपकी खेल भावना और नारी सुरक्षा संकल्प को सलाम करता है।\n\nकार्यालय महानिदेशक पुलिस, राजस्थान, जयपुर।`;
@@ -264,7 +283,7 @@ export async function sendCertificateNotification(runner) {
     const smsLocation = eventDistrict ? `${eventDistrict} में ` : "";
     const emailLocation = eventDistrict ? `${eventDistrict} से ` : "";
 
-    const safeCertInfo = String(categoryName || (eventDistrict ? `${eventDistrict} Run` : "Community Run")).trim().slice(0, 30);
+    const safeCertInfo = normalizeDltCategory(categoryName || (eventDistrict ? `${eventDistrict} Run` : "Community Run"));
     smsText = `Congratulations ${safeCertName}! You have completed Rajasthan Police Marathon 2027 (${safeCertInfo}). Download your E-Certificate (ID: ${safeCertId}) from portal. - RAJ POLICE`;
     emailSubject = `डिजिटल सहभागिता प्रमाण पत्र | रन फॉर हर - राजस्थान पुलिस`;
     emailBody = `प्रिय ${fullName},\n\n'रन फॉर हर' - महिला सुरक्षा, सम्मान एवं सशक्तिकरण के राज्यव्यापी जन-जागरूकता अभियान में ${emailLocation}सक्रिय सहभागिता के लिए राजस्थान पुलिस आपका हार्दिक आभार व्यक्त करती है।\n\nपुलिस महानिदेशक (DGP) राजस्थान द्वारा जारी डिजिटल सहभागिता प्रमाण पत्र पोर्टल पर उपलब्ध है।\nसर्टिफिकेट क्रमांक: ${certificateId}\nडाउनलोड लिंक: https://police.rajasthan.gov.in/cert/${certificateId}\n\n"हर कदम उसकी सुरक्षा के लिए"\nकार्यालय महानिदेशक पुलिस, राजस्थान, जयपुर।`;
