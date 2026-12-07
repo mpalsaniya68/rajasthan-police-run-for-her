@@ -187,42 +187,6 @@ export function FAQSection({ onNavigate }) {
           })}
         </div>
 
-        {/* Quick Assistance Help Strip */}
-        <div style={{
-          marginTop: '36px',
-          background: 'linear-gradient(135deg, var(--police-navy-950) 0%, var(--police-navy-900) 100%)',
-          color: '#ffffff',
-          borderRadius: '12px',
-          padding: '20px 24px',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: '16px',
-          border: '1.5px solid var(--police-gold-500)'
-        }}>
-          <div>
-            <div style={{ fontSize: '1rem', fontWeight: 900, color: '#fef08a' }}>
-              क्या आपका कोई और सवाल है?
-            </div>
-            <div style={{ fontSize: '0.84rem', color: '#cbd5e1', marginTop: '2px' }}>
-              {isHindi 
-                ? 'हेल्पलाइन 1090/112 अथवा आधिकारिक ईमेल rajpolicemarathon[at]rajpolice[dot]gov[dot]in पर चौबीसों घंटे सहायता उपलब्ध है।' 
-                : '24x7 assistance available via Helpline 1090/112 or official email rajpolicemarathon[at]rajpolice[dot]gov[dot]in.'}
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-            <button
-              onClick={() => onNavigate && onNavigate('register')}
-              className="btn-gold"
-              style={{ padding: '9px 18px', fontSize: '0.86rem' }}
-            >
-              ऑनलाइन पंजीकरण करें &rarr;
-            </button>
-          </div>
-        </div>
-
       </div>
     </section>
   );

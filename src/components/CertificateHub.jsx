@@ -10,13 +10,14 @@ import { INITIAL_REGISTRATIONS } from '../data/mockData';
 export function CertificateHub({ registrations = [] }) {
   const { t, isHindi } = useLanguage();
 
-  // Permanently lock the Canonical Sample Certificate to Madan Palsaniya (displayed with new RP-RFH format)
+  // Canonical Sample Certificate preview (displayed with RP-RFH format and generic Runner Name)
   const rawMadan = registrations.find(
     r => r.id === 'P-2fdfdd3a' || r.bibNumber === 'RJ-21K-1009' || r.bibNumber === 'RP-RFH-8K4M2P'
   ) || INITIAL_REGISTRATIONS[0];
   const madanRunner = rawMadan
     ? {
         ...rawMadan,
+        fullName: 'Runner Name',
         bibNumber: /^RJ-\d{2}K-/i.test(rawMadan.bibNumber || '') ? 'RP-RFH-8K4M2P' : (rawMadan.bibNumber || 'RP-RFH-8K4M2P')
       }
     : rawMadan;
@@ -619,7 +620,7 @@ export function CertificateHub({ registrations = [] }) {
                 cursor: 'pointer'
               }}
             >
-              Madan Palsaniya ({madanRunner.category ? madanRunner.category.toUpperCase() : '21K'})
+              Runner Name ({madanRunner.category ? madanRunner.category.toUpperCase() : '21K'})
             </button>
           </div>
 

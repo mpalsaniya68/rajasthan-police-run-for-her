@@ -95,10 +95,10 @@ export default function SvgCaptcha({
 
         <input
           type="text"
-          maxLength={6}
+          maxLength={5}
           autoComplete="off"
           value={value}
-          onChange={(e) => onChange?.(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
+          onChange={(e) => onChange?.(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5))}
           placeholder={isHindi ? 'कोड दर्ज करें' : 'Enter code'}
           style={{
             flex: 1,

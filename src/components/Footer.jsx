@@ -95,9 +95,6 @@ export function Footer({ onNavigate }) {
                   rajpolicemarathon[at]rajpolice[dot]gov[dot]in
                 </span>
               </div>
-              <div style={{ marginTop: '8px', fontSize: '0.74rem', color: '#94a3b8' }}>
-                {isHindi ? 'कंट्रोल रूम एवं आपात स्थिति: 112 / 1090 (24x7)' : 'Control Room & Emergency: 112 / 1090 (24x7)'}
-              </div>
             </div>
           </div>
         </div>

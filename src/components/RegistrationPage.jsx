@@ -2636,18 +2636,24 @@ export function RegistrationPage({
                       </div>
                     ) : (
                       <div style={{
-                        background: '#f0f9ff',
-                        border: '1.5px solid #bae6fd',
+                        background: '#ecfdf5',
+                        border: '1.5px solid #86efac',
                         borderRadius: '8px',
                         padding: '8px 12px',
                         marginBottom: '12px',
                         fontSize: '0.82rem',
-                        color: '#0369a1',
+                        color: '#166534',
+                        fontWeight: 700,
                         display: 'flex',
                         alignItems: 'center',
-                        gap: '6px'
+                        gap: '8px'
                       }}>
-                        <span>{isHindi ? 'OTP भेजा जा रहा है...' : 'Sending OTP...'}</span>
+                        <CheckCircle2 size={16} color="#16a34a" style={{ flexShrink: 0 }} />
+                        <span>
+                          {isHindi
+                            ? 'OTP भेजा गया, कृपया दर्ज करें।'
+                            : 'OTP sent successfully.'}
+                        </span>
                       </div>
                     )}
 
