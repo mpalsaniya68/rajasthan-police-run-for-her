@@ -322,6 +322,11 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
     // Instant callback upon detecting QR code: Zero-latency execution
     const onScanSuccess = (decodedText) => {
       if (!decodedText || isProcessingScanRef.current) return;
+      if (/google\.com\/maps|maps\.app\.goo\.gl|goo\.gl\/maps/i.test(decodedText)) {
+        // Ignore venue Google Maps QR in live camera so scanner stays open for the Runner QR
+        setStatusMessage('⚠️ यह वेन्यू (Google Maps) का QR है — कृपया ई-पास पर ऊपर वाला धावक (Runner) QR कैमरे के सामने लाएँ।');
+        return;
+      }
       isProcessingScanRef.current = true;
 
       // 1. Instant audio feedback
@@ -492,7 +497,7 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
     setScanStatus(null);
     setStatusMessage('');
 
-    const isVenueMapQr = (txt) => /google\.com\/maps/i.test(String(txt || ''));
+    const isVenueMapQr = (txt) => /google\.com\/maps|maps\.app\.goo\.gl|goo\.gl\/maps/i.test(String(txt || ''));
 
     const scanCroppedRegions = async (imgFile) => {
       const imgUrl = URL.createObjectURL(imgFile);
@@ -503,22 +508,43 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
           i.onerror = reject;
           i.src = imgUrl;
         });
-        // Runner E-Pass QR sits in the upper half (top-right on desktop pass, top/center on mobile)
+
+        // 1. Native BarcodeDetector returns ALL QR codes in the image at once
+        if (typeof window !== 'undefined' && 'BarcodeDetector' in window) {
+          try {
+            const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+            const detected = await detector.detect(img);
+            const runnerHit = (detected || []).find((b) => b?.rawValue && !isVenueMapQr(b.rawValue));
+            if (runnerHit) {
+              return runnerHit.rawValue;
+            }
+          } catch {
+            // Fall through to cropped Html5Qrcode scan
+          }
+        }
+
+        // 2. Targeted upper-half & mid-band regions (covers both 1200x1015 PNG E-Pass & mobile/browser screenshots)
         const regions = [
-          { x: 0.45, y: 0.0, w: 0.55, h: 0.68 },
-          { x: 0.0, y: 0.0, w: 1.0, h: 0.62 },
-          { x: 0.0, y: 0.0, w: 0.55, h: 0.68 }
+          { x: 0.70, y: 0.12, w: 0.30, h: 0.42 }, // Desktop E-Pass PNG exact Runner QR area
+          { x: 0.50, y: 0.0, w: 0.50, h: 0.54 },  // Upper-right quadrant
+          { x: 0.0, y: 0.0, w: 1.0, h: 0.54 },    // Full upper half
+          { x: 0.0, y: 0.0, w: 0.55, h: 0.54 },   // Upper-left quadrant
+          { x: 0.15, y: 0.15, w: 0.70, h: 0.50 }, // Center-upper band (mobile E-Pass screenshot)
+          { x: 0.0, y: 0.22, w: 1.0, h: 0.45 }    // Mid-upper band (full-page browser screenshot)
         ];
         for (const reg of regions) {
           const sx = Math.floor(img.naturalWidth * reg.x);
           const sy = Math.floor(img.naturalHeight * reg.y);
           const sw = Math.max(50, Math.floor(img.naturalWidth * reg.w));
           const sh = Math.max(50, Math.floor(img.naturalHeight * reg.h));
+          // Upscale smaller/dense QR crops for crisp ZXing/Html5Qrcode decoding
+          const scale = Math.max(1, Math.min(2.5, 650 / Math.min(sw, sh)));
           const canvas = document.createElement('canvas');
-          canvas.width = sw;
-          canvas.height = sh;
+          canvas.width = Math.round(sw * scale);
+          canvas.height = Math.round(sh * scale);
           const ctx = canvas.getContext('2d');
-          ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+          ctx.imageSmoothingEnabled = false;
+          ctx.drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
           const blob = await new Promise((res) => canvas.toBlob(res, 'image/png'));
           if (!blob) continue;
           const cropFile = new File([blob], 'epass-crop.png', { type: 'image/png' });
