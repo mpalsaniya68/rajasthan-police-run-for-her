@@ -3714,25 +3714,6 @@ export function RegistrationPage({
                 </>
               )}
             </div>
-
-            {/* Subtle Official Portal Footer */}
-            <div
-              style={{
-                backgroundColor: '#f8fafc',
-                borderTop: '1px solid #f1f5f9',
-                padding: '10px 16px',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '6px',
-                fontSize: '0.75rem',
-                fontWeight: 600,
-                color: '#64748b'
-              }}
-            >
-              <Lock size={12} />
-              <span>{isHindi ? 'आधिकारिक राजस्थान पुलिस मैराथन पोर्टल' : 'Official Rajasthan Police Marathon Portal'}</span>
-            </div>
           </div>
         </div>
       )}
