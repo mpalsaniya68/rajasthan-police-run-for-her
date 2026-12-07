@@ -125,9 +125,7 @@ export function RegistrationPage({
   const [regCaptchaToken, setRegCaptchaToken] = useState('');
   const [regCaptchaText, setRegCaptchaText] = useState('');
   const [regCaptchaRefresh, setRegCaptchaRefresh] = useState(0);
-  const [passCaptchaToken, setPassCaptchaToken] = useState('');
-  const [passCaptchaText, setPassCaptchaText] = useState('');
-  const [passCaptchaRefresh, setPassCaptchaRefresh] = useState(0);
+  const [passCaptchaMap, setPassCaptchaMap] = useState({});
   const [formStep, setFormStep] = useState(1);
   const [stepError, setStepError] = useState('');
 
@@ -304,18 +302,27 @@ export function RegistrationPage({
     }
   };
 
-  const handleSendPassUnlockOtp = async (passObj) => {
+  const handleSendPassUnlockOtp = async (passObj, passKey) => {
     const targetPass = passObj || selectedPassToUnlock || findResults[0];
     if (!targetPass) return;
-    if (!passCaptchaText.trim()) {
+    const cardKey = passKey || targetPass.passId || targetPass.bibNumber || '0';
+    const cardCaptcha = passCaptchaMap[cardKey] || { text: '', token: '', refresh: 0 };
+    if (!cardCaptcha.text.trim()) {
       setPassOtpError(isHindi ? "कृपया सुरक्षा कैप्चा (CAPTCHA) दर्ज करें।" : "Please enter security CAPTCHA.");
       return;
     }
     setIsSendingPassOtp(true);
     setPassOtpError("");
 
+    const bumpCardCaptcha = () => {
+      setPassCaptchaMap((prev) => {
+        const cur = prev[cardKey] || { text: '', token: '', refresh: 0 };
+        return { ...prev, [cardKey]: { ...cur, text: '', refresh: cur.refresh + 1 } };
+      });
+    };
+
     try {
-      const res = await apiSendPassOtp(targetPass.passId, findQuery.trim(), passCaptchaToken, passCaptchaText.trim());
+      const res = await apiSendPassOtp(targetPass.passId, findQuery.trim(), cardCaptcha.token, cardCaptcha.text.trim());
       if (res && res.success) {
         setPassOtpSent(true);
         setPassOtpTimer(45);
@@ -325,11 +332,11 @@ export function RegistrationPage({
           setTimeout(() => setPassOtpToast(null), 12000);
         }
       } else {
-        setPassCaptchaRefresh((k) => k + 1);
+        bumpCardCaptcha();
         setPassOtpError(res?.error || (isHindi ? "OTP भेजने में त्रुटि हुई।" : "Error sending OTP."));
       }
     } catch (err) {
-      setPassCaptchaRefresh((k) => k + 1);
+      bumpCardCaptcha();
       if (targetPass._localData) {
         const mockOtp = "123456";
         setPassOtpSent(true);
@@ -2026,6 +2033,8 @@ export function RegistrationPage({
 
                   {findResults.map((r, i) => {
                     const isSelected = selectedPassToUnlock?.passId === r.passId || findResults.length === 1;
+                    const cardKey = r.passId || r.bibNumber || String(i);
+                    const cardCaptcha = passCaptchaMap[cardKey] || { text: '', token: '', refresh: 0 };
                     return (
                       <div
                         key={r.passId || r.bibNumber || i}
@@ -2085,17 +2094,23 @@ export function RegistrationPage({
                         {(!passOtpSent || selectedPassToUnlock?.passId !== r.passId) ? (
                           <div>
                             <SvgCaptcha
-                              value={passCaptchaText}
-                              onChange={setPassCaptchaText}
-                              onTokenChange={setPassCaptchaToken}
+                              value={cardCaptcha.text}
+                              onChange={(val) => setPassCaptchaMap((prev) => ({
+                                ...prev,
+                                [cardKey]: { ...(prev[cardKey] || { text: '', token: '', refresh: 0 }), text: val }
+                              }))}
+                              onTokenChange={(tok) => setPassCaptchaMap((prev) => ({
+                                ...prev,
+                                [cardKey]: { ...(prev[cardKey] || { text: '', token: '', refresh: 0 }), token: tok }
+                              }))}
                               isHindi={isHindi}
-                              refreshKey={passCaptchaRefresh}
+                              refreshKey={cardCaptcha.refresh}
                             />
                             <button
                               type="button"
                               onClick={() => {
                                 setSelectedPassToUnlock(r);
-                                handleSendPassUnlockOtp(r);
+                                handleSendPassUnlockOtp(r, cardKey);
                               }}
                             disabled={isSendingPassOtp}
                             className="btn-primary"
