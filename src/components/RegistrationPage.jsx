@@ -3539,11 +3539,102 @@ export function RegistrationPage({
         )}
       </div>
     )}
+
+      {/* Smooth 2-Step Registration Processing Animation Overlay */}
+      {isSubmitting && (
+        <div
+          role="status"
+          aria-live="polite"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 9999,
+            background: 'rgba(10, 28, 61, 0.78)',
+            backdropFilter: 'blur(5px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px'
+          }}
+        >
+          <div style={{
+            width: 'min(92vw, 420px)',
+            background: '#ffffff',
+            borderRadius: '16px',
+            borderTop: '4px solid #d97706',
+            boxShadow: '0 24px 60px rgba(0, 0, 0, 0.35)',
+            padding: '28px 24px',
+            textAlign: 'center'
+          }}>
+            <div style={{ position: 'relative', width: '78px', height: '78px', margin: '0 auto 16px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <div className="rpm-reg-spinner" />
+              <PoliceEmblem size={42} />
+            </div>
+
+            <h3 style={{ margin: '0 0 6px', fontSize: '1.12rem', fontWeight: 900, color: '#0a1c3d' }}>
+              {isHindi ? 'पंजीकरण पूर्ण हो रहा है...' : 'Completing Registration...'}
+            </h3>
+            <p style={{ margin: '0 0 18px', fontSize: '0.82rem', color: '#64748b', fontWeight: 600 }}>
+              {isHindi ? 'कृपया पेज रिफ्रेश या बंद न करें।' : 'Please do not refresh or close this page.'}
+            </p>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', textAlign: 'left', marginBottom: '18px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '10px 12px', borderRadius: '8px', background: '#f0fdf4', border: '1px solid #bbf7d0', color: '#166534', fontSize: '0.84rem', fontWeight: 700 }}>
+                <span>✅</span>
+                <span>{isHindi ? 'विवरण सत्यापित किया जा रहा है...' : 'Verifying runner details...'}</span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '10px 12px', borderRadius: '8px', background: '#eff6ff', border: '1px solid #bfdbfe', color: '#1e3a8a', fontSize: '0.84rem', fontWeight: 700 }}>
+                <span className="rpm-dot-pulse" />
+                <span>{isHindi ? 'ई-पास तैयार किया जा रहा है...' : 'Preparing your Official E-Pass...'}</span>
+              </div>
+            </div>
+
+            <div style={{ height: '5px', width: '100%', background: '#e2e8f0', borderRadius: '999px', overflow: 'hidden' }}>
+              <div className="rpm-reg-bar" />
+            </div>
+          </div>
+        </div>
+      )}
   </div>
 
       
       {/* Desktop Responsive Layout Styles */}
       <style>{`
+        .rpm-reg-spinner {
+          position: absolute;
+          inset: 0;
+          border-radius: 50%;
+          border: 3px solid #e2e8f0;
+          border-top-color: #0a1c3d;
+          border-right-color: #d97706;
+          animation: rpmSpin 0.9s linear infinite;
+        }
+        .rpm-dot-pulse {
+          width: 10px;
+          height: 10px;
+          border-radius: 50%;
+          background: #2563eb;
+          flex-shrink: 0;
+          animation: rpmPulse 1s ease-in-out infinite;
+        }
+        .rpm-reg-bar {
+          height: 100%;
+          width: 45%;
+          background: linear-gradient(90deg, #0a1c3d, #d97706);
+          border-radius: 999px;
+          animation: rpmSlide 1.2s ease-in-out infinite;
+        }
+        @keyframes rpmSpin {
+          to { transform: rotate(360deg); }
+        }
+        @keyframes rpmPulse {
+          0%, 100% { transform: scale(0.9); opacity: 0.6; }
+          50% { transform: scale(1.25); opacity: 1; }
+        }
+        @keyframes rpmSlide {
+          0% { transform: translateX(-100%); }
+          100% { transform: translateX(240%); }
+        }
         .registration-page-container {
           width: 100%;
           max-width: 1120px;
