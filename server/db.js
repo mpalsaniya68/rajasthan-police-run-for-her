@@ -1180,8 +1180,8 @@ export async function initDatabase(force = false) {
       if (Number(seedCheck.rows[0]?.count) === 0) {
         await seedInitialParticipantsAtomically();
       }
+      await syncCoreParticipants();
     }
-    await syncCoreParticipants();
 
     // 16. Run pending bib normalization migration
     await runBibNormalizationMigration();

@@ -1177,8 +1177,8 @@ export async function handleApiRequest(req, res) {
         });
       }
 
-      // 3. Fallback check for core demo roster (ensures Madan Palsaniya 7023233248, etc. NEVER 404)
-      const coreRoster = [
+      // 3. Fallback check for core demo roster (only when ENABLE_DEMO_SEED=true)
+      const coreRoster = process.env.ENABLE_DEMO_SEED === "true" ? [
         {
           id: "P-2fdfdd3a",
           bib_number: "RJ-21K-1009",
@@ -1248,7 +1248,7 @@ export async function handleApiRequest(req, res) {
           kit_collected: 1,
           email: "pooja.choudhary@example.com"
         }
-      ];
+      ] : [];
 
       const fallbackMatch = coreRoster.find(r => 
         (cleanDigits.length === 10 && r.mobile.slice(-10) === cleanDigits) ||
@@ -1348,8 +1348,8 @@ export async function handleApiRequest(req, res) {
         }
       }
 
-      // Fallback check
-      if (!r && (passId === "P-2fdfdd3a" || query.includes("7023233248") || query.toUpperCase().includes("RJ-21K-1009"))) {
+      // Fallback check (only when ENABLE_DEMO_SEED=true)
+      if (process.env.ENABLE_DEMO_SEED === "true" && !r && (passId === "P-2fdfdd3a" || query.includes("7023233248") || query.toUpperCase().includes("RJ-21K-1009"))) {
         r = { id: "P-2fdfdd3a", mobile: "7023233248", masked_mobile: "XXXXXX3248", full_name: "Madan Palsaniya" };
         cacheParticipant(r);
       }
@@ -1446,8 +1446,8 @@ export async function handleApiRequest(req, res) {
         }
       }
 
-      // Fallback check
-      if (!r && (passId === "P-2fdfdd3a" || query.includes("7023233248") || query.toUpperCase().includes("RJ-21K-1009"))) {
+      // Fallback check (only when ENABLE_DEMO_SEED=true)
+      if (process.env.ENABLE_DEMO_SEED === "true" && !r && (passId === "P-2fdfdd3a" || query.includes("7023233248") || query.toUpperCase().includes("RJ-21K-1009"))) {
         r = {
           id: "P-2fdfdd3a",
           bib_number: "RJ-21K-1009",
@@ -2113,8 +2113,8 @@ export async function handleApiRequest(req, res) {
         }
       }
 
-      // Fallback: If still not in DB, check fallback demo roster & auto-provision
-      if (!runner) {
+      // Fallback: If still not in DB, check fallback demo roster & auto-provision (only when ENABLE_DEMO_SEED=true)
+      if (!runner && process.env.ENABLE_DEMO_SEED === "true") {
         const demoRoster = [
           {
             id: "P-2fdfdd3a",
