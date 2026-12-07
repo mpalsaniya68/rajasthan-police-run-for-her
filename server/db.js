@@ -1113,42 +1113,44 @@ export async function initDatabase(force = false) {
       }
     }
 
-    // 13. Ensure core expo volunteer account (ROHAN) exists with concurrency safeguard
-    const rohanCheck = await db.execute({
-      sql: "SELECT count(*) as count FROM m_admin_users WHERE username = 'vol_rohan_3248' OR mobile = '7023233248';",
-      args: []
-    });
-    if (Number(rohanCheck.rows[0]?.count) === 0) {
-      try {
-        await db.execute({
-          sql: `INSERT INTO m_admin_users (id, username, password_hash, role, full_name, mobile, district_id, district_name, counter_id, counter_name, designation, status, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
-          args: [
-            'vol-mwesytzg-1025',
-            'vol_rohan_3248',
-            'aa0fd805f03c38fd02fdc24363db6d273fcf1ecf41d468174fa42991912876b4',
-            'EXPO_VOLUNTEER',
-            'ROHAN',
-            '7023233248',
-            'jaipur_comm',
-            'जयपुर पुलिस आयुक्तालय',
-            'counter_01',
-            'काउंटर-01 (21KM हाफ मैराथन - पुरुष)',
-            'कांस्टेबल (Constable)',
-            'ACTIVE'
-          ]
-        });
-      } catch (err) {
-        if (err.code === "ER_DUP_ENTRY" || err.errno === 1062) {
-          const verifyVol = await db.execute({
-            sql: "SELECT count(*) as count FROM m_admin_users WHERE username = 'vol_rohan_3248';",
-            args: []
+    // 13. Demo volunteer seeding disabled by default in production (opt-in via ENABLE_DEMO_SEED=true)
+    if (process.env.ENABLE_DEMO_SEED === "true") {
+      const rohanCheck = await db.execute({
+        sql: "SELECT count(*) as count FROM m_admin_users WHERE username = 'vol_rohan_3248' OR mobile = '7023233248';",
+        args: []
+      });
+      if (Number(rohanCheck.rows[0]?.count) === 0) {
+        try {
+          await db.execute({
+            sql: `INSERT INTO m_admin_users (id, username, password_hash, role, full_name, mobile, district_id, district_name, counter_id, counter_name, designation, status, created_at)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
+            args: [
+              'vol-mwesytzg-1025',
+              'vol_rohan_3248',
+              'aa0fd805f03c38fd02fdc24363db6d273fcf1ecf41d468174fa42991912876b4',
+              'EXPO_VOLUNTEER',
+              'ROHAN',
+              '7023233248',
+              'jaipur_comm',
+              'जयपुर पुलिस आयुक्तालय',
+              'counter_01',
+              'काउंटर-01 (21KM हाफ मैराथन - पुरुष)',
+              'कांस्टेबल (Constable)',
+              'ACTIVE'
+            ]
           });
-          if (Number(verifyVol.rows[0]?.count) === 0) {
+        } catch (err) {
+          if (err.code === "ER_DUP_ENTRY" || err.errno === 1062) {
+            const verifyVol = await db.execute({
+              sql: "SELECT count(*) as count FROM m_admin_users WHERE username = 'vol_rohan_3248';",
+              args: []
+            });
+            if (Number(verifyVol.rows[0]?.count) === 0) {
+              throw err;
+            }
+          } else {
             throw err;
           }
-        } else {
-          throw err;
         }
       }
     }
@@ -1169,13 +1171,15 @@ export async function initDatabase(force = false) {
       }
     }
 
-    // 15. Atomic Seed: Initial Demo Participants & Timing Scans
-    const seedCheck = await db.execute({
-      sql: "SELECT count(*) as count FROM m_schema_migrations WHERE id = 'seed_initial_participants_v1';",
-      args: []
-    });
-    if (Number(seedCheck.rows[0]?.count) === 0) {
-      await seedInitialParticipantsAtomically();
+    // 15. Atomic Seed: Initial Demo Participants & Timing Scans (opt-in via ENABLE_DEMO_SEED=true)
+    if (process.env.ENABLE_DEMO_SEED === "true") {
+      const seedCheck = await db.execute({
+        sql: "SELECT count(*) as count FROM m_schema_migrations WHERE id = 'seed_initial_participants_v1';",
+        args: []
+      });
+      if (Number(seedCheck.rows[0]?.count) === 0) {
+        await seedInitialParticipantsAtomically();
+      }
     }
     await syncCoreParticipants();
 
@@ -1384,52 +1388,6 @@ async function syncCoreParticipants() {
       overallRank: 5,
       genderRank: 4,
       finishTime: "01:34:20"
-    },
-    {
-      id: "P-3419",
-      bib: "RJ-10K-3419",
-      name: "Vikram Singh Shekhawat",
-      gender: "male",
-      dob: "1994-08-20",
-      mobile: "9414012345",
-      masked: "XXXXXX2345",
-      emergency: "9414099887",
-      relation: "Brother",
-      blood: "O+",
-      catId: "10k",
-      catName: "10 KM Speed Challenge",
-      distId: "jaipur_comm",
-      distName: "Jaipur",
-      tshirt: "L",
-      certId: "RPM-2027-RAJ-3419",
-      status: "FINISHED",
-      certificateIssued: 1,
-      overallRank: 8,
-      genderRank: 6,
-      finishTime: "00:44:10"
-    },
-    {
-      id: "P-3042",
-      bib: "RJ-05K-3042",
-      name: "Kavita Meena",
-      gender: "female",
-      dob: "1998-07-14",
-      mobile: "9414000002",
-      masked: "XXXXXX0002",
-      emergency: "9414099887",
-      relation: "Guardian",
-      blood: "O+",
-      catId: "5k",
-      catName: "5 KM Community Run",
-      distId: "udaipur",
-      distName: "Udaipur",
-      tshirt: "N/A",
-      certId: "RJ-POL-2027-3042",
-      status: "FINISHED",
-      certificateIssued: 1,
-      overallRank: 12,
-      genderRank: 5,
-      finishTime: null
     }
   ];
 
