@@ -93,6 +93,8 @@ export function RegistrationPage({
 
   const [showAadhaar, setShowAadhaar] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitOverlayStage, setSubmitOverlayStage] = useState(null); // null | 'processing' | 'success'
+  const [submitSuccessBib, setSubmitSuccessBib] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
   const [isSuccess, setIsSuccess] = useState(false);
   const [registeredParticipant, setRegisteredParticipant] = useState(null);
@@ -768,6 +770,8 @@ export function RegistrationPage({
 
     setErrorMessage("");
     setIsSubmitting(true);
+    setSubmitOverlayStage('processing');
+    setSubmitSuccessBib("");
 
     const calculatedDob = formData.dob || `${2027 - (parseInt(formData.age) || 25)}-01-01`;
     const selectedDistId = "jaipur_comm";
@@ -837,15 +841,21 @@ export function RegistrationPage({
     };
 
     const res = await apiRegister(finalPayload);
-    setIsSubmitting(false);
 
     if (!res.success) {
+      setIsSubmitting(false);
+      setSubmitOverlayStage(null);
       setErrorMessage(res.error || (isHindi ? "पंजीकरण में त्रुटि हुई। कृपया पुनः प्रयास करें।" : "Registration failed. Please try again."));
       window.scrollTo({ top: 300, behavior: 'smooth' });
       return;
     }
 
     const p = res.participant;
+    setSubmitSuccessBib(formatBibNumber(p.bibNumber));
+    setSubmitOverlayStage('success');
+    await new Promise((resolve) => setTimeout(resolve, 1050));
+    setSubmitOverlayStage(null);
+    setIsSubmitting(false);
     const maskedIdVal = p.idMasked || getMaskedId(formData.idType, cleanId);
     const fullRecord = {
       id: p.id,
@@ -3542,6 +3552,170 @@ export function RegistrationPage({
   </div>
 
       
+      {/* Option 3: Fintech / Govt Portal Hybrid Processing & Success Overlay */}
+      {submitOverlayStage && (
+        <div
+          role="status"
+          aria-live="polite"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 9999,
+            backgroundColor: 'rgba(10, 22, 48, 0.62)',
+            backdropFilter: 'blur(6px)',
+            WebkitBackdropFilter: 'blur(6px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px',
+            animation: 'rpmOverlayFadeIn 0.22s ease-out forwards'
+          }}
+        >
+          <div
+            style={{
+              width: '100%',
+              maxWidth: '390px',
+              backgroundColor: '#ffffff',
+              borderRadius: '16px',
+              overflow: 'hidden',
+              boxShadow: '0 25px 50px -12px rgba(10, 22, 48, 0.38)',
+              border: '1px solid rgba(226, 232, 240, 0.9)',
+              animation: 'rpmCardPopIn 0.26s cubic-bezier(0.22, 1, 0.36, 1) forwards'
+            }}
+          >
+            {/* Top Animated Shimmer / Progress Bar */}
+            <div style={{ width: '100%', height: '4px', backgroundColor: '#e2e8f0', position: 'relative', overflow: 'hidden' }}>
+              {submitOverlayStage === 'success' ? (
+                <div style={{ width: '100%', height: '100%', backgroundColor: '#16a34a', transition: 'background-color 0.25s ease' }} />
+              ) : (
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: 0,
+                    bottom: 0,
+                    width: '48%',
+                    background: 'linear-gradient(90deg, #0f2b5b 0%, #d97706 50%, #1d4ed8 100%)',
+                    borderRadius: '4px',
+                    animation: 'rpmTopShimmer 1.25s ease-in-out infinite'
+                  }}
+                />
+              )}
+            </div>
+
+            <div style={{ padding: '32px 26px 26px 26px', textAlign: 'center' }}>
+              {submitOverlayStage === 'processing' ? (
+                <>
+                  {/* Shield / Emblem Pulse */}
+                  <div style={{ position: 'relative', width: '82px', height: '82px', margin: '0 auto 18px auto', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <div
+                      style={{
+                        position: 'absolute',
+                        inset: 0,
+                        borderRadius: '50%',
+                        backgroundColor: 'rgba(15, 43, 91, 0.08)',
+                        animation: 'rpmShieldPulse 1.6s ease-in-out infinite'
+                      }}
+                    />
+                    <div
+                      style={{
+                        width: '66px',
+                        height: '66px',
+                        borderRadius: '50%',
+                        backgroundColor: '#f8fafc',
+                        border: '1.5px solid #e2e8f0',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        position: 'relative',
+                        zIndex: 1
+                      }}
+                    >
+                      <PoliceEmblem size={42} />
+                    </div>
+                  </div>
+
+                  <h3 style={{ margin: '0 0 8px 0', fontSize: '1.12rem', fontWeight: 800, color: '#0f172a' }}>
+                    {isHindi ? 'पंजीकरण प्रक्रियाधीन है' : 'Processing Registration'}
+                  </h3>
+                  <p style={{ margin: 0, fontSize: '0.88rem', lineHeight: 1.5, color: '#475569' }}>
+                    {isHindi
+                      ? 'कृपया प्रतीक्षा करें, आपका ई-पास सुरक्षित रूप से तैयार किया जा रहा है...'
+                      : 'Please wait while we securely confirm your entry...'}
+                  </p>
+                </>
+              ) : (
+                <>
+                  {/* Animated Green Checkmark Circle */}
+                  <div style={{ width: '74px', height: '74px', margin: '0 auto 16px auto', animation: 'rpmCheckBounce 0.45s cubic-bezier(0.34, 1.56, 0.64, 1) forwards' }}>
+                    <svg viewBox="0 0 52 52" style={{ width: '100%', height: '100%' }}>
+                      <circle
+                        cx="26"
+                        cy="26"
+                        r="24"
+                        fill="#f0fdf4"
+                        stroke="#16a34a"
+                        strokeWidth="2.5"
+                        style={{ strokeDasharray: 151, strokeDashoffset: 151, animation: 'rpmDrawCircle 0.35s ease-out forwards' }}
+                      />
+                      <path
+                        fill="none"
+                        stroke="#16a34a"
+                        strokeWidth="3.2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        d="M15 27l7 7 15-15"
+                        style={{ strokeDasharray: 38, strokeDashoffset: 38, animation: 'rpmDrawTick 0.3s 0.18s ease-out forwards' }}
+                      />
+                    </svg>
+                  </div>
+
+                  <h3 style={{ margin: '0 0 10px 0', fontSize: '1.18rem', fontWeight: 900, color: '#15803d' }}>
+                    {isHindi ? 'पंजीकरण सफल!' : 'Registration Confirmed!'}
+                  </h3>
+
+                  {submitSuccessBib && (
+                    <div
+                      style={{
+                        display: 'inline-block',
+                        padding: '6px 14px',
+                        borderRadius: '999px',
+                        backgroundColor: '#f1f5f9',
+                        border: '1px solid #cbd5e1',
+                        fontSize: '0.86rem',
+                        fontWeight: 800,
+                        color: '#0f2b5b',
+                        letterSpacing: '0.02em'
+                      }}
+                    >
+                      {isHindi ? 'पंजीकरण संख्या:' : 'Registration ID:'} {submitSuccessBib}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+
+            {/* Subtle Official Portal Footer */}
+            <div
+              style={{
+                backgroundColor: '#f8fafc',
+                borderTop: '1px solid #f1f5f9',
+                padding: '10px 16px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '6px',
+                fontSize: '0.75rem',
+                fontWeight: 600,
+                color: '#64748b'
+              }}
+            >
+              <Lock size={12} />
+              <span>{isHindi ? 'आधिकारिक राजस्थान पुलिस मैराथन पोर्टल' : 'Official Rajasthan Police Marathon Portal'}</span>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Desktop Responsive Layout Styles */}
       <style>{`
         .registration-page-container {
@@ -3554,6 +3728,32 @@ export function RegistrationPage({
           .registration-page-container {
             padding: 0 24px;
           }
+        }
+        @keyframes rpmOverlayFadeIn {
+          from { opacity: 0; }
+          to { opacity: 1; }
+        }
+        @keyframes rpmCardPopIn {
+          from { opacity: 0; transform: scale(0.95) translateY(8px); }
+          to { opacity: 1; transform: scale(1) translateY(0); }
+        }
+        @keyframes rpmTopShimmer {
+          0% { left: -48%; }
+          100% { left: 100%; }
+        }
+        @keyframes rpmShieldPulse {
+          0%, 100% { transform: scale(0.95); opacity: 0.7; }
+          50% { transform: scale(1.12); opacity: 0.25; }
+        }
+        @keyframes rpmCheckBounce {
+          0% { transform: scale(0.8); }
+          100% { transform: scale(1); }
+        }
+        @keyframes rpmDrawCircle {
+          to { stroke-dashoffset: 0; }
+        }
+        @keyframes rpmDrawTick {
+          to { stroke-dashoffset: 0; }
         }
       `}</style>
     </div>
