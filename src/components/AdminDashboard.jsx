@@ -3556,146 +3556,15 @@ export function AdminDashboard({
               </thead>
 
               <tbody>
-
-                {(leaderboardList.length > 0 ? leaderboardList : [
-
-                  {
-
-                    rank: 1,
-
-                    bib_number: "RJ-21K-1001",
-
-                    full_name: "सुनीता राठौड़",
-
-                    district_name: "जयपुर पुलिस आयुक्तालय",
-
-                    category_name: "21 KM Half Marathon",
-
-                    gender: "Female",
-
-                    finish_time: "01:14:22",
-
-                    chip_time: "01:14:05",
-
-                    status: "FINISHED",
-
-                    scans: [
-
-                      { km: 0, time: "06:00:00" },
-
-                      { km: 5, time: "06:17:30" },
-
-                      { km: 10, time: "06:35:10" },
-
-                      { km: 21.1, time: "07:14:22" }
-
-                    ]
-
-                  },
-
-                  {
-
-                    rank: 2,
-
-                    bib_number: "RJ-21K-1002",
-
-                    full_name: "कविराज गुर्जर",
-
-                    district_name: "कोटा शहर",
-
-                    category_name: "21 KM Half Marathon",
-
-                    gender: "Male",
-
-                    finish_time: "01:16:45",
-
-                    chip_time: "01:16:32",
-
-                    status: "FINISHED",
-
-                    scans: [
-
-                      { km: 0, time: "06:00:00" },
-
-                      { km: 5, time: "06:18:02" },
-
-                      { km: 10, time: "06:36:20" },
-
-                      { km: 21.1, time: "07:16:45" }
-
-                    ]
-
-                  },
-
-                  {
-
-                    rank: 3,
-
-                    bib_number: "RJ-21K-1003",
-
-                    full_name: "पूजा शेखावत",
-
-                    district_name: "जोधपुर",
-
-                    category_name: "21 KM Half Marathon",
-
-                    gender: "Female",
-
-                    finish_time: "01:19:10",
-
-                    chip_time: "01:18:50",
-
-                    status: "FINISHED",
-
-                    scans: [
-
-                      { km: 0, time: "06:00:00" },
-
-                      { km: 5, time: "06:19:10" },
-
-                      { km: 10, time: "06:38:40" },
-
-                      { km: 21.1, time: "07:19:10" }
-
-                    ]
-
-                  },
-
-                  {
-
-                    rank: 4,
-
-                    bib_number: "RJ-21K-1004",
-
-                    full_name: "विक्रम सिंह यादव",
-
-                    district_name: "अलवर",
-
-                    category_name: "21 KM Half Marathon",
-
-                    gender: "Male",
-
-                    finish_time: "01:21:05",
-
-                    chip_time: "01:20:48",
-
-                    status: "FINISHED",
-
-                    scans: [
-
-                      { km: 0, time: "06:00:00" },
-
-                      { km: 5, time: "06:19:40" },
-
-                      { km: 10, time: "06:39:50" },
-
-                      { km: 21.1, time: "07:21:05" }
-
-                    ]
-
-                  }
-
-                ]).map((row, idx) => {
+                {leaderboardList.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} style={{ padding: '36px 16px', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.92rem', fontWeight: 600 }}>
+                      {isHindi
+                        ? 'अभी तक कोई रेस टाइमिंग या स्प्लिट स्कैन दर्ज नहीं हुआ है — रेस डे (24 जनवरी 2027) पर लाइव परिणाम यहाँ दिखेंगे।'
+                        : 'No race timing or split scans recorded yet — live standings will appear here on Race Day (24 Jan 2027).'}
+                    </td>
+                  </tr>
+                ) : leaderboardList.map((row, idx) => {
 
                   const rank = row.rank || idx + 1;
 
@@ -3766,12 +3635,12 @@ export function AdminDashboard({
                         <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>{formatLocalizedGender(row.gender, isHindi)}</div>
                       </td>
                       <td style={{ padding: '12px 14px', fontFamily: 'monospace', fontWeight: 700, color: 'var(--text-muted)' }}>
-                        {row.finish_time || (isHindi ? 'दौड़ जारी...' : 'Running...')}
+                        {row.finish_time || '—'}
                       </td>
 
                       <td style={{ padding: '12px 14px', fontFamily: 'monospace', fontWeight: 900, color: 'var(--police-navy-950)', fontSize: '0.92rem' }}>
 
-                        {row.chip_time || row.finish_time || 'N/A'}
+                        {row.chip_time || row.finish_time || '—'}
 
                       </td>
 
@@ -3795,7 +3664,7 @@ export function AdminDashboard({
 
                         ) : (
 
-                          <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Start Mat Checked</span>
+                          <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>—</span>
 
                         )}
 

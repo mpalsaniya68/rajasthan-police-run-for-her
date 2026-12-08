@@ -3893,7 +3893,7 @@ export async function handleApiRequest(req, res) {
       if (!limitCheck.valid) return error(limitCheck.error, 400);
       const limit = limitCheck.value;
 
-      let whereClause = "WHERE 1=1";
+      let whereClause = "WHERE (status = 'FINISHED' OR finish_time IS NOT NULL OR EXISTS (SELECT 1 FROM t_timing_scans s WHERE s.bib_number = participants.bib_number))";
       const args = [];
 
       if (category && category !== "all") {
