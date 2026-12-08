@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 
 import { 
 
@@ -242,6 +242,12 @@ export function AdminDashboard({
 
   const [isLoadingLeaderboard, setIsLoadingLeaderboard] = useState(false);
 
+  const [leaderboardStatus, setLeaderboardStatus] = useState('idle'); // 'idle' | 'loading' | 'success' | 'error'
+
+  const [leaderboardError, setLeaderboardError] = useState('');
+
+  const leaderboardReqIdRef = useRef(0);
+
 
 
   // Synchronize adminUser state when currentUser prop changes
@@ -338,7 +344,11 @@ export function AdminDashboard({
 
   const loadLeaderboardData = async (cat = leadCategory, gen = leadGender) => {
 
+    const reqId = ++leaderboardReqIdRef.current;
+
     setIsLoadingLeaderboard(true);
+    setLeaderboardStatus('loading');
+    setLeaderboardError('');
 
     try {
 
@@ -350,19 +360,35 @@ export function AdminDashboard({
 
       });
 
+      if (reqId !== leaderboardReqIdRef.current) return;
+
       if (res && res.success) {
 
         setLeaderboardList(res.leaderboard || []);
+        setLeaderboardStatus('success');
+
+      } else {
+
+        setLeaderboardStatus('error');
+        setLeaderboardError(res?.error || (isHindi ? 'लीडरबोर्ड लोड करने में त्रुटि हुई।' : 'Failed to load leaderboard.'));
 
       }
 
     } catch (err) {
 
+      if (reqId !== leaderboardReqIdRef.current) return;
+
       console.error("Leaderboard load error:", err);
+      setLeaderboardStatus('error');
+      setLeaderboardError(isHindi ? 'लीडरबोर्ड लोड करने में त्रुटि हुई।' : 'Failed to load leaderboard.');
 
     } finally {
 
-      setIsLoadingLeaderboard(false);
+      if (reqId === leaderboardReqIdRef.current) {
+
+        setIsLoadingLeaderboard(false);
+
+      }
 
     }
 
@@ -3556,12 +3582,38 @@ export function AdminDashboard({
               </thead>
 
               <tbody>
-                {leaderboardList.length === 0 ? (
+                {(isLoadingLeaderboard || leaderboardStatus === 'loading' || leaderboardStatus === 'idle') ? (
                   <tr>
                     <td colSpan={8} style={{ padding: '36px 16px', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.92rem', fontWeight: 600 }}>
-                      {isHindi
-                        ? 'अभी तक कोई रेस टाइमिंग या स्प्लिट स्कैन दर्ज नहीं हुआ है — रेस डे (24 जनवरी 2027) पर लाइव परिणाम यहाँ दिखेंगे।'
-                        : 'No race timing or split scans recorded yet — live standings will appear here on Race Day (24 Jan 2027).'}
+                      {isHindi ? 'लीडरबोर्ड डेटा लोड हो रहा है...' : 'Loading leaderboard standings...'}
+                    </td>
+                  </tr>
+                ) : leaderboardStatus === 'error' ? (
+                  <tr>
+                    <td colSpan={8} style={{ padding: '32px 16px', textAlign: 'center' }}>
+                      <div style={{ color: '#b91c1c', fontSize: '0.92rem', fontWeight: 700, marginBottom: '12px' }}>
+                        {leaderboardError || (isHindi ? 'लीडरबोर्ड लोड करने में त्रुटि हुई।' : 'Failed to load leaderboard.')}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => loadLeaderboardData(leadCategory, leadGender)}
+                        className="btn-secondary"
+                        style={{ padding: '7px 16px', fontSize: '0.82rem', fontWeight: 700 }}
+                      >
+                        {isHindi ? '🔄 पुनः प्रयास करें' : '🔄 Refresh Standings'}
+                      </button>
+                    </td>
+                  </tr>
+                ) : leaderboardList.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} style={{ padding: '36px 16px', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.92rem', fontWeight: 600 }}>
+                      {(leadCategory !== 'all' || leadGender !== 'all')
+                        ? (isHindi
+                          ? 'चयनित श्रेणी या लिंग फ़िल्टर के लिए कोई परिणाम नहीं मिला।'
+                          : 'No results match the selected category or gender filters.')
+                        : (isHindi
+                          ? 'अभी तक कोई रेस टाइमिंग या स्प्लिट स्कैन दर्ज नहीं हुआ है — रेस डे (24 जनवरी 2027) पर लाइव परिणाम यहाँ दिखेंगे।'
+                          : 'No race timing or split scans recorded yet — live standings will appear here on Race Day (24 Jan 2027).')}
                     </td>
                   </tr>
                 ) : leaderboardList.map((row, idx) => {

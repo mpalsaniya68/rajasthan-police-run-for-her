@@ -2,6 +2,39 @@ import React from 'react';
 import { Trophy, Medal, Award, Shirt, UtensilsCrossed } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 
+function DivisionPills({ isHindi }) {
+  const pills = [
+    { label: isHindi ? 'पुरुष' : 'Men', bg: '#eff6ff', color: '#1d4ed8', border: '#bfdbfe' },
+    { label: isHindi ? 'महिला' : 'Women', bg: '#fff1f2', color: '#be123c', border: '#fecdd3' },
+    { label: isHindi ? 'से.नि. पुलिस' : 'Retd. Police', bg: '#fefce8', color: '#a16207', border: '#fde68a' }
+  ];
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
+      <span style={{ fontSize: '0.68rem', fontWeight: 700, color: '#64748b', whiteSpace: 'nowrap' }}>
+        {isHindi ? 'प्रति वर्ग:' : 'Per category:'}
+      </span>
+      {pills.map((p) => (
+        <span
+          key={p.label}
+          style={{
+            fontSize: '0.68rem',
+            fontWeight: 800,
+            padding: '2px 7px',
+            borderRadius: '999px',
+            background: p.bg,
+            color: p.color,
+            border: `1px solid ${p.border}`,
+            lineHeight: 1.35,
+            whiteSpace: 'nowrap'
+          }}
+        >
+          {p.label}
+        </span>
+      ))}
+    </div>
+  );
+}
+
 export function PrizePodiumSection({ onOpenRegister }) {
   const { t, isHindi } = useLanguage();
 
@@ -45,10 +78,11 @@ export function PrizePodiumSection({ onOpenRegister }) {
             position: 'relative'
           }}>
             <div>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '18px' }}>
-                <h3 style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--police-navy-950)', margin: 0 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', marginBottom: '18px' }}>
+                <h3 style={{ fontSize: '1.2rem', fontWeight: 800, color: 'var(--police-navy-950)', margin: 0 }}>
                   {isHindi ? '21 KM हाफ मैराथन' : '21 KM Half Marathon'}
                 </h3>
+                <DivisionPills isHindi={isHindi} />
               </div>
 
               {/* Podium Breakdown */}
@@ -124,10 +158,11 @@ export function PrizePodiumSection({ onOpenRegister }) {
             position: 'relative'
           }}>
             <div>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '18px' }}>
-                <h3 style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--police-navy-950)', margin: 0 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', marginBottom: '18px' }}>
+                <h3 style={{ fontSize: '1.2rem', fontWeight: 800, color: 'var(--police-navy-950)', margin: 0 }}>
                   {isHindi ? '10 KM स्पीड रन' : '10 KM Speed Run'}
                 </h3>
+                <DivisionPills isHindi={isHindi} />
               </div>
 
               {/* Podium Breakdown */}
@@ -260,19 +295,6 @@ export function PrizePodiumSection({ onOpenRegister }) {
           </div>
 
         </div>
-
-        {/* Category Separation Note */}
-        <p style={{
-          margin: 0,
-          textAlign: 'center',
-          fontSize: '0.88rem',
-          fontWeight: 600,
-          color: '#475569'
-        }}>
-          {isHindi
-            ? 'नोट: उपरोक्त पुरस्कार पुरुष, महिला एवं सेवानिवृत्त पुलिसकर्मी वर्गों में अलग-अलग प्रदान किए जाएँगे।'
-            : 'Note: Awarded separately across three categories: Men, Women, and Retired Police Personnel.'}
-        </p>
       </div>
     </section>
   );
