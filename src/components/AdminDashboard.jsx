@@ -1551,7 +1551,7 @@ export function AdminDashboard({
                 <QrCode size={15} color="#16a34a" />
               </div>
               <div style={{ fontSize: '1.45rem', fontWeight: 900, color: '#166534', lineHeight: 1.1 }}>
-                {(certStats?.gateScanned || liveStats?.gateScanned || 2480).toLocaleString()}
+                {(certStats?.gateScanned ?? liveStats?.gateScanned ?? 0).toLocaleString()}
               </div>
               <div style={{ fontSize: '0.7rem', color: '#15803d', marginTop: '4px', fontWeight: 600 }}>
                 {isHindi ? '✓ क्यूआर कोड द्वारा अधिकृत प्रवेश' : '✓ Authorized QR Gate Entry'}
@@ -1573,7 +1573,7 @@ export function AdminDashboard({
                 <Award size={15} color="#d97706" />
               </div>
               <div style={{ fontSize: '1.45rem', fontWeight: 900, color: '#854d0e', lineHeight: 1.1 }}>
-                {(certStats?.certificatesIssued || 1920).toLocaleString()}
+                {(certStats?.certificatesIssued ?? liveStats?.certificatesIssued ?? 0).toLocaleString()}
               </div>
               <div style={{ fontSize: '0.7rem', color: '#a16207', marginTop: '4px' }}>
                 {isHindi ? 'डिजिटल प्रमाणीकरण डिस्पैच' : 'Digital Verification Dispatch'}

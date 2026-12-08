@@ -96,11 +96,13 @@ export function CertificateHub({ registrations = [] }) {
     setCertNoticePopup(null);
 
     const onRunnerFound = (runner) => {
-      setSelectedRunner(runner);
-      setIsSearchedResult(true);
       if (!checkRunnerIssued(runner)) {
+        setSelectedRunner(madanRunner);
+        setIsSearchedResult(false);
         openNotIssuedPopup();
       } else {
+        setSelectedRunner(runner);
+        setIsSearchedResult(true);
         setSearchFeedback({
           type: 'success',
           message: isHindi

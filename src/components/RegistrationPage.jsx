@@ -734,8 +734,13 @@ export function RegistrationPage({
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!formData.fullName.trim()) {
+    const trimmedFullName = formData.fullName.trim();
+    if (!trimmedFullName) {
       alert(isHindi ? "कृपया अपना पूरा नाम दर्ज करें।" : "Please enter your full name.");
+      return;
+    }
+    if (!/^[A-Za-z][A-Za-z .'-]{1,99}$/.test(trimmedFullName)) {
+      alert(isHindi ? "कृपया अपना पूरा नाम केवल अंग्रेज़ी (English) अक्षरों में दर्ज करें।" : "Please enter your full name using English letters only.");
       return;
     }
     const cleanMobile = formData.mobile.replace(/\D/g, "");
@@ -3281,15 +3286,16 @@ export function RegistrationPage({
                     {/* पूरा नाम */}
                     <div>
                       <label style={{ display: 'block', fontSize: '0.86rem', fontWeight: 700, color: 'var(--police-navy-900)', marginBottom: '6px' }}>
-                        {isHindi ? 'पूरा नाम' : 'Full Name'} <span style={{ color: '#ef4444' }}>*</span>:
+                        {isHindi ? 'पूरा नाम (केवल English में)' : 'Full Name (English Only)'} <span style={{ color: '#ef4444' }}>*</span>:
                       </label>
                       <input
                         type="text"
                         required
-                        placeholder={isHindi ? "उदा. सुनीता चौधरी" : "e.g. Sunita Choudhary"}
+                        placeholder={isHindi ? "उदा. Sunita Choudhary" : "e.g. Sunita Choudhary"}
                         value={formData.fullName}
                         onChange={(e) => {
-                          setFormData({ ...formData, fullName: e.target.value });
+                          const englishOnly = e.target.value.replace(/[^A-Za-z .'-]/g, '');
+                          setFormData({ ...formData, fullName: englishOnly });
                           setStepError('');
                         }}
                         style={{ width: '100%', padding: '11px 13px', borderRadius: '8px', border: '1px solid var(--border-medium)', fontSize: '0.94rem' }}

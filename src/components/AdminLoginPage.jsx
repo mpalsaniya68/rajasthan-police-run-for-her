@@ -505,8 +505,8 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
                       onChange={(e) => setFpIdentifier(e.target.value)}
                       required
                       placeholder={accessType === 'expo'
-                        ? (isHindi ? 'उदा. vol_rohan_3248 अथवा 7023233248' : 'e.g. vol_rohan_3248 or 7023233248')
-                        : (isHindi ? 'उदा. phq_admin अथवा 7023233248' : 'e.g. phq_admin or 7023233248')}
+                        ? (isHindi ? 'वॉलंटियर आईडी या पंजीकृत मोबाइल नंबर दर्ज करें' : 'Enter Volunteer ID or registered mobile number')
+                        : (isHindi ? 'उपयोगकर्ता नाम या पंजीकृत मोबाइल नंबर दर्ज करें' : 'Enter Username or registered mobile number')}
                       style={{
                         width: '100%',
                         padding: '10px 12px',
@@ -1075,7 +1075,7 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
                           value={username}
                           onChange={(e) => setUsername(e.target.value)}
                           required
-                          placeholder={isHindi ? 'उदा. phq_admin' : 'e.g. phq_admin'}
+                          placeholder={isHindi ? 'उपयोगकर्ता नाम / अधिकारी आईडी दर्ज करें' : 'Enter Username / Officer ID'}
                           style={{
                             width: '100%',
                             padding: '10px 12px 10px 38px',

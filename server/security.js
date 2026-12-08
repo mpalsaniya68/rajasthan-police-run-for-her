@@ -36,7 +36,7 @@ export function isValidEmail(email) {
 }
 
 export const registrationSchema = z.object({
-  fullName: z.string().min(2, "नाम कम से कम 2 अक्षर का होना चाहिए").max(100).trim(),
+  fullName: z.string().trim().min(2, "नाम कम से कम 2 अक्षर का होना चाहिए").max(100).regex(/^[A-Za-z][A-Za-z .'-]*$/, "कृपया पूरा नाम केवल अंग्रेज़ी (English) अक्षरों में दर्ज करें।"),
   gender: z.string().transform(v => v.toLowerCase()).pipe(z.enum(["female", "male", "other"])),
   dob: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "अमान्य जन्म तिथि प्रारूप (YYYY-MM-DD)"),
   mobile: z.string().regex(/^[6-9]\d{9}$/, "वैध 10-अंकीय भारतीय मोबाइल नंबर दर्ज करें (6, 7, 8 या 9 से शुरू होना आवश्यक है)"),
