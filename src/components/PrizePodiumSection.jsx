@@ -28,7 +28,7 @@ export function PrizePodiumSection({ onOpenRegister }) {
           display: 'grid',
           gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))',
           gap: '24px',
-          marginBottom: '32px'
+          marginBottom: '20px'
         }}>
           
           {/* CARD 1: 21 KM Half Marathon */}
@@ -260,6 +260,19 @@ export function PrizePodiumSection({ onOpenRegister }) {
           </div>
 
         </div>
+
+        {/* Category Separation Note */}
+        <p style={{
+          margin: 0,
+          textAlign: 'center',
+          fontSize: '0.88rem',
+          fontWeight: 600,
+          color: '#475569'
+        }}>
+          {isHindi
+            ? 'नोट: उपरोक्त पुरस्कार पुरुष, महिला एवं सेवानिवृत्त पुलिसकर्मी वर्गों में अलग-अलग प्रदान किए जाएँगे।'
+            : 'Note: Awarded separately across three categories: Men, Women, and Retired Police Personnel.'}
+        </p>
       </div>
     </section>
   );

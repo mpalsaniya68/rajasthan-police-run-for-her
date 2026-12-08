@@ -645,8 +645,9 @@ export async function handleApiRequest(req, res) {
       const fpOtpKey = `FP:${String(u.id).replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 48)}`;
 
       await db.execute({
-        sql: `REPLACE INTO otp_codes (mobile, code, expires_at, attempts, sent_at)
-              VALUES (?, ?, ?, 0, ?)`,
+        sql: `INSERT INTO otp_codes (mobile, code, expires_at, attempts, sent_at)
+              VALUES (?, ?, ?, 0, ?)
+              ON DUPLICATE KEY UPDATE code = VALUES(code), expires_at = VALUES(expires_at), attempts = 0, sent_at = VALUES(sent_at);`,
         args: [fpOtpKey, hashOtpCode(fpOtpKey, otpCode), expiresAt, sentAt]
       });
 
@@ -725,16 +726,24 @@ export async function handleApiRequest(req, res) {
         return error("OTP नहीं मिला अथवा समाप्त हो चुका है। कृपया पुनः OTP भेजें।", 400);
       }
 
+      const invalidateFpOtp = async () => {
+        try {
+          await db.execute({ sql: "DELETE FROM otp_codes WHERE mobile = ?", args: [fpOtpKey] });
+        } catch {
+          await db.execute({ sql: "UPDATE otp_codes SET expires_at = 0, attempts = 99 WHERE mobile = ?", args: [fpOtpKey] });
+        }
+      };
+
       const { code: savedCode, expires_at: expiresAt, attempts } = otpRow.rows[0];
       const expNum = Number(expiresAt);
       const expiryTime = Number.isFinite(expNum) ? expNum : Date.parse(expiresAt);
       if (!Number.isFinite(expiryTime) || Date.now() > expiryTime) {
-        await db.execute({ sql: "DELETE FROM otp_codes WHERE mobile = ?", args: [fpOtpKey] });
+        await invalidateFpOtp();
         return error("OTP की समय सीमा समाप्त हो चुकी है। कृपया नया OTP मंगाएं।", 400);
       }
 
       if (attempts >= 5) {
-        await db.execute({ sql: "DELETE FROM otp_codes WHERE mobile = ?", args: [fpOtpKey] });
+        await invalidateFpOtp();
         return error("अत्यधिक गलत OTP प्रयास। कृपया नया OTP मंगाएं।", 429);
       }
 
@@ -743,7 +752,7 @@ export async function handleApiRequest(req, res) {
         return error("अमान्य OTP कोड! कृपया सही 6-अंकीय OTP दर्ज करें।", 400);
       }
 
-      await db.execute({ sql: "DELETE FROM otp_codes WHERE mobile = ?", args: [fpOtpKey] });
+      await invalidateFpOtp();
 
       const newPasswordHash = hashPassword(newPassword);
       await db.execute({
@@ -3042,15 +3051,17 @@ export async function handleApiRequest(req, res) {
 
       try {
         await db.execute({
-          sql: `REPLACE INTO otp_codes (mobile, code, expires_at, attempts, sent_at)
-                VALUES (?, ?, ?, 0, ?)`,
+          sql: `INSERT INTO otp_codes (mobile, code, expires_at, attempts, sent_at)
+                VALUES (?, ?, ?, 0, ?)
+                ON DUPLICATE KEY UPDATE code = VALUES(code), expires_at = VALUES(expires_at), attempts = 0, sent_at = VALUES(sent_at);`,
           args: [primaryOtpKey, hashOtpCode(primaryOtpKey, code), expiresAt, sentAt]
         });
       } catch (otpDbErr) {
         if (otpDbErr.errno === 1406 || otpDbErr.code === "ER_DATA_TOO_LONG") {
           await db.execute({
-            sql: `REPLACE INTO otp_codes (mobile, code, expires_at, attempts, sent_at)
-                  VALUES (?, ?, ?, 0, ?)`,
+            sql: `INSERT INTO otp_codes (mobile, code, expires_at, attempts, sent_at)
+                  VALUES (?, ?, ?, 0, ?)
+                  ON DUPLICATE KEY UPDATE code = VALUES(code), expires_at = VALUES(expires_at), attempts = 0, sent_at = VALUES(sent_at);`,
             args: [compactOtpKey, hashOtpCode(compactOtpKey, code), expiresAt, sentAt]
           });
         } else {
