@@ -3789,6 +3789,75 @@ export async function handleApiRequest(req, res) {
       const catRes = await db.execute({ sql: `SELECT category_name, count(*) as count FROM participants ${whereClause} GROUP BY category_name;`, args });
       const genderRes = await db.execute({ sql: `SELECT gender, count(*) as count FROM participants ${whereClause} GROUP BY gender;`, args });
       const distRes = await db.execute({ sql: `SELECT district_name, count(*) as count FROM participants ${whereClause} GROUP BY district_name;`, args });
+      const tshirtRes = await db.execute({
+        sql: `SELECT UPPER(TRIM(tshirt_size)) as size, count(*) as count FROM participants ${whereClause} GROUP BY UPPER(TRIM(tshirt_size));`,
+        args
+      });
+      const jaipurTshirtRes = await db.execute({
+        sql: `SELECT UPPER(TRIM(tshirt_size)) as size, count(*) as count FROM participants WHERE (district_id = 'jaipur_comm' OR LOWER(district_name) LIKE '%jaipur%' OR district_name LIKE '%जयपुर%') GROUP BY UPPER(TRIM(tshirt_size));`,
+        args: []
+      });
+      const ageRes = await db.execute({
+        sql: `SELECT
+                CASE
+                  WHEN dob IS NULL THEN 'N/A'
+                  WHEN TIMESTAMPDIFF(YEAR, dob, '2027-01-24') < 18 THEN 'Under 18'
+                  WHEN TIMESTAMPDIFF(YEAR, dob, '2027-01-24') BETWEEN 18 AND 25 THEN '18-25'
+                  WHEN TIMESTAMPDIFF(YEAR, dob, '2027-01-24') BETWEEN 26 AND 30 THEN '26-30'
+                  WHEN TIMESTAMPDIFF(YEAR, dob, '2027-01-24') BETWEEN 31 AND 40 THEN '31-40'
+                  WHEN TIMESTAMPDIFF(YEAR, dob, '2027-01-24') BETWEEN 41 AND 50 THEN '41-50'
+                  ELSE '51+'
+                END AS age_group,
+                count(*) AS count
+              FROM participants
+              ${whereClause}
+              GROUP BY age_group;`,
+        args
+      });
+      const bloodRes = await db.execute({
+        sql: `SELECT COALESCE(NULLIF(UPPER(TRIM(blood_group)), ''), 'N/A') as blood_group, count(*) as count FROM participants ${whereClause} GROUP BY COALESCE(NULLIF(UPPER(TRIM(blood_group)), ''), 'N/A') ORDER BY count DESC;`,
+        args
+      });
+      const instRes = await db.execute({
+        sql: `SELECT COALESCE(NULLIF(TRIM(institution), ''), 'General Citizen') as institution, count(*) as count FROM participants ${whereClause} GROUP BY COALESCE(NULLIF(TRIM(institution), ''), 'General Citizen') ORDER BY count DESC LIMIT 10;`,
+        args
+      });
+
+      // Build last 14 event-local (IST / Asia/Kolkata) calendar dates, preserving zero-registration days
+      const istTodayStr = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+      const [ty, tm, td] = istTodayStr.split("-").map(Number);
+      const last14Dates = [];
+      for (let i = 13; i >= 0; i--) {
+        const d = new Date(Date.UTC(ty, tm - 1, td - i));
+        last14Dates.push(d.toISOString().slice(0, 10));
+      }
+      const startDateStr = `${last14Dates[0]} 00:00:00`;
+      const trendWhere = whereClause ? `${whereClause} AND created_at >= ?` : `WHERE created_at >= ?`;
+      const trendRes = await db.execute({
+        sql: `SELECT DATE_FORMAT(created_at, '%Y-%m-%d') as reg_date, count(*) as count FROM participants ${trendWhere} GROUP BY DATE_FORMAT(created_at, '%Y-%m-%d');`,
+        args: [...args, startDateStr]
+      });
+      const trendCountMap = new Map((trendRes.rows || []).map((r) => [String(r.reg_date), Number(r.count) || 0]));
+      const dailyTrend = last14Dates.map((date) => ({ date, count: trendCountMap.get(date) || 0 }));
+
+      const mapTshirtRows = (rows) => {
+        const counts = { XS: 0, S: 0, M: 0, L: 0, XL: 0, XXL: 0 };
+        for (const row of rows || []) {
+          const sz = String(row.size || "").toUpperCase();
+          if (Object.prototype.hasOwnProperty.call(counts, sz)) {
+            counts[sz] = Number(row.count) || 0;
+          }
+        }
+        return counts;
+      };
+      const tshirtCounts = mapTshirtRows(tshirtRes.rows);
+      const jaipurTshirtCounts = mapTshirtRows(jaipurTshirtRes.rows);
+
+      const ageGroupOrder = ["Under 18", "18-25", "26-30", "31-40", "41-50", "51+", "N/A"];
+      const ageCountMap = new Map((ageRes.rows || []).map((r) => [String(r.age_group), Number(r.count) || 0]));
+      const byAgeGroup = ageGroupOrder
+        .filter((g) => g !== "N/A" || ageCountMap.has("N/A"))
+        .map((g) => ({ ageGroup: g, count: ageCountMap.get(g) || 0 }));
 
       const total = Number(totalRes.rows[0]?.count) || 0;
       const kitsDistributed = Number(kitRes.rows[0]?.count) || 0;
@@ -3802,7 +3871,13 @@ export async function handleApiRequest(req, res) {
           medicalAlerts: Number(medicalRes.rows[0]?.count) || 0,
           byCategory: catRes.rows,
           byGender: genderRes.rows,
-          byDistrict: distRes.rows
+          byDistrict: distRes.rows,
+          tshirtCounts,
+          jaipurTshirtCounts,
+          byAgeGroup,
+          byBloodGroup: (bloodRes.rows || []).map((r) => ({ bloodGroup: r.blood_group, count: Number(r.count) || 0 })),
+          byInstitution: (instRes.rows || []).map((r) => ({ institution: r.institution, count: Number(r.count) || 0 })),
+          dailyTrend
         }
       });
     }

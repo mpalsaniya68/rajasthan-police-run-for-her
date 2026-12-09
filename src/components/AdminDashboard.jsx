@@ -9,7 +9,7 @@ import {
   Zap, RefreshCw, ArrowLeft,
 
   PackageCheck, Trophy, QrCode, Users, Award, Eye, Mail, Check, HeartPulse,
-  Printer, Radio, Filter, X, Phone, Bell
+  Printer, Radio, Filter, X, Phone, Bell, BarChart3
 } from 'lucide-react';
 
 import { PoliceEmblem, OfficialGoldSeal, RunForHerBadge } from './Emblems';
@@ -244,6 +244,10 @@ export function AdminDashboard({
 
   const [leaderboardStatus, setLeaderboardStatus] = useState('idle'); // 'idle' | 'loading' | 'success' | 'error'
 
+  const [statsStatus, setStatsStatus] = useState('idle'); // 'idle' | 'loading' | 'success' | 'error'
+  const [statsError, setStatsError] = useState('');
+  const [isLoadingStats, setIsLoadingStats] = useState(false);
+  const statsReqIdRef = useRef(0);
   const [leaderboardError, setLeaderboardError] = useState('');
 
   const leaderboardReqIdRef = useRef(0);
@@ -299,15 +303,63 @@ export function AdminDashboard({
     }
   };
 
-  const loadLiveDashboardData = async (filterDist = districtFilter) => {
-    setIsLoadingDb(true);
+  const resolveDistParam = (filterDist = districtFilter) => {
+    const safeFilterDist = typeof filterDist === 'string' ? filterDist : districtFilter;
+    return isDistrictRole
+      ? (adminUser.districtId || adminUser.districtName)
+      : (safeFilterDist && safeFilterDist !== 'all' ? (safeFilterDist === 'jaipur' ? 'Jaipur' : safeFilterDist) : undefined);
+  };
+
+  const loadLiveStatsOnly = async (filterDist = districtFilter) => {
+    const reqId = ++statsReqIdRef.current;
+    setIsLoadingStats(true);
+    setStatsStatus('loading');
+    setStatsError('');
     try {
-      const distParam = isDistrictRole 
-        ? (adminUser.districtId || adminUser.districtName) 
-        : (filterDist && filterDist !== 'all' ? (filterDist === 'jaipur' ? 'Jaipur' : filterDist) : undefined);
+      const distParam = resolveDistParam(filterDist);
+      const [statsOutcome, certOutcome] = await Promise.allSettled([
+        apiGetAdminStats(distParam),
+        apiGetCertificateStats(distParam)
+      ]);
+      if (reqId !== statsReqIdRef.current) return;
+
+      if (statsOutcome.status === 'fulfilled' && statsOutcome.value && statsOutcome.value.success) {
+        setLiveStats(statsOutcome.value.stats);
+        setStatsStatus('success');
+      } else {
+        setStatsStatus('error');
+        setStatsError(
+          (statsOutcome.status === 'fulfilled' && statsOutcome.value?.error) ||
+          (isHindi ? 'विश्लेषण डेटा लोड करने में त्रुटि हुई।' : 'Failed to load analytics data.')
+        );
+      }
+
+      if (certOutcome.status === 'fulfilled' && certOutcome.value && certOutcome.value.success && certOutcome.value.stats) {
+        setCertStats(certOutcome.value.stats);
+      }
+    } catch (err) {
+      if (reqId !== statsReqIdRef.current) return;
+      console.error("Failed to load live analytics stats:", err);
+      setStatsStatus('error');
+      setStatsError(isHindi ? 'विश्लेषण डेटा लोड करने में त्रुटि हुई।' : 'Failed to load analytics data.');
+    } finally {
+      if (reqId === statsReqIdRef.current) {
+        setIsLoadingStats(false);
+      }
+    }
+  };
+
+  const loadLiveDashboardData = async (filterDist = districtFilter) => {
+    const reqId = ++statsReqIdRef.current;
+    setIsLoadingDb(true);
+    setIsLoadingStats(true);
+    setStatsStatus('loading');
+    setStatsError('');
+    try {
+      const distParam = resolveDistParam(filterDist);
       const safePage = Math.max(1, Number(currentPage) || 1);
       const safeSize = Math.min(500, Math.max(1, Number(pageSize) || 15));
-      const [statsRes, partsRes, certRes] = await Promise.all([
+      const [statsOutcome, partsOutcome, certOutcome] = await Promise.allSettled([
         apiGetAdminStats(distParam),
         apiGetAdminParticipants({
           district: distParam,
@@ -321,20 +373,37 @@ export function AdminDashboard({
         apiGetCertificateStats(distParam)
       ]);
 
-      if (statsRes && statsRes.success) {
-        setLiveStats(statsRes.stats);
+      if (partsOutcome.status === 'fulfilled' && partsOutcome.value && partsOutcome.value.success && Array.isArray(partsOutcome.value.participants)) {
+        setDbParticipants(partsOutcome.value.participants);
+        setDbTotalParticipants(Number(partsOutcome.value.total) || 0);
       }
-      if (partsRes && partsRes.success && Array.isArray(partsRes.participants)) {
-        setDbParticipants(partsRes.participants);
-        setDbTotalParticipants(Number(partsRes.total) || 0);
+
+      if (reqId !== statsReqIdRef.current) return;
+
+      if (statsOutcome.status === 'fulfilled' && statsOutcome.value && statsOutcome.value.success) {
+        setLiveStats(statsOutcome.value.stats);
+        setStatsStatus('success');
+      } else {
+        setStatsStatus('error');
+        setStatsError(
+          (statsOutcome.status === 'fulfilled' && statsOutcome.value?.error) ||
+          (isHindi ? 'डैशबोर्ड आंकड़े लोड करने में त्रुटि हुई।' : 'Failed to load dashboard stats.')
+        );
       }
-      if (certRes && certRes.success && certRes.stats) {
-        setCertStats(certRes.stats);
+      if (certOutcome.status === 'fulfilled' && certOutcome.value && certOutcome.value.success && certOutcome.value.stats) {
+        setCertStats(certOutcome.value.stats);
       }
     } catch (err) {
       console.error("Failed to load live admin data:", err);
+      if (reqId === statsReqIdRef.current) {
+        setStatsStatus('error');
+        setStatsError(isHindi ? 'डैशबोर्ड आंकड़े लोड करने में त्रुटि हुई।' : 'Failed to load dashboard stats.');
+      }
     } finally {
       setIsLoadingDb(false);
+      if (reqId === statsReqIdRef.current) {
+        setIsLoadingStats(false);
+      }
     }
   };
 
@@ -1476,7 +1545,7 @@ export function AdminDashboard({
 
               <button
                 type="button"
-                onClick={loadLiveDashboardData}
+                onClick={() => loadLiveDashboardData()}
                 disabled={isLoadingDb}
                 style={{
                   background: 'var(--police-navy-50)',
@@ -1631,9 +1700,7 @@ export function AdminDashboard({
             <span>{isHindi ? 'धावक सूची एवं CSV' : 'Runner Directory & CSV'}</span>
           </button>
 
-          {/* Show RFID Kit, Leaderboard & Live Radar ONLY for PHQ Level */}
-          {!isDistrictRole ? (
-            <>
+          {/* PHQ Command Tabs */}
               {/* Point 1: RFID Kit Distribution / Allotment Counter */}
               <button
                 onClick={() => setAdminTab("kit_counter")}
@@ -1765,96 +1832,31 @@ export function AdminDashboard({
                 <Bell size={15} color={adminTab === "home_notice" ? "#dc2626" : "#64748b"} />
                 <span>{isHindi ? 'होम पॉपअप सूचना' : 'Home Popup Notice'}</span>
               </button>
-            </>
-          ) : (
-            <>
-              {/* District Specific Tabs */}
-              <button
-                onClick={() => setAdminTab("district_certificates")}
-                style={{
-                  padding: '12px 16px',
-                  fontSize: '0.85rem',
-                  fontWeight: adminTab === "district_certificates" ? 800 : 600,
-                  background: 'transparent',
-                  border: 'none',
-                  borderBottom: adminTab === "district_certificates" ? '3px solid #2563eb' : '3px solid transparent',
-                  color: adminTab === "district_certificates" ? '#1d4ed8' : '#475569',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  whiteSpace: 'nowrap'
-                }}
-              >
-                <QrCode size={15} color={adminTab === "district_certificates" ? "#2563eb" : "#64748b"} />
-                <span>{isHindi ? 'जिला प्रमाण पत्र' : 'District Certificates'}</span>
-              </button>
 
-              <button
-                onClick={() => setAdminTab("district_medical")}
-                style={{
-                  padding: '12px 16px',
-                  fontSize: '0.85rem',
-                  fontWeight: adminTab === "district_medical" ? 800 : 600,
-                  background: 'transparent',
-                  border: 'none',
-                  borderBottom: adminTab === "district_medical" ? '3px solid #dc2626' : '3px solid transparent',
-                  color: adminTab === "district_medical" ? '#dc2626' : '#475569',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  whiteSpace: 'nowrap'
-                }}
-              >
-                <Shield size={15} color={adminTab === "district_medical" ? "#1e40af" : "#64748b"} />
-                <span>{isHindi ? 'सुरक्षा व आपातकालीन डेस्क' : 'Safety & Emergency Desk'}</span>
-              </button>
-
-              <button
-                onClick={() => setAdminTab("broadcast")}
-                style={{
-                  padding: '12px 16px',
-                  fontSize: '0.85rem',
-                  fontWeight: adminTab === "broadcast" ? 800 : 600,
-                  background: 'transparent',
-                  border: 'none',
-                  borderBottom: adminTab === "broadcast" ? '3px solid #059669' : '3px solid transparent',
-                  color: adminTab === "broadcast" ? '#047857' : '#475569',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  whiteSpace: 'nowrap'
-                }}
-              >
-                <Send size={15} color={adminTab === "broadcast" ? "#059669" : "#64748b"} />
-                <span>{isHindi ? 'संदेश प्रसारण' : 'Broadcast Center'}</span>
-              </button>
-
-              {/* Point 6: Home Page Dynamic Popup Notice Manager */}
-              <button
-                onClick={() => setAdminTab("home_notice")}
-                style={{
-                  padding: '12px 16px',
-                  fontSize: '0.85rem',
-                  fontWeight: adminTab === "home_notice" ? 800 : 600,
-                  background: 'transparent',
-                  border: 'none',
-                  borderBottom: adminTab === "home_notice" ? '3px solid #dc2626' : '3px solid transparent',
-                  color: adminTab === "home_notice" ? '#b91c1c' : '#475569',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  whiteSpace: 'nowrap'
-                }}
-              >
-                <Bell size={15} color={adminTab === "home_notice" ? "#dc2626" : "#64748b"} />
-                <span>{isHindi ? 'होम पॉपअप सूचना' : 'Home Popup Notice'}</span>
-              </button>
-            </>
-          )}
+          {/* Analytics Tab (Visible to all Command & District Admins) */}
+          <button
+            onClick={() => {
+              setAdminTab("analytics");
+              loadLiveStatsOnly();
+            }}
+            style={{
+              padding: '12px 16px',
+              fontSize: '0.85rem',
+              fontWeight: adminTab === "analytics" ? 800 : 600,
+              background: 'transparent',
+              border: 'none',
+              borderBottom: adminTab === "analytics" ? '3px solid #7c3aed' : '3px solid transparent',
+              color: adminTab === "analytics" ? '#6d28d9' : '#475569',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px',
+              whiteSpace: 'nowrap'
+            }}
+          >
+            <BarChart3 size={15} color={adminTab === "analytics" ? "#7c3aed" : "#64748b"} />
+            <span>{isHindi ? 'डेटा विश्लेषण' : 'Data Analytics'}</span>
+          </button>
         </div>
 
         {/* Admin Body (Mobile Responsive Scrollable) */}
@@ -2008,9 +2010,9 @@ export function AdminDashboard({
 
 
 
-          {/* T-Shirt Logistics Strip (Hidden for District SP, as per user requirement) */}
+          {/* T-Shirt Logistics Strip (Hidden for District Admins) */}
 
-          {!isDistrictRole && (
+          {adminUser?.role !== 'DISTRICT' && (
 
             <div className="gov-card" style={{ padding: '12px 16px', marginBottom: '18px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
 
@@ -2024,11 +2026,11 @@ export function AdminDashboard({
 
               <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
 
-                {Object.entries(tshirtCounts).map(([sz, count]) => (
+                {Object.entries(liveStats?.jaipurTshirtCounts || liveStats?.tshirtCounts || tshirtCounts).map(([sz, count]) => (
 
                   <div key={sz} style={{ background: 'var(--police-navy-50)', padding: '3px 8px', borderRadius: '4px', fontSize: '0.75rem', border: '1px solid var(--border-subtle)' }}>
 
-                    <span style={{ color: 'var(--text-muted)' }}>{sz}:</span> <strong style={{ color: 'var(--police-navy-900)' }}>{count + 350}</strong>
+                    <span style={{ color: 'var(--text-muted)' }}>{sz}:</span> <strong style={{ color: 'var(--police-navy-900)' }}>{Number(count || 0).toLocaleString()}</strong>
 
                   </div>
 
@@ -2181,7 +2183,7 @@ export function AdminDashboard({
 
                 type="button"
 
-                onClick={loadLiveDashboardData}
+                onClick={() => loadLiveDashboardData()}
 
                 style={{
 
@@ -4763,118 +4765,257 @@ export function AdminDashboard({
 
 
 
-      {/* TAB: DISTRICT MEDICAL & SAFETY (SP Level) */}
-
-      {isDistrictRole && adminTab === "district_medical" && (
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-
-          <div className="gov-card" style={{
-
-            padding: '18px 22px',
-
-            background: 'linear-gradient(135deg, #7f1d1d 0%, #991b1b 100%)',
-
-            color: '#ffffff',
-
-            borderRadius: '8px',
-
-            border: '2px solid #ef4444',
-
-            display: 'flex',
-
-            justifyContent: 'space-between',
-
-            alignItems: 'center',
-
-            flexWrap: 'wrap',
-
-            gap: '12px'
-
-          }}>
-
-            <div>
-
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-
-                <Shield size={24} color="#fca5a5" />
-
-                <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 900, color: '#ffffff' }}>
-                  {isHindi ? `सुरक्षा व आपातकालीन डेस्क (${formatLocalizedDistrict(adminUser.districtName, true)})` : `Safety & Emergency Desk (${formatLocalizedDistrict(adminUser.districtName, false)})`}
-                </h3>
-              </div>
-            </div>
-
-            <div style={{ background: 'rgba(255, 255, 255, 0.15)', border: '1px solid #fca5a5', padding: '6px 14px', borderRadius: '6px', fontSize: '0.8rem', color: '#ffffff', fontWeight: 700 }}>
-              {isHindi ? `🛡️ कुल पंजीकृत धावक: ${filteredList.length}` : `🛡️ Total Registered Runners: ${filteredList.length}`}
-            </div>
-          </div>
-
-          <div className="admin-scroll-hint">
-            <span>↔️ {isHindi ? 'इमरजेंसी कॉल नंबर व अभिभावक विवरण देखने के लिए स्वाइप करें' : 'Swipe table to view emergency contact numbers and guardian details'}</span>
-          </div>
-          <div className="admin-table-scroll">
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem' }}>
-              <thead>
-                <tr style={{ background: '#450a0a', color: '#ffffff', borderBottom: '2px solid #ef4444' }}>
-                  <th style={{ padding: '12px 14px', textAlign: 'left', fontWeight: 800 }}>{isHindi ? 'धावक विवरण (Bib & Name)' : 'Runner Details (Bib & Name)'}</th>
-                  <th style={{ padding: '12px 14px', textAlign: 'left', fontWeight: 800 }}>{isHindi ? 'रक्त समूह' : 'Blood Group'}</th>
-                  <th style={{ padding: '12px 14px', textAlign: 'left', fontWeight: 800 }}>{isHindi ? 'अभिभावक / संबंध' : 'Guardian / Relation'}</th>
-                  <th style={{ padding: '12px 14px', textAlign: 'left', fontWeight: 800 }}>{isHindi ? 'आपातकालीन संपर्क' : 'Emergency Contact'}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredList.map((row, idx) => {
-                  return (
-                    <tr key={row.id || idx} style={{ borderBottom: '1px solid var(--border-subtle)', background: idx % 2 === 0 ? '#ffffff' : '#f8fafc' }}>
-                      <td style={{ padding: '12px 14px' }}>
-                        <div style={{ fontWeight: 800, color: 'var(--police-navy-950)' }}>{formatLocalizedName(row.fullName, isHindi)}</div>
-                        <div style={{ fontSize: '0.72rem', color: 'var(--crimson-600)', fontWeight: 700 }}>{row.bibNumber} • {formatLocalizedGender(row.gender, isHindi)}</div>
-                      </td>
-                      <td style={{ padding: '12px 14px' }}>
-                        <span style={{ background: '#ffe4e6', color: '#be123c', padding: '3px 8px', borderRadius: '4px', fontWeight: 900, border: '1px solid #fecdd3' }}>
-                          🩸 {row.bloodGroup || 'O+'}
-                        </span>
-                      </td>
-                      <td style={{ padding: '12px 14px', fontWeight: 700, color: '#334155' }}>
-                        {row.emergencyRelation || (isHindi ? 'अभिभावक' : 'Guardian')}
-                      </td>
-                      <td style={{ padding: '12px 14px' }}>
-                        {(() => {
-                          const contactDisplay = String(row.emergencyContact || row.mobile || '-');
-                          const safeTel = getSafeTelUri(row.emergencyContact || row.mobile);
-                          return safeTel ? (
-                            <a 
-                              href={safeTel}
-                              rel="noopener noreferrer"
-                              style={{ fontWeight: 800, color: '#1e40af', textDecoration: 'none' }}
-                            >
-                              📞 {contactDisplay}
-                            </a>
-                          ) : (
-                            <span style={{ fontWeight: 800, color: '#334155' }}>
-                              📞 {contactDisplay}
-                            </span>
-                          );
-                        })()}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
       {/* TAB: DEDICATED WHATSAPP & SMS BROADCAST COMMAND CENTER */}
       {adminTab === "broadcast" && (
         <BroadcastCommandCenter
           adminUser={adminUser}
           participants={combinedRegistrations}
-          onRefresh={loadLiveDashboardData}
+          onRefresh={() => loadLiveDashboardData()}
         />
       )}
+
+      {/* TAB: LIVE DATA ANALYTICS & INSIGHTS */}
+      {adminTab === "analytics" && (() => {
+        if ((isLoadingStats || statsStatus === 'loading' || statsStatus === 'idle') && !liveStats) {
+          return (
+            <div className="gov-card" style={{ padding: '40px 20px', textAlign: 'center', color: '#475569', fontWeight: 700 }}>
+              <RefreshCw size={22} className="animate-spin" style={{ margin: '0 auto 10px auto', display: 'block', color: '#7c3aed' }} />
+              <span>{isHindi ? 'लाइव डेटा विश्लेषण लोड हो रहा है...' : 'Loading live registration analytics...'}</span>
+            </div>
+          );
+        }
+
+        if (statsStatus === 'error' && !liveStats) {
+          return (
+            <div className="gov-card" style={{ padding: '36px 20px', textAlign: 'center' }}>
+              <div style={{ color: '#b91c1c', fontWeight: 800, marginBottom: '12px' }}>
+                {statsError || (isHindi ? 'विश्लेषण डेटा लोड करने में त्रुटि हुई।' : 'Failed to load analytics data.')}
+              </div>
+              <button
+                type="button"
+                onClick={() => loadLiveStatsOnly()}
+                className="btn-secondary"
+                style={{ padding: '8px 16px', fontSize: '0.84rem', fontWeight: 700 }}
+              >
+                {isHindi ? '🔄 पुनः प्रयास करें' : '🔄 Retry'}
+              </button>
+            </div>
+          );
+        }
+
+        const isStaleStats = statsStatus === 'error' && Boolean(liveStats);
+        const totalReg = Number(liveStats?.total) || 0;
+        const kitsDist = Number(liveStats?.kitsDistributed) || 0;
+        const kitPct = totalReg > 0 ? Math.round((kitsDist / totalReg) * 100) : 0;
+        const catRows = (liveStats?.byCategory || []).map((c) => ({
+          label: formatLocalizedCategory(c.category_name, isHindi) || c.category_name || 'N/A',
+          count: Number(c.count) || 0
+        })).sort((a, b) => b.count - a.count);
+        const ageRows = (liveStats?.byAgeGroup || []).map((a) => ({
+          isUnknown: a.ageGroup === 'N/A',
+          label: a.ageGroup === 'Under 18' ? (isHindi ? '18 से कम (<18)' : 'Under 18')
+            : a.ageGroup === '51+' ? (isHindi ? '51+ वर्ष' : '51+ Years')
+            : a.ageGroup === 'N/A' ? (isHindi ? 'अन्य / N/A' : 'Other / N/A')
+            : `${a.ageGroup} ${isHindi ? 'वर्ष' : 'Yrs'}`,
+          count: Number(a.count) || 0
+        }));
+        const knownTopAge = ageRows.filter((a) => !a.isUnknown && a.count > 0).sort((a, b) => b.count - a.count)[0];
+        const genderRows = (liveStats?.byGender || []).map((g) => ({
+          label: formatLocalizedGender(g.gender, isHindi) || g.gender || 'N/A',
+          count: Number(g.count) || 0
+        })).sort((a, b) => b.count - a.count);
+        const tshirtRows = Object.entries(liveStats?.tshirtCounts || {}).map(([sz, cnt]) => ({
+          label: sz,
+          count: Number(cnt) || 0
+        }));
+        const bloodRows = (liveStats?.byBloodGroup || []).map((b) => ({
+          label: b.bloodGroup,
+          count: Number(b.count) || 0
+        }));
+        const instRows = (liveStats?.byInstitution || []).map((ins) => ({
+          label: ins.institution,
+          count: Number(ins.count) || 0
+        }));
+        const trendRows = liveStats?.dailyTrend || [];
+        const maxTrendCount = Math.max(1, ...trendRows.map((d) => Number(d.count) || 0));
+
+        const renderBarList = (rows, barColor = '#1d4ed8') => {
+          if (!rows.length || totalReg === 0) {
+            return (
+              <div style={{ padding: '20px 0', textAlign: 'center', color: '#64748b', fontSize: '0.84rem' }}>
+                {isHindi ? 'कोई डेटा उपलब्ध नहीं है।' : 'No data available yet.'}
+              </div>
+            );
+          }
+          return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              {rows.map((item) => {
+                const pctOfTotal = totalReg > 0 ? ((item.count / totalReg) * 100).toFixed(1) : '0.0';
+                const barWidth = item.count > 0 && totalReg > 0 ? Math.max(2, Math.round((item.count / totalReg) * 100)) : 0;
+                return (
+                  <div key={item.label}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.82rem', marginBottom: '4px' }}>
+                      <span style={{ fontWeight: 700, color: '#0f172a' }}>{item.label}</span>
+                      <span style={{ fontWeight: 800, color: '#1e293b', fontVariantNumeric: 'tabular-nums' }}>
+                        {item.count.toLocaleString()} <span style={{ color: '#64748b', fontWeight: 600, fontSize: '0.75rem' }}>({pctOfTotal}%)</span>
+                      </span>
+                    </div>
+                    <div style={{ width: '100%', height: '8px', background: '#f1f5f9', borderRadius: '999px', overflow: 'hidden' }}>
+                      <div style={{ width: `${barWidth}%`, height: '100%', background: barColor, borderRadius: '999px', transition: 'width 0.3s ease' }} />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          );
+        };
+
+        return (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+            {isStaleStats && (
+              <div style={{ background: '#fef3c7', border: '1px solid #f59e0b', borderRadius: '8px', padding: '10px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', color: '#92400e', fontSize: '0.82rem', fontWeight: 700 }}>
+                <span>
+                  {isHindi
+                    ? `⚠️ ताज़ा विश्लेषण लोड नहीं हो सका — नीचे पिछला उपलब्ध डेटा (Stale) दिखाया जा रहा है।`
+                    : `⚠️ Refresh failed — displaying stale retained figures from the last successful load.`}
+                </span>
+                <button type="button" onClick={() => loadLiveStatsOnly()} style={{ background: '#b45309', color: '#ffffff', border: 'none', borderRadius: '5px', padding: '5px 12px', fontSize: '0.78rem', fontWeight: 700, cursor: 'pointer' }}>
+                  {isHindi ? 'पुनः प्रयास करें' : 'Retry'}
+                </button>
+              </div>
+            )}
+
+            {/* Analytics Top Header */}
+            <div className="gov-card" style={{ padding: '16px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+              <div>
+                <h2 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 900, color: 'var(--police-navy-950)', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <BarChart3 size={20} color="#7c3aed" />
+                  <span>{isHindi ? 'लाइव पंजीकरण डेटा विश्लेषण (Live Analytics)' : 'Live Registration Data Analytics'}</span>
+                </h2>
+                <p style={{ margin: '4px 0 0 0', fontSize: '0.8rem', color: '#64748b' }}>
+                  {isHindi
+                    ? `लाइव डेटाबेस के कुल ${totalReg.toLocaleString()} पंजीकृत धावकों का वास्तविक समय विश्लेषण`
+                    : `Real-time breakdown across ${totalReg.toLocaleString()} registered runners in live database`}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => loadLiveStatsOnly()}
+                disabled={isLoadingStats}
+                className="btn-secondary"
+                style={{ padding: '8px 14px', fontSize: '0.82rem', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+              >
+                <RefreshCw size={14} className={isLoadingStats ? 'animate-spin' : ''} />
+                <span>{isHindi ? 'विश्लेषण ताज़ा करें' : 'Refresh Analytics'}</span>
+              </button>
+            </div>
+
+            {/* Quick Snapshot Strip */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '14px' }}>
+              <div className="gov-card" style={{ padding: '14px 16px', borderTop: '3px solid #2563eb' }}>
+                <div style={{ fontSize: '0.74rem', fontWeight: 800, color: '#475569', textTransform: 'uppercase' }}>{isHindi ? 'कुल पंजीकरण' : 'Total Registrations'}</div>
+                <div style={{ fontSize: '1.6rem', fontWeight: 900, color: '#1e3a8a', marginTop: '4px' }}>{totalReg.toLocaleString()}</div>
+              </div>
+              <div className="gov-card" style={{ padding: '14px 16px', borderTop: '3px solid #059669' }}>
+                <div style={{ fontSize: '0.74rem', fontWeight: 800, color: '#475569', textTransform: 'uppercase' }}>{isHindi ? 'किट वितरण दर' : 'Kit Collection Rate'}</div>
+                <div style={{ fontSize: '1.6rem', fontWeight: 900, color: '#047857', marginTop: '4px' }}>{kitPct}% <span style={{ fontSize: '0.82rem', fontWeight: 700, color: '#64748b' }}>({kitsDist.toLocaleString()})</span></div>
+              </div>
+              <div className="gov-card" style={{ padding: '14px 16px', borderTop: '3px solid #7c3aed' }}>
+                <div style={{ fontSize: '0.74rem', fontWeight: 800, color: '#475569', textTransform: 'uppercase' }}>{isHindi ? 'प्रमुख आयु वर्ग' : 'Top Age Group'}</div>
+                <div style={{ fontSize: '1.25rem', fontWeight: 900, color: '#5b21b6', marginTop: '6px' }}>
+                  {knownTopAge ? `${knownTopAge.label} (${knownTopAge.count})` : '—'}
+                </div>
+              </div>
+              <div className="gov-card" style={{ padding: '14px 16px', borderTop: '3px solid #d97706' }}>
+                <div style={{ fontSize: '0.74rem', fontWeight: 800, color: '#475569', textTransform: 'uppercase' }}>{isHindi ? 'सक्रिय श्रेणियाँ' : 'Active Categories'}</div>
+                <div style={{ fontSize: '1.6rem', fontWeight: 900, color: '#b45309', marginTop: '4px' }}>{catRows.length}</div>
+              </div>
+            </div>
+
+            {/* Primary Analytics Grid: Category & Age Group */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '18px' }}>
+              <div className="gov-card" style={{ padding: '18px 20px' }}>
+                <h3 style={{ margin: '0 0 14px 0', fontSize: '0.96rem', fontWeight: 800, color: 'var(--police-navy-950)' }}>
+                  {isHindi ? '1. दौड़ श्रेणी के अनुसार पंजीकरण (Category)' : '1. Registrations by Race Category'}
+                </h3>
+                {renderBarList(catRows, '#2563eb')}
+              </div>
+
+              <div className="gov-card" style={{ padding: '18px 20px' }}>
+                <h3 style={{ margin: '0 0 14px 0', fontSize: '0.96rem', fontWeight: 800, color: 'var(--police-navy-950)' }}>
+                  {isHindi ? '2. आयु वर्ग के अनुसार विश्लेषण (Age Group)' : '2. Registrations by Age Group'}
+                </h3>
+                {renderBarList(ageRows, '#7c3aed')}
+              </div>
+
+              <div className="gov-card" style={{ padding: '18px 20px' }}>
+                <h3 style={{ margin: '0 0 14px 0', fontSize: '0.96rem', fontWeight: 800, color: 'var(--police-navy-950)' }}>
+                  {isHindi ? '3. लिंग के अनुसार विवरण (Gender)' : '3. Gender Distribution'}
+                </h3>
+                {renderBarList(genderRows, '#0d9488')}
+              </div>
+
+              <div className="gov-card" style={{ padding: '18px 20px' }}>
+                <h3 style={{ margin: '0 0 14px 0', fontSize: '0.96rem', fontWeight: 800, color: 'var(--police-navy-950)' }}>
+                  {isHindi ? '4. टी-शर्ट साइज़ मांग (T-Shirt Inventory)' : '4. T-Shirt Size Demand'}
+                </h3>
+                {renderBarList(tshirtRows, '#d97706')}
+              </div>
+
+              <div className="gov-card" style={{ padding: '18px 20px' }}>
+                <h3 style={{ margin: '0 0 14px 0', fontSize: '0.96rem', fontWeight: 800, color: 'var(--police-navy-950)' }}>
+                  {isHindi ? '5. शीर्ष 10 प्रतिभागी वर्ग / संस्थान (Top 10)' : '5. Top 10 Participant Types / Institutions'}
+                </h3>
+                {renderBarList(instRows, '#4f46e5')}
+              </div>
+
+              <div className="gov-card" style={{ padding: '18px 20px' }}>
+                <h3 style={{ margin: '0 0 14px 0', fontSize: '0.96rem', fontWeight: 800, color: 'var(--police-navy-950)' }}>
+                  {isHindi ? '6. ब्लड ग्रुप वितरण (Medical Readiness)' : '6. Blood Group Distribution'}
+                </h3>
+                {renderBarList(bloodRows, '#dc2626')}
+              </div>
+            </div>
+
+            {/* Daily Registration Trend */}
+            <div className="gov-card" style={{ padding: '18px 20px' }}>
+              <h3 style={{ margin: '0 0 16px 0', fontSize: '0.96rem', fontWeight: 800, color: 'var(--police-navy-950)' }}>
+                {isHindi ? '7. दैनिक पंजीकरण ट्रेंड (अंतिम 14 दिन)' : '7. Daily Registration Trend (Last 14 Days)'}
+              </h3>
+              {trendRows.length === 0 ? (
+                <div style={{ padding: '20px 0', textAlign: 'center', color: '#64748b', fontSize: '0.84rem' }}>
+                  {isHindi ? 'कोई दैनिक डेटा उपलब्ध नहीं है।' : 'No daily registration trend available yet.'}
+                </div>
+              ) : (
+                <div style={{ display: 'flex', alignItems: 'flex-end', gap: '10px', height: '160px', overflowX: 'auto', paddingBottom: '8px', borderBottom: '1px solid #e2e8f0' }}>
+                  {trendRows.map((d) => {
+                    const cnt = Number(d.count) || 0;
+                    const barHeight = Math.max(cnt > 0 ? 12 : 4, Math.round((cnt / maxTrendCount) * 115));
+                    return (
+                      <div key={d.date} style={{ flex: '1 0 54px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-end', height: '100%' }}>
+                        <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#0f172a', marginBottom: '4px' }}>{cnt}</div>
+                        <div
+                          title={`${d.date}: ${cnt}`}
+                          style={{
+                            width: '28px',
+                            height: `${barHeight}px`,
+                            background: 'linear-gradient(180deg, #2563eb 0%, #1e40af 100%)',
+                            borderRadius: '6px 6px 0 0',
+                            transition: 'height 0.3s ease'
+                          }}
+                        />
+                        <div style={{ fontSize: '0.68rem', color: '#64748b', fontWeight: 600, marginTop: '6px', whiteSpace: 'nowrap' }}>
+                          {String(d.date || '').slice(5)}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
     </div>
 
