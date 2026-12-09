@@ -881,3 +881,60 @@ export function sanitizeCsvCell(cell) {
   }
   return `"${str}"`;
 }
+
+/**
+ * 11. RFC-compliant Accept-Encoding Negotiator (br / gzip / identity)
+ * Parses complete tokens and q-values, honors q=0 exclusions and '*' wildcards,
+ * and breaks ties in favor of Brotli ('br').
+ */
+export function selectResponseEncoding(acceptEncodingHeader) {
+  if (!acceptEncodingHeader || typeof acceptEncodingHeader !== "string") {
+    return null;
+  }
+
+  const qMap = new Map();
+  for (const rawItem of acceptEncodingHeader.split(",")) {
+    const trimmed = rawItem.trim();
+    if (!trimmed) continue;
+    const parts = trimmed.split(";");
+    const token = parts[0].trim().toLowerCase();
+    if (!token) continue;
+
+    let q = 1.0;
+    let invalidQ = false;
+    for (let i = 1; i < parts.length; i++) {
+      const param = parts[i].trim();
+      const match = /^q\s*=\s*(.+)$/i.exec(param);
+      if (match) {
+        const parsed = Number(match[1].trim());
+        if (!Number.isFinite(parsed) || parsed < 0 || parsed > 1) {
+          invalidQ = true;
+        } else {
+          q = parsed;
+        }
+        break;
+      }
+    }
+    if (!invalidQ) {
+      qMap.set(token, q);
+    }
+  }
+
+  const wildcardQ = qMap.has("*") ? qMap.get("*") : 0;
+  let bestEnc = null;
+  let bestQ = 0;
+
+  for (const enc of ["br", "gzip"]) {
+    const q = qMap.has(enc) ? qMap.get(enc) : wildcardQ;
+    if (q > 0 && q > bestQ) {
+      bestQ = q;
+      bestEnc = enc;
+    }
+  }
+
+  if (qMap.has("identity") && qMap.get("identity") > bestQ) {
+    return null;
+  }
+
+  return bestEnc;
+}

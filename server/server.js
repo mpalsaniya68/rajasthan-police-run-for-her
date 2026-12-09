@@ -6,6 +6,7 @@ import { fileURLToPath } from "url";
 import { handleApiRequest } from "./apiRouter.js";
 import { initDatabase, getDbStatus } from "./db.js";
 import { flushTimingQueue } from "./timingQueue.js";
+import { selectResponseEncoding } from "./security.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -66,10 +67,7 @@ function serveStaticFile(req, res, pathname) {
   const ext = path.extname(filePath).toLowerCase();
   const contentType = MIME_TYPES[ext] || "application/octet-stream";
   const isCompressible = [".html", ".js", ".mjs", ".css", ".json", ".svg"].includes(ext);
-  const acceptEncoding = String(req.headers["accept-encoding"] || "").toLowerCase();
-  const encoding = isCompressible
-    ? (acceptEncoding.includes("br") ? "br" : (acceptEncoding.includes("gzip") ? "gzip" : null))
-    : null;
+  const encoding = isCompressible ? selectResponseEncoding(req.headers["accept-encoding"]) : null;
 
   const headers = {
     "Content-Type": contentType,
@@ -164,6 +162,17 @@ async function startServer() {
     const method = (req.method || "GET").toUpperCase();
     const parsedUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
     const pathname = parsedUrl.pathname;
+
+    // Public lightweight health probe for Load Balancers & Uptime Monitors (GET/HEAD)
+    if ((pathname === "/ping" || pathname === "/api/ping") && (method === "GET" || method === "HEAD")) {
+      res.writeHead(200, {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "no-store, no-cache, must-revalidate",
+        "X-Content-Type-Options": "nosniff"
+      });
+      res.end(method === "HEAD" ? undefined : JSON.stringify({ ok: true, service: "rajpol-marathon-2027" }));
+      return;
+    }
 
     // Security: Block unnecessary/dangerous HTTP methods (OPTIONS, TRACE, TRACK, DEBUG, etc.)
     const isApiPath = pathname.startsWith("/api") || pathname === "/health";

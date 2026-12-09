@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import zlib from "zlib";
 import { db, isProductionTurso, isProductionMysql, getDbStatus, getIstMysqlDatetime } from "./db.js";
 import { enqueueTimingScan, flushTimingQueue, registerRfidMapping } from "./timingQueue.js";
 import {
@@ -43,7 +44,8 @@ import {
   parseBoundedIntParam,
   createSvgCaptcha,
   verifySvgCaptcha,
-  sanitizeCsvCell
+  sanitizeCsvCell,
+  selectResponseEncoding
 } from "./security.js";
 import {
   sendRegistrationNotification,
@@ -84,6 +86,72 @@ export function sanitizeDistrictParam(val) {
   const s = String(val).trim().toLowerCase();
   if (s === "all" || s === "undefined" || s === "null" || s === " समस्त") return "";
   return val.trim();
+}
+
+function buildParticipantFilterWhere({ q = "", category = "", kit = "", tshirt = "", institution = "", prevMarathon = "", ageGroup = "", district = "" }) {
+  let whereClause = "WHERE 1=1";
+  const args = [];
+
+  if (q) {
+    whereClause += " AND (bib_number LIKE ? OR full_name LIKE ? OR mobile LIKE ?)";
+    args.push(`%${q}%`, `%${q}%`, `%${q}%`);
+  }
+  if (category && category !== "all") {
+    whereClause += " AND category_id = ?";
+    args.push(category);
+  }
+  if (kit === "collected") {
+    whereClause += " AND kit_collected = 1";
+  } else if (kit === "pending") {
+    whereClause += " AND (kit_collected = 0 OR kit_collected IS NULL)";
+  }
+  if (tshirt && tshirt !== "ALL") {
+    whereClause += " AND UPPER(tshirt_size) = ?";
+    args.push(tshirt);
+  }
+  if (institution) {
+    if (institution === "__SERVING_POLICE__") {
+      whereClause += " AND LOWER(TRIM(COALESCE(institution, ''))) = 'rajasthan police'";
+    } else if (institution === "__RETIRED_POLICE__") {
+      whereClause += " AND LOWER(TRIM(COALESCE(institution, ''))) LIKE '%retired%'";
+    } else if (institution === "__NON_POLICE__") {
+      whereClause += " AND LOWER(TRIM(COALESCE(institution, ''))) != 'rajasthan police' AND LOWER(TRIM(COALESCE(institution, ''))) NOT LIKE '%retired%'";
+    } else if (institution === "General Citizen") {
+      whereClause += " AND COALESCE(NULLIF(TRIM(institution), ''), 'General Citizen') = 'General Citizen'";
+    } else {
+      whereClause += " AND TRIM(institution) = ?";
+      args.push(institution);
+    }
+  }
+  if (prevMarathon === "1" || prevMarathon === "true") {
+    whereClause += " AND medical_notes LIKE '%पूर्व मैराथन अनुभव%'";
+  }
+  if (ageGroup) {
+    if (ageGroup === "Under 18") {
+      whereClause += " AND dob IS NOT NULL AND TIMESTAMPDIFF(YEAR, dob, '2027-01-24') < 18";
+    } else if (ageGroup === "18-25") {
+      whereClause += " AND dob IS NOT NULL AND TIMESTAMPDIFF(YEAR, dob, '2027-01-24') BETWEEN 18 AND 25";
+    } else if (ageGroup === "26-30") {
+      whereClause += " AND dob IS NOT NULL AND TIMESTAMPDIFF(YEAR, dob, '2027-01-24') BETWEEN 26 AND 30";
+    } else if (ageGroup === "31-40") {
+      whereClause += " AND dob IS NOT NULL AND TIMESTAMPDIFF(YEAR, dob, '2027-01-24') BETWEEN 31 AND 40";
+    } else if (ageGroup === "41-50") {
+      whereClause += " AND dob IS NOT NULL AND TIMESTAMPDIFF(YEAR, dob, '2027-01-24') BETWEEN 41 AND 50";
+    } else if (ageGroup === "51+") {
+      whereClause += " AND dob IS NOT NULL AND TIMESTAMPDIFF(YEAR, dob, '2027-01-24') >= 51";
+    } else if (ageGroup === "N/A") {
+      whereClause += " AND dob IS NULL";
+    }
+  }
+  if (district && district !== "all") {
+    const distFilter = buildDistrictWhereFilter(district, "AND");
+    if (distFilter.clause) {
+      whereClause += ` ${distFilter.clause}`;
+      args.push(...distFilter.args);
+    }
+  }
+
+  return { whereClause, args };
 }
 
 const DISTRICT_NAMES = {
@@ -248,7 +316,10 @@ export const runnerCache = {
 
 const adminStatsCache = new Map(); // cacheKey -> { expiresAt, payload }
 const ADMIN_STATS_TTL_MS = 15000;
+const ADMIN_STATS_CACHE_MAX = 64;
+let adminStatsCacheGeneration = 0;
 function invalidateAdminStatsCache() {
+  adminStatsCacheGeneration += 1;
   adminStatsCache.clear();
 }
 
@@ -542,6 +613,13 @@ export async function handleApiRequest(req, res) {
   // Helper response functions
   const json = (data, status = 200) => {
     const trustedOrigin = getTrustedCorsOrigin();
+    const jsonBuf = Buffer.from(JSON.stringify(data), "utf8");
+    const encoding = jsonBuf.length > 1024 ? selectResponseEncoding(req.headers["accept-encoding"]) : null;
+
+    const varyHeaders = [];
+    if (trustedOrigin) varyHeaders.push("Origin");
+    if (jsonBuf.length > 1024) varyHeaders.push("Accept-Encoding");
+
     const headers = {
       "Content-Type": "application/json; charset=utf-8",
       "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE",
@@ -555,10 +633,41 @@ export async function handleApiRequest(req, res) {
     };
     if (trustedOrigin) {
       headers["Access-Control-Allow-Origin"] = trustedOrigin;
-      headers["Vary"] = "Origin";
     }
+    if (varyHeaders.length > 0) {
+      headers["Vary"] = varyHeaders.join(", ");
+    }
+
+    if (encoding === "br" || encoding === "gzip") {
+      return new Promise((resolve) => {
+        const onCompressed = (compErr, compressedBuf) => {
+          if (compErr) {
+            console.error("[API Compression Error]:", compErr);
+            if (!res.headersSent) {
+              res.writeHead(500, headers);
+              res.end(JSON.stringify({ success: false, error: "आंतरिक सर्वर त्रुटि (Internal Server Error)।" }));
+            } else if (!res.writableEnded) {
+              res.end();
+            }
+            resolve();
+            return;
+          }
+          headers["Content-Encoding"] = encoding;
+          res.writeHead(status, headers);
+          res.end(compressedBuf);
+          resolve();
+        };
+
+        if (encoding === "br") {
+          zlib.brotliCompress(jsonBuf, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } }, onCompressed);
+        } else {
+          zlib.gzip(jsonBuf, { level: 6 }, onCompressed);
+        }
+      });
+    }
+
     res.writeHead(status, headers);
-    res.end(JSON.stringify(data));
+    res.end(jsonBuf);
   };
 
   const error = (message, status = 400) => json({ success: false, error: message }, status);
@@ -3626,6 +3735,9 @@ export async function handleApiRequest(req, res) {
       const category = parsedUrl.searchParams.get("category") || "";
       const kitParam = (parsedUrl.searchParams.get("kit") || "").toLowerCase();
       const tshirtParam = (parsedUrl.searchParams.get("tshirt") || "").trim().toUpperCase();
+      const institutionParam = (parsedUrl.searchParams.get("institution") || "").trim();
+      const prevMarathonParam = (parsedUrl.searchParams.get("prevMarathon") || "").trim().toLowerCase();
+      const ageGroupParam = (parsedUrl.searchParams.get("ageGroup") || "").trim();
       let district = sanitizeDistrictParam(parsedUrl.searchParams.get("district"));
 
       // RBAC Enforcement: District SP can strictly ONLY query their assigned district
@@ -3639,33 +3751,16 @@ export async function handleApiRequest(req, res) {
       const limit = limitCheck.value;
       const offset = offsetCheck.value;
 
-      let whereClause = "WHERE 1=1";
-      const args = [];
-
-      if (q) {
-        whereClause += " AND (bib_number LIKE ? OR full_name LIKE ? OR mobile LIKE ?)";
-        args.push(`%${q}%`, `%${q}%`, `%${q}%`);
-      }
-      if (category && category !== "all") {
-        whereClause += " AND category_id = ?";
-        args.push(category);
-      }
-      if (kitParam === "collected") {
-        whereClause += " AND kit_collected = 1";
-      } else if (kitParam === "pending") {
-        whereClause += " AND (kit_collected = 0 OR kit_collected IS NULL)";
-      }
-      if (tshirtParam && tshirtParam !== "ALL") {
-        whereClause += " AND UPPER(tshirt_size) = ?";
-        args.push(tshirtParam);
-      }
-      if (district && district !== "all") {
-        const distFilter = buildDistrictWhereFilter(district, "AND");
-        if (distFilter.clause) {
-          whereClause += ` ${distFilter.clause}`;
-          args.push(...distFilter.args);
-        }
-      }
+      const { whereClause, args } = buildParticipantFilterWhere({
+        q,
+        category,
+        kit: kitParam,
+        tshirt: tshirtParam,
+        institution: institutionParam,
+        prevMarathon: prevMarathonParam,
+        ageGroup: ageGroupParam,
+        district
+      });
 
       const countSql = `SELECT count(*) as total FROM participants ${whereClause};`;
       const countRes = await db.execute({ sql: countSql, args });
@@ -3710,27 +3805,28 @@ export async function handleApiRequest(req, res) {
       if (adminUser.role === "DISTRICT") {
         district = sanitizeDistrictParam(adminUser.districtId || adminUser.districtName);
       }
-      let whereClause = "";
-      const args = [];
-
-      if (district && district !== "all") {
-        const distFilter = buildDistrictWhereFilter(district, "WHERE");
-        if (distFilter.clause) {
-          whereClause = distFilter.clause;
-          args.push(...distFilter.args);
-        }
-      }
+      const { whereClause, args } = buildParticipantFilterWhere({
+        q: (parsedUrl.searchParams.get("q") || "").trim().slice(0, 100),
+        category: parsedUrl.searchParams.get("category") || "",
+        kit: (parsedUrl.searchParams.get("kit") || "").toLowerCase(),
+        tshirt: (parsedUrl.searchParams.get("tshirt") || "").trim().toUpperCase(),
+        institution: (parsedUrl.searchParams.get("institution") || "").trim(),
+        prevMarathon: (parsedUrl.searchParams.get("prevMarathon") || "").trim().toLowerCase(),
+        ageGroup: (parsedUrl.searchParams.get("ageGroup") || "").trim(),
+        district
+      });
 
       const exportSql = `SELECT * FROM participants ${whereClause} ORDER BY created_at DESC LIMIT 50000;`;
       const rowsRes = await db.execute({ sql: exportSql, args });
 
       const headers = [
         "Registration No.", "Full Name", "Gender", "DOB", "Mobile", "Blood Group",
-        "Category", "District", "T-Shirt", "Certificate ID", "Status", "Finish Time", "Created At"
+        "Category", "District", "Runner Type", "Previous Marathon", "T-Shirt", "Certificate ID", "Status", "Finish Time", "Created At"
       ];
 
       const csvLines = [headers.join(",")];
       for (const r of rowsRes.rows) {
+        const prevMatch = /\[पूर्व मैराथन अनुभव:\s*([^\]]+)\]/i.exec(String(r.medical_notes || ""));
         csvLines.push([
           sanitizeCsvCell(r.bib_number),
           sanitizeCsvCell(r.full_name),
@@ -3740,6 +3836,8 @@ export async function handleApiRequest(req, res) {
           sanitizeCsvCell(r.blood_group),
           sanitizeCsvCell(r.category_name),
           sanitizeCsvCell(r.district_name),
+          sanitizeCsvCell(r.institution || "General Citizen"),
+          sanitizeCsvCell(prevMatch ? prevMatch[1] : ""),
           sanitizeCsvCell(r.tshirt_size),
           sanitizeCsvCell(r.certificate_id),
           sanitizeCsvCell(r.status),
@@ -3783,8 +3881,19 @@ export async function handleApiRequest(req, res) {
       const statsCacheKey = district || "all";
       const cachedStatsEntry = adminStatsCache.get(statsCacheKey);
       if (cachedStatsEntry && Date.now() < cachedStatsEntry.expiresAt) {
-        return json(cachedStatsEntry.payload);
+        return json({
+          ...cachedStatsEntry.payload,
+          stats: {
+            ...cachedStatsEntry.payload.stats,
+            systemHealth: {
+              uptimeSeconds: Math.round(process.uptime()),
+              memoryMb: Math.round(process.memoryUsage().rss / (1024 * 1024)),
+              dbEngine: "MySQL / MariaDB"
+            }
+          }
+        });
       }
+      const statsGen = adminStatsCacheGeneration;
       let whereClause = "";
       const args = [];
 
@@ -3799,7 +3908,7 @@ export async function handleApiRequest(req, res) {
       const totalRes = await db.execute({ sql: `SELECT count(*) as count FROM participants ${whereClause};`, args });
       const kitRes = await db.execute({ sql: `SELECT count(*) as count FROM participants ${whereClause ? whereClause + " AND" : "WHERE"} kit_collected = 1;`, args });
       const medicalRes = await db.execute({ sql: `SELECT count(*) as count FROM participants ${whereClause ? whereClause + " AND" : "WHERE"} medical_condition != '' AND medical_condition NOT LIKE '%None%';`, args });
-      const catRes = await db.execute({ sql: `SELECT category_name, count(*) as count FROM participants ${whereClause} GROUP BY category_name;`, args });
+      const catRes = await db.execute({ sql: `SELECT category_id, category_name, count(*) as count FROM participants ${whereClause} GROUP BY category_id, category_name;`, args });
       const genderRes = await db.execute({ sql: `SELECT gender, count(*) as count FROM participants ${whereClause} GROUP BY gender;`, args });
       const distRes = await db.execute({ sql: `SELECT district_name, count(*) as count FROM participants ${whereClause} GROUP BY district_name;`, args });
       const tshirtRes = await db.execute({
@@ -3833,6 +3942,43 @@ export async function handleApiRequest(req, res) {
       });
       const instRes = await db.execute({
         sql: `SELECT COALESCE(NULLIF(TRIM(institution), ''), 'General Citizen') as institution, count(*) as count FROM participants ${whereClause} GROUP BY COALESCE(NULLIF(TRIM(institution), ''), 'General Citizen') ORDER BY count DESC LIMIT 10;`,
+        args
+      });
+      const deepRes = await db.execute({
+        sql: `SELECT
+                SUM(CASE WHEN LOWER(TRIM(COALESCE(institution, ''))) = 'rajasthan police' THEN 1 ELSE 0 END) AS serving_police,
+                SUM(CASE WHEN LOWER(TRIM(COALESCE(institution, ''))) LIKE '%retired%' THEN 1 ELSE 0 END) AS retired_police,
+                SUM(CASE WHEN LOWER(TRIM(COALESCE(institution, ''))) != 'rajasthan police' AND LOWER(TRIM(COALESCE(institution, ''))) NOT LIKE '%retired%' THEN 1 ELSE 0 END) AS non_police,
+                SUM(CASE WHEN medical_notes LIKE '%पूर्व मैराथन अनुभव%' THEN 1 ELSE 0 END) AS previous_marathon
+              FROM participants
+              ${whereClause};`,
+        args
+      });
+      const expoCountersRes = await db.execute({
+        sql: `SELECT COALESCE(NULLIF(TRIM(collected_by), ''), 'Counter-01') AS counter_name, COUNT(*) AS count, MAX(kit_collected_at) AS last_scan
+              FROM participants
+              ${whereClause ? whereClause + " AND" : "WHERE"} kit_collected = 1
+              GROUP BY COALESCE(NULLIF(TRIM(collected_by), ''), 'Counter-01')
+              ORDER BY count DESC
+              LIMIT 12;`,
+        args
+      });
+      const catGenderRes = await db.execute({
+        sql: `SELECT category_name, LOWER(COALESCE(gender, 'other')) AS gender, COUNT(*) AS count
+              FROM participants
+              ${whereClause}
+              GROUP BY category_name, LOWER(COALESCE(gender, 'other'));`,
+        args
+      });
+      const familyRes = await db.execute({
+        sql: `SELECT COUNT(*) AS multi_mobiles, COALESCE(SUM(cnt), 0) AS multi_runners
+              FROM (
+                SELECT mobile, COUNT(*) AS cnt
+                FROM participants
+                ${whereClause}
+                GROUP BY mobile
+                HAVING COUNT(*) >= 2
+              ) fam;`,
         args
       });
 
@@ -3874,6 +4020,25 @@ export async function handleApiRequest(req, res) {
 
       const total = Number(totalRes.rows[0]?.count) || 0;
       const kitsDistributed = Number(kitRes.rows[0]?.count) || 0;
+      const servingPolice = Number(deepRes.rows[0]?.serving_police) || 0;
+      const retiredPolice = Number(deepRes.rows[0]?.retired_police) || 0;
+      const previousMarathon = Number(deepRes.rows[0]?.previous_marathon) || 0;
+      const nonPolice = Number(deepRes.rows[0]?.non_police) || 0;
+
+      const catGenderMap = new Map();
+      for (const row of catGenderRes.rows || []) {
+        const cat = String(row.category_name || "Other");
+        if (!catGenderMap.has(cat)) {
+          catGenderMap.set(cat, { categoryName: cat, male: 0, female: 0, other: 0, total: 0 });
+        }
+        const entry = catGenderMap.get(cat);
+        const cnt = Number(row.count) || 0;
+        const g = String(row.gender || "").toLowerCase();
+        if (g === "male") entry.male += cnt;
+        else if (g === "female") entry.female += cnt;
+        else entry.other += cnt;
+        entry.total += cnt;
+      }
 
       const statsPayload = {
         success: true,
@@ -3890,10 +4055,32 @@ export async function handleApiRequest(req, res) {
           byAgeGroup,
           byBloodGroup: (bloodRes.rows || []).map((r) => ({ bloodGroup: r.blood_group, count: Number(r.count) || 0 })),
           byInstitution: (instRes.rows || []).map((r) => ({ institution: r.institution, count: Number(r.count) || 0 })),
+          deepSummary: { servingPolice, retiredPolice, nonPolice, previousMarathon },
+          expoCounters: (expoCountersRes.rows || []).map((r) => ({
+            counterName: r.counter_name,
+            count: Number(r.count) || 0,
+            lastScan: r.last_scan
+          })),
+          catGenderMatrix: Array.from(catGenderMap.values()).sort((a, b) => b.total - a.total),
+          familyInsights: {
+            multiRunnerMobiles: Number(familyRes.rows[0]?.multi_mobiles) || 0,
+            multiRunnerTotal: Number(familyRes.rows[0]?.multi_runners) || 0
+          },
+          systemHealth: {
+            uptimeSeconds: Math.round(process.uptime()),
+            memoryMb: Math.round(process.memoryUsage().rss / (1024 * 1024)),
+            dbEngine: "MySQL / MariaDB"
+          },
           dailyTrend
         }
       };
-      adminStatsCache.set(statsCacheKey, { expiresAt: Date.now() + ADMIN_STATS_TTL_MS, payload: statsPayload });
+      if (statsGen === adminStatsCacheGeneration) {
+        if (!adminStatsCache.has(statsCacheKey) && adminStatsCache.size >= ADMIN_STATS_CACHE_MAX) {
+          const oldestKey = adminStatsCache.keys().next().value;
+          if (oldestKey !== undefined) adminStatsCache.delete(oldestKey);
+        }
+        adminStatsCache.set(statsCacheKey, { expiresAt: Date.now() + ADMIN_STATS_TTL_MS, payload: statsPayload });
+      }
 
       return json(statsPayload);
     }

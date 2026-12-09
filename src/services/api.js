@@ -444,16 +444,22 @@ export async function apiGetAdminParticipants(filters = {}) {
   }
 }
 
-export function apiGetExportUrl(district = "") {
-  const token = typeof sessionStorage !== "undefined" ? (sessionStorage.getItem("rajpol_admin_token") || "") : "";
-  const tokenParam = token ? `token=${encodeURIComponent(token)}` : "";
-  const cleanDist = district && district !== "all" && district !== "ALL" && district !== "undefined" && district !== "null"
-    ? encodeURIComponent(district)
-    : "";
-  if (cleanDist) {
-    return `${API_BASE}/admin/export?district=${cleanDist}${tokenParam ? `&${tokenParam}` : ""}`;
+export function apiGetExportUrl(district = "", extraFilters = {}) {
+  const params = new URLSearchParams();
+  if (district && district !== "all" && district !== "ALL" && district !== "undefined" && district !== "null") {
+    params.set("district", district);
   }
-  return tokenParam ? `${API_BASE}/admin/export?${tokenParam}` : `${API_BASE}/admin/export`;
+  for (const [k, v] of Object.entries(extraFilters || {})) {
+    if (v !== undefined && v !== null && v !== "" && v !== "all" && v !== "ALL") {
+      params.set(k, String(v));
+    }
+  }
+  const token = typeof sessionStorage !== "undefined" ? (sessionStorage.getItem("rajpol_admin_token") || "") : "";
+  if (token) {
+    params.set("token", token);
+  }
+  const qs = params.toString();
+  return qs ? `${API_BASE}/admin/export?${qs}` : `${API_BASE}/admin/export`;
 }
 
 export async function apiGetAdminStats(district = "") {
