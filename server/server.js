@@ -1,6 +1,7 @@
 import http from "http";
 import fs from "fs";
 import path from "path";
+import zlib from "zlib";
 import { fileURLToPath } from "url";
 import { handleApiRequest } from "./apiRouter.js";
 import { initDatabase, getDbStatus } from "./db.js";
@@ -64,8 +65,13 @@ function serveStaticFile(req, res, pathname) {
 
   const ext = path.extname(filePath).toLowerCase();
   const contentType = MIME_TYPES[ext] || "application/octet-stream";
+  const isCompressible = [".html", ".js", ".mjs", ".css", ".json", ".svg"].includes(ext);
+  const acceptEncoding = String(req.headers["accept-encoding"] || "").toLowerCase();
+  const encoding = isCompressible
+    ? (acceptEncoding.includes("br") ? "br" : (acceptEncoding.includes("gzip") ? "gzip" : null))
+    : null;
 
-  res.writeHead(200, {
+  const headers = {
     "Content-Type": contentType,
     "Cache-Control": ext === ".html" ? "no-cache" : "public, max-age=31536000, immutable",
     "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
@@ -74,11 +80,25 @@ function serveStaticFile(req, res, pathname) {
     "X-Frame-Options": "DENY",
     "X-XSS-Protection": "1; mode=block",
     "Referrer-Policy": "strict-origin-when-cross-origin",
-    "Permissions-Policy": "camera=(), microphone=(), geolocation=()"
-  });
+    "Permissions-Policy": "camera=(self), microphone=(), geolocation=()",
+    ...(isCompressible ? { "Vary": "Accept-Encoding" } : {}),
+    ...(encoding ? { "Content-Encoding": encoding } : {})
+  };
+
+  res.writeHead(200, headers);
+  if ((req.method || "GET").toUpperCase() === "HEAD") {
+    res.end();
+    return;
+  }
 
   const stream = fs.createReadStream(filePath);
-  stream.pipe(res);
+  if (encoding === "br") {
+    stream.pipe(zlib.createBrotliCompress({ params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } })).pipe(res);
+  } else if (encoding === "gzip") {
+    stream.pipe(zlib.createGzip({ level: 6 })).pipe(res);
+  } else {
+    stream.pipe(res);
+  }
 }
 
 let retryTimeout = null;
@@ -145,9 +165,9 @@ async function startServer() {
     const parsedUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
     const pathname = parsedUrl.pathname;
 
-    // Security: Block unnecessary/dangerous HTTP methods (OPTIONS, HEAD, TRACE, TRACK, DEBUG, etc.)
+    // Security: Block unnecessary/dangerous HTTP methods (OPTIONS, TRACE, TRACK, DEBUG, etc.)
     const isApiPath = pathname.startsWith("/api") || pathname === "/health";
-    const allowedMethods = isApiPath ? ["GET", "POST", "PUT", "DELETE"] : ["GET"];
+    const allowedMethods = isApiPath ? ["GET", "POST", "PUT", "DELETE"] : ["GET", "HEAD"];
     if (!allowedMethods.includes(method)) {
       res.writeHead(405, {
         "Content-Type": isApiPath ? "application/json; charset=utf-8" : "text/plain; charset=utf-8",

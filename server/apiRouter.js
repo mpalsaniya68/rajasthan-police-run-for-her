@@ -246,6 +246,12 @@ export const runnerCache = {
   lastWarmTime: 0
 };
 
+const adminStatsCache = new Map(); // cacheKey -> { expiresAt, payload }
+const ADMIN_STATS_TTL_MS = 15000;
+function invalidateAdminStatsCache() {
+  adminStatsCache.clear();
+}
+
 export function cacheParticipant(p) {
   if (!p) return;
   const runner = { ...p };
@@ -1711,6 +1717,8 @@ export async function handleApiRequest(req, res) {
           throw insertErr;
         }
       }
+
+      invalidateAdminStatsCache();
 
       // Automated Notification Dispatch (SMS / WhatsApp / Email)
       await sendRegistrationNotification({
@@ -3772,6 +3780,11 @@ export async function handleApiRequest(req, res) {
       if (adminUser.role === "DISTRICT") {
         district = sanitizeDistrictParam(adminUser.districtId || adminUser.districtName);
       }
+      const statsCacheKey = district || "all";
+      const cachedStatsEntry = adminStatsCache.get(statsCacheKey);
+      if (cachedStatsEntry && Date.now() < cachedStatsEntry.expiresAt) {
+        return json(cachedStatsEntry.payload);
+      }
       let whereClause = "";
       const args = [];
 
@@ -3862,7 +3875,7 @@ export async function handleApiRequest(req, res) {
       const total = Number(totalRes.rows[0]?.count) || 0;
       const kitsDistributed = Number(kitRes.rows[0]?.count) || 0;
 
-      return json({
+      const statsPayload = {
         success: true,
         stats: {
           total,
@@ -3879,7 +3892,10 @@ export async function handleApiRequest(req, res) {
           byInstitution: (instRes.rows || []).map((r) => ({ institution: r.institution, count: Number(r.count) || 0 })),
           dailyTrend
         }
-      });
+      };
+      adminStatsCache.set(statsCacheKey, { expiresAt: Date.now() + ADMIN_STATS_TTL_MS, payload: statsPayload });
+
+      return json(statsPayload);
     }
 
     // 11. Expo Desk: RFID Kit & Bib Allotment Counter
