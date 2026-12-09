@@ -638,6 +638,12 @@ export async function handleApiRequest(req, res) {
       headers["Vary"] = varyHeaders.join(", ");
     }
 
+    if (encoding === false) {
+      res.writeHead(406, headers);
+      res.end(JSON.stringify({ success: false, error: "Not Acceptable" }));
+      return;
+    }
+
     if (encoding === "br" || encoding === "gzip") {
       return new Promise((resolve) => {
         const onCompressed = (compErr, compressedBuf) => {
@@ -1049,8 +1055,7 @@ export async function handleApiRequest(req, res) {
       }
 
       const nowIst = getIstMysqlDatetime();
-      await db.execute({
-        sql: `INSERT INTO m_site_announcements
+      const upsertAnnouncementSqlWithImage = `INSERT INTO m_site_announcements
                 (id, is_active, severity, title_hi, title_en, message_hi, message_en, cta_label_hi, cta_label_en, cta_page, image_url, updated_by, updated_at)
               VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
               ON DUPLICATE KEY UPDATE
@@ -1065,9 +1070,58 @@ export async function handleApiRequest(req, res) {
                 cta_page = VALUES(cta_page),
                 image_url = VALUES(image_url),
                 updated_by = VALUES(updated_by),
-                updated_at = VALUES(updated_at);`,
-        args: [isActive, severity, titleHi, titleEn, messageHi, messageEn, ctaLabelHi, ctaLabelEn, ctaPage, rawImageUrl, adminUser.username || "phq_admin", nowIst]
-      });
+                updated_at = VALUES(updated_at);`;
+      const upsertAnnouncementArgsWithImage = [
+        isActive, severity, titleHi, titleEn, messageHi, messageEn,
+        ctaLabelHi, ctaLabelEn, ctaPage, rawImageUrl, adminUser.username || "phq_admin", nowIst
+      ];
+
+      try {
+        await db.execute({
+          sql: upsertAnnouncementSqlWithImage,
+          args: upsertAnnouncementArgsWithImage
+        });
+      } catch (saveErr) {
+        const isMissingImageCol = saveErr && (saveErr.errno === 1054 || saveErr.code === "ER_BAD_FIELD_ERROR" || /unknown column.*image_url/i.test(saveErr.message || ""));
+        if (!isMissingImageCol) throw saveErr;
+
+        let addedImageCol = false;
+        try {
+          await db.execute("ALTER TABLE m_site_announcements ADD COLUMN image_url MEDIUMTEXT AFTER cta_page;");
+          addedImageCol = true;
+        } catch (alterErr) {
+          console.warn("[Announcement Save] Could not auto-add image_url column:", alterErr?.message);
+        }
+
+        if (addedImageCol) {
+          await db.execute({
+            sql: upsertAnnouncementSqlWithImage,
+            args: upsertAnnouncementArgsWithImage
+          });
+        } else {
+          if (rawImageUrl) {
+            return error("डेटाबेस में 'image_url' कॉलम उपलब्ध नहीं है। कृपया DBA से ALTER TABLE m_site_announcements ADD COLUMN image_url MEDIUMTEXT; चलवाएं या बिना इमेज के सेव करें।", 400);
+          }
+          await db.execute({
+            sql: `INSERT INTO m_site_announcements
+                    (id, is_active, severity, title_hi, title_en, message_hi, message_en, cta_label_hi, cta_label_en, cta_page, updated_by, updated_at)
+                  VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  ON DUPLICATE KEY UPDATE
+                    is_active = VALUES(is_active),
+                    severity = VALUES(severity),
+                    title_hi = VALUES(title_hi),
+                    title_en = VALUES(title_en),
+                    message_hi = VALUES(message_hi),
+                    message_en = VALUES(message_en),
+                    cta_label_hi = VALUES(cta_label_hi),
+                    cta_label_en = VALUES(cta_label_en),
+                    cta_page = VALUES(cta_page),
+                    updated_by = VALUES(updated_by),
+                    updated_at = VALUES(updated_at);`,
+            args: [isActive, severity, titleHi, titleEn, messageHi, messageEn, ctaLabelHi, ctaLabelEn, ctaPage, adminUser.username || "phq_admin", nowIst]
+          });
+        }
+      }
 
       const updatedRes = await db.execute("SELECT * FROM m_site_announcements WHERE id = 1 LIMIT 1;");
       return json({
@@ -3816,35 +3870,15 @@ export async function handleApiRequest(req, res) {
         district
       });
 
-      const exportSql = `SELECT * FROM participants ${whereClause} ORDER BY created_at DESC LIMIT 50000;`;
-      const rowsRes = await db.execute({ sql: exportSql, args });
+      const BATCH_SIZE = 2000;
+      const exportSql = `SELECT * FROM participants ${whereClause} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?;`;
+      let offset = 0;
+      let batchRes = await db.execute({ sql: exportSql, args: [...args, BATCH_SIZE, offset] });
 
       const headers = [
         "Registration No.", "Full Name", "Gender", "DOB", "Mobile", "Blood Group",
         "Category", "District", "Runner Type", "Previous Marathon", "T-Shirt", "Certificate ID", "Status", "Finish Time", "Created At"
       ];
-
-      const csvLines = [headers.join(",")];
-      for (const r of rowsRes.rows) {
-        const prevMatch = /\[पूर्व मैराथन अनुभव:\s*([^\]]+)\]/i.exec(String(r.medical_notes || ""));
-        csvLines.push([
-          sanitizeCsvCell(r.bib_number),
-          sanitizeCsvCell(r.full_name),
-          sanitizeCsvCell(r.gender),
-          sanitizeCsvCell(r.dob),
-          sanitizeCsvCell(r.mobile),
-          sanitizeCsvCell(r.blood_group),
-          sanitizeCsvCell(r.category_name),
-          sanitizeCsvCell(r.district_name),
-          sanitizeCsvCell(r.institution || "General Citizen"),
-          sanitizeCsvCell(prevMatch ? prevMatch[1] : ""),
-          sanitizeCsvCell(r.tshirt_size),
-          sanitizeCsvCell(r.certificate_id),
-          sanitizeCsvCell(r.status),
-          sanitizeCsvCell(r.finish_time || "N/A"),
-          sanitizeCsvCell(r.created_at)
-        ].join(","));
-      }
 
       const filename = district && district !== "all" 
         ? `Rajasthan_Police_Marathon_${district}_Participants.csv`
@@ -3854,7 +3888,36 @@ export async function handleApiRequest(req, res) {
         "Content-Type": "text/csv; charset=utf-8",
         "Content-Disposition": `attachment; filename="${filename}"`
       });
-      return res.end(csvLines.join("\r\n"));
+      res.write(headers.join(",") + "\r\n");
+
+      while (batchRes.rows && batchRes.rows.length > 0) {
+        const csvLines = [];
+        for (const r of batchRes.rows) {
+          const prevMatch = /\[पूर्व मैराथन अनुभव:\s*([^\]]+)\]/i.exec(String(r.medical_notes || ""));
+          csvLines.push([
+            sanitizeCsvCell(r.bib_number),
+            sanitizeCsvCell(r.full_name),
+            sanitizeCsvCell(r.gender),
+            sanitizeCsvCell(r.dob),
+            sanitizeCsvCell(r.mobile),
+            sanitizeCsvCell(r.blood_group),
+            sanitizeCsvCell(r.category_name),
+            sanitizeCsvCell(r.district_name),
+            sanitizeCsvCell(r.institution || "General Citizen"),
+            sanitizeCsvCell(prevMatch ? prevMatch[1] : ""),
+            sanitizeCsvCell(r.tshirt_size),
+            sanitizeCsvCell(r.certificate_id),
+            sanitizeCsvCell(r.status),
+            sanitizeCsvCell(r.finish_time || "N/A"),
+            sanitizeCsvCell(r.created_at)
+          ].join(","));
+        }
+        res.write(csvLines.join("\r\n") + "\r\n");
+        if (batchRes.rows.length < BATCH_SIZE) break;
+        offset += BATCH_SIZE;
+        batchRes = await db.execute({ sql: exportSql, args: [...args, BATCH_SIZE, offset] });
+      }
+      return res.end();
     }
 
     // 10. Admin Live Statistics (Total, Kits Handed Out, Medical Alerts - Supports District Filter)
@@ -3955,10 +4018,14 @@ export async function handleApiRequest(req, res) {
         args
       });
       const expoCountersRes = await db.execute({
-        sql: `SELECT COALESCE(NULLIF(TRIM(collected_by), ''), 'Counter-01') AS counter_name, COUNT(*) AS count, MAX(kit_collected_at) AS last_scan
+        sql: `SELECT
+                COALESCE(NULLIF(TRIM(SUBSTRING_INDEX(COALESCE(collected_by, ''), ' [', 1)), ''), 'Counter-01') AS counter_name,
+                GROUP_CONCAT(DISTINCT NULLIF(TRIM(CASE WHEN LOCATE(' [', COALESCE(collected_by, '')) > 0 THEN TRIM(TRAILING ']' FROM SUBSTRING_INDEX(collected_by, ' [', -1)) ELSE '' END), '') ORDER BY collected_by SEPARATOR ', ') AS operators,
+                COUNT(*) AS count,
+                MAX(kit_collected_at) AS last_scan
               FROM participants
               ${whereClause ? whereClause + " AND" : "WHERE"} kit_collected = 1
-              GROUP BY COALESCE(NULLIF(TRIM(collected_by), ''), 'Counter-01')
+              GROUP BY COALESCE(NULLIF(TRIM(SUBSTRING_INDEX(COALESCE(collected_by, ''), ' [', 1)), ''), 'Counter-01')
               ORDER BY count DESC
               LIMIT 12;`,
         args
@@ -4058,6 +4125,7 @@ export async function handleApiRequest(req, res) {
           deepSummary: { servingPolice, retiredPolice, nonPolice, previousMarathon },
           expoCounters: (expoCountersRes.rows || []).map((r) => ({
             counterName: r.counter_name,
+            operators: r.operators ? String(r.operators).split(", ").filter(Boolean) : [],
             count: Number(r.count) || 0,
             lastScan: r.last_scan
           })),

@@ -904,13 +904,13 @@ export function selectResponseEncoding(acceptEncodingHeader) {
     let invalidQ = false;
     for (let i = 1; i < parts.length; i++) {
       const param = parts[i].trim();
-      const match = /^q\s*=\s*(.+)$/i.exec(param);
+      const match = /^q\s*=\s*(.*)$/i.exec(param);
       if (match) {
-        const parsed = Number(match[1].trim());
-        if (!Number.isFinite(parsed) || parsed < 0 || parsed > 1) {
+        const rawQ = match[1].trim();
+        if (!/^(?:0(?:\.\d{1,3})?|1(?:\.0{1,3})?)$/.test(rawQ)) {
           invalidQ = true;
         } else {
-          q = parsed;
+          q = Number(rawQ);
         }
         break;
       }
@@ -920,7 +920,8 @@ export function selectResponseEncoding(acceptEncodingHeader) {
     }
   }
 
-  const wildcardQ = qMap.has("*") ? qMap.get("*") : 0;
+  const hasWildcard = qMap.has("*");
+  const wildcardQ = hasWildcard ? qMap.get("*") : 0;
   let bestEnc = null;
   let bestQ = 0;
 
@@ -932,8 +933,16 @@ export function selectResponseEncoding(acceptEncodingHeader) {
     }
   }
 
-  if (qMap.has("identity") && qMap.get("identity") > bestQ) {
+  const identityQ = qMap.has("identity")
+    ? qMap.get("identity")
+    : (hasWildcard ? wildcardQ : null);
+
+  if (identityQ !== null && identityQ > bestQ) {
     return null;
+  }
+
+  if (!bestEnc && identityQ === 0) {
+    return false;
   }
 
   return bestEnc;

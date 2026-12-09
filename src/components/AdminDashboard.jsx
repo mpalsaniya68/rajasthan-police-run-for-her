@@ -5192,7 +5192,20 @@ export function AdminDashboard({
                         </thead>
                         <tbody>
                           {drillRunners.map((r, i) => {
-                            const ageVal = r.dob ? (2027 - parseInt(String(r.dob).slice(0, 4), 10) || '') : '';
+                            const ageVal = (() => {
+                              if (!r.dob) return '';
+                              const m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(String(r.dob).trim());
+                              if (!m) {
+                                const y = parseInt(String(r.dob).slice(0, 4), 10);
+                                return Number.isFinite(y) ? 2027 - y : '';
+                              }
+                              const yr = Number(m[1]);
+                              const mo = Number(m[2]);
+                              const dy = Number(m[3]);
+                              let age = 2027 - yr;
+                              if (mo > 1 || (mo === 1 && dy > 24)) age -= 1;
+                              return age >= 0 ? age : '';
+                            })();
                             const prevNoteMatch = /\[पूर्व मैराथन अनुभव:\s*([^\]]+)\]/i.exec(String(r.medical_notes || ''));
                             return (
                               <tr key={r.id || i} style={{ borderBottom: '1px solid #e2e8f0', background: i % 2 === 0 ? '#ffffff' : '#f8fafc' }}>
