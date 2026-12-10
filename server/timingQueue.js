@@ -3,12 +3,14 @@ import { db, getIstMysqlDatetime } from "./db.js";
 const FLUSH_INTERVAL_MS = 250;
 const MAX_BATCH_SIZE = 250;
 const DEDUP_WINDOW_MS = 15000;
+const UNKNOWN_RFID_TTL_MS = 30000;
 const RFID_MAP_REFRESH_MS = 60000;
 const MAX_BUFFER_SIZE = 50000;
 
 const scanBuffer = [];
 const recentScanMap = new Map(); // `${bibNumber}::${checkpointId}` -> timestampMs
 const rfidToBibMap = new Map();  // uppercase(rfidTagId) -> bibNumber
+const unknownRfidMap = new Map(); // uppercase(rfidTagId) -> timestampMs
 
 let rfidMapLastLoadedAt = 0;
 let rfidMapLoadPromise = null;
@@ -63,6 +65,7 @@ export function registerRfidMapping(rfidTag, bibNumber) {
   const bib = String(bibNumber || "").trim();
   if (tag && bib) {
     rfidToBibMap.set(tag, bib);
+    unknownRfidMap.delete(tag);
   }
 }
 
@@ -81,6 +84,12 @@ export async function resolveBibFromScan(bibNumberInput, rfidTagInput) {
     return rfidToBibMap.get(upperTag);
   }
 
+  const nowMs = Date.now();
+  const lastUnknownMs = unknownRfidMap.get(upperTag);
+  if (lastUnknownMs && nowMs - lastUnknownMs < UNKNOWN_RFID_TTL_MS) {
+    return "";
+  }
+
   await ensureRfidMapLoaded(false);
   if (rfidToBibMap.has(upperTag)) {
     return rfidToBibMap.get(upperTag);
@@ -95,9 +104,18 @@ export async function resolveBibFromScan(bibNumberInput, rfidTagInput) {
     bibNumber = String(findRunner.rows[0].bib_number || "").trim();
     if (bibNumber) {
       rfidToBibMap.set(upperTag, bibNumber);
+      unknownRfidMap.delete(upperTag);
+      return bibNumber;
     }
   }
-  return bibNumber;
+
+  unknownRfidMap.set(upperTag, nowMs);
+  if (unknownRfidMap.size > 10000) {
+    for (const [k, ts] of unknownRfidMap.entries()) {
+      if (nowMs - ts >= UNKNOWN_RFID_TTL_MS) unknownRfidMap.delete(k);
+    }
+  }
+  return "";
 }
 
 function cleanupDedupCacheIfNeeded(nowMs) {
@@ -146,12 +164,46 @@ export async function flushTimingQueue() {
       const batch = scanBuffer.splice(0, MAX_BATCH_SIZE);
       if (batch.length === 0) break;
 
-      const placeholders = batch.map(() => "(?, ?, ?, ?, ?, ?, ?, ?, ?)").join(", ");
+      // Deduplicate within this batch by (bibNumber, checkpointId), keeping the earliest scan
+      const dedupedBatchMap = new Map();
+      for (const item of batch) {
+        const key = `${item.bibNumber}::${item.checkpointId}`;
+        const existing = dedupedBatchMap.get(key);
+        if (!existing || (item.elapsedSeconds > 0 && (existing.elapsedSeconds === 0 || item.elapsedSeconds < existing.elapsedSeconds))) {
+          dedupedBatchMap.set(key, item);
+        }
+      }
+      const uniqueBatch = Array.from(dedupedBatchMap.values());
+
+      // Check already-persisted (bib_number, checkpoint_id) pairs using idx_t_timing_bib
+      const batchBibs = Array.from(new Set(uniqueBatch.map((i) => i.bibNumber))).sort();
+      const existingCheckpointKeys = new Set();
+      if (batchBibs.length > 0) {
+        const bibPlaceholders = batchBibs.map(() => "?").join(", ");
+        const existingRes = await db.execute({
+          sql: `SELECT bib_number, checkpoint_id FROM t_timing_scans WHERE bib_number IN (${bibPlaceholders})`,
+          args: batchBibs
+        });
+        for (const r of existingRes.rows || []) {
+          existingCheckpointKeys.add(`${String(r.bib_number)}::${String(r.checkpoint_id)}`);
+        }
+      }
+
+      const freshScans = uniqueBatch.filter(
+        (item) => !existingCheckpointKeys.has(`${item.bibNumber}::${item.checkpointId}`)
+      );
+
+      if (freshScans.length === 0) {
+        consecutiveFlushFailures = 0;
+        continue;
+      }
+
+      const placeholders = freshScans.map(() => "(?, ?, ?, ?, ?, ?, ?, ?, ?)").join(", ");
       const insertArgs = [];
       const finishMap = new Map();
       const onTrackBibs = new Set();
 
-      for (const item of batch) {
+      for (const item of freshScans) {
         insertArgs.push(
           item.bibNumber,
           item.checkpointId,
@@ -164,7 +216,9 @@ export async function flushTimingQueue() {
           item.createdAt
         );
         if (item.checkpointId === "finish") {
-          finishMap.set(item.bibNumber, item.scanTime);
+          if (!finishMap.has(item.bibNumber)) {
+            finishMap.set(item.bibNumber, item.scanTime);
+          }
         } else {
           onTrackBibs.add(item.bibNumber);
         }
@@ -178,7 +232,7 @@ export async function flushTimingQueue() {
       ];
 
       if (finishMap.size > 0) {
-        const finishBibs = Array.from(finishMap.keys());
+        const finishBibs = Array.from(finishMap.keys()).sort();
         const caseClauses = finishBibs.map(() => "WHEN ? THEN ?").join(" ");
         const inPlaceholders = finishBibs.map(() => "?").join(", ");
         const finishArgs = [];
@@ -188,12 +242,12 @@ export async function flushTimingQueue() {
         finishArgs.push(...finishBibs);
 
         statements.push({
-          sql: `UPDATE t_participants SET status = 'FINISHED', finish_time = CASE bib_number ${caseClauses} END WHERE bib_number IN (${inPlaceholders})`,
+          sql: `UPDATE t_participants SET status = 'FINISHED', finish_time = CASE bib_number ${caseClauses} END WHERE bib_number IN (${inPlaceholders}) AND (status != 'FINISHED' OR finish_time IS NULL OR finish_time = '')`,
           args: finishArgs
         });
       }
 
-      const nonFinishBibs = Array.from(onTrackBibs).filter((b) => !finishMap.has(b));
+      const nonFinishBibs = Array.from(onTrackBibs).filter((b) => !finishMap.has(b)).sort();
       if (nonFinishBibs.length > 0) {
         const inPlaceholders = nonFinishBibs.map(() => "?").join(", ");
         statements.push({
@@ -203,9 +257,23 @@ export async function flushTimingQueue() {
       }
 
       try {
-        await db.batch(statements);
+        let attempt = 0;
+        while (true) {
+          try {
+            await db.batch(statements);
+            break;
+          } catch (batchErr) {
+            const isDeadlock = batchErr && (batchErr.errno === 1213 || batchErr.code === "ER_LOCK_DEADLOCK");
+            if (isDeadlock && attempt < 3) {
+              attempt += 1;
+              await new Promise((r) => setTimeout(r, 25 * attempt + Math.floor(Math.random() * 25)));
+              continue;
+            }
+            throw batchErr;
+          }
+        }
         consecutiveFlushFailures = 0;
-        totalFlushed += batch.length;
+        totalFlushed += freshScans.length;
       } catch (err) {
         console.error("[TimingQueue] Batch flush failed, re-queueing batch:", err.message);
         if (scanBuffer.length + batch.length <= MAX_BUFFER_SIZE) {
