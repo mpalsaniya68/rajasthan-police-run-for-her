@@ -887,7 +887,7 @@ export function sanitizeCsvCell(cell) {
  * Parses complete tokens and q-values, honors q=0 exclusions and '*' wildcards,
  * and breaks ties in favor of Brotli ('br').
  */
-export function selectResponseEncoding(acceptEncodingHeader) {
+export function selectResponseEncoding(acceptEncodingHeader, availableEncodings = ["br", "gzip"]) {
   if (!acceptEncodingHeader || typeof acceptEncodingHeader !== "string") {
     return null;
   }
@@ -925,7 +925,7 @@ export function selectResponseEncoding(acceptEncodingHeader) {
   let bestEnc = null;
   let bestQ = 0;
 
-  for (const enc of ["br", "gzip"]) {
+  for (const enc of availableEncodings) {
     const q = qMap.has(enc) ? qMap.get(enc) : wildcardQ;
     if (q > 0 && q > bestQ) {
       bestQ = q;

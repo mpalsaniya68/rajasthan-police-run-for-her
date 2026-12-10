@@ -88,7 +88,7 @@ export function sanitizeDistrictParam(val) {
   return val.trim();
 }
 
-function buildParticipantFilterWhere({ q = "", category = "", kit = "", tshirt = "", institution = "", prevMarathon = "", ageGroup = "", district = "" }) {
+function buildParticipantFilterWhere({ q = "", category = "", kit = "", tshirt = "", institution = "", prevMarathon = "", prevMarathonDetail = "", ageGroup = "", district = "" }) {
   let whereClause = "WHERE 1=1";
   const args = [];
 
@@ -125,6 +125,15 @@ function buildParticipantFilterWhere({ q = "", category = "", kit = "", tshirt =
   }
   if (prevMarathon === "1" || prevMarathon === "true") {
     whereClause += " AND medical_notes LIKE '%पूर्व मैराथन अनुभव%'";
+  }
+  if (prevMarathonDetail) {
+    if (prevMarathonDetail === "__UNSPECIFIED__") {
+      whereClause += " AND medical_notes LIKE '%पूर्व मैराथन अनुभव%' AND (medical_notes NOT LIKE '%[पूर्व मैराथन अनुभव:%]%' OR medical_notes LIKE '%[पूर्व मैराथन अनुभव:]%' OR medical_notes LIKE '%[पूर्व मैराथन अनुभव: ]%')";
+    } else {
+      const escapedDetail = prevMarathonDetail.slice(0, 150).replace(/[\\%_]/g, "\\$&");
+      whereClause += " AND medical_notes LIKE ? ESCAPE '\\\\'";
+      args.push(`%[पूर्व मैराथन अनुभव: ${escapedDetail}]%`);
+    }
   }
   if (ageGroup) {
     if (ageGroup === "Under 18") {
@@ -3817,6 +3826,7 @@ export async function handleApiRequest(req, res) {
       const tshirtParam = (parsedUrl.searchParams.get("tshirt") || "").trim().toUpperCase();
       const institutionParam = (parsedUrl.searchParams.get("institution") || "").trim();
       const prevMarathonParam = (parsedUrl.searchParams.get("prevMarathon") || "").trim().toLowerCase();
+      const prevMarathonDetailParam = (parsedUrl.searchParams.get("prevMarathonDetail") || "").trim();
       const ageGroupParam = (parsedUrl.searchParams.get("ageGroup") || "").trim();
       let district = sanitizeDistrictParam(parsedUrl.searchParams.get("district"));
 
@@ -3838,6 +3848,7 @@ export async function handleApiRequest(req, res) {
         tshirt: tshirtParam,
         institution: institutionParam,
         prevMarathon: prevMarathonParam,
+        prevMarathonDetail: prevMarathonDetailParam,
         ageGroup: ageGroupParam,
         district
       });
@@ -3892,6 +3903,7 @@ export async function handleApiRequest(req, res) {
         tshirt: (parsedUrl.searchParams.get("tshirt") || "").trim().toUpperCase(),
         institution: (parsedUrl.searchParams.get("institution") || "").trim(),
         prevMarathon: (parsedUrl.searchParams.get("prevMarathon") || "").trim().toLowerCase(),
+        prevMarathonDetail: (parsedUrl.searchParams.get("prevMarathonDetail") || "").trim(),
         ageGroup: (parsedUrl.searchParams.get("ageGroup") || "").trim(),
         district
       });
@@ -4093,6 +4105,12 @@ export async function handleApiRequest(req, res) {
               ${whereClause};`,
         args
       });
+      const prevMarathonRes = await db.execute({
+        sql: `SELECT medical_notes
+              FROM participants
+              ${whereClause ? whereClause + " AND" : "WHERE"} medical_notes LIKE '%पूर्व मैराथन अनुभव%';`,
+        args
+      });
       const expoCountersRes = await db.execute({
         sql: `SELECT
                 COALESCE(NULLIF(TRIM(SUBSTRING_INDEX(COALESCE(collected_by, ''), ' [', 1)), ''), 'Counter-01') AS counter_name,
@@ -4166,6 +4184,24 @@ export async function handleApiRequest(req, res) {
       const previousMarathon = Number(deepRes.rows[0]?.previous_marathon) || 0;
       const nonPolice = Number(deepRes.rows[0]?.non_police) || 0;
 
+      const prevEventMap = new Map();
+      for (const row of prevMarathonRes.rows || []) {
+        const match = /\[पूर्व मैराथन अनुभव:\s*([^\]]*)\]/i.exec(String(row.medical_notes || ""));
+        const rawDetail = match ? String(match[1] || "").trim().replace(/\s+/g, " ") : "";
+        const key = rawDetail ? rawDetail.toLowerCase() : "__UNSPECIFIED__";
+        if (!prevEventMap.has(key)) {
+          prevEventMap.set(key, {
+            eventName: rawDetail || "Details Not Specified",
+            rawKey: rawDetail || "__UNSPECIFIED__",
+            count: 0
+          });
+        }
+        prevEventMap.get(key).count += 1;
+      }
+      const byPreviousMarathon = Array.from(prevEventMap.values())
+        .sort((a, b) => b.count - a.count)
+        .slice(0, 12);
+
       const catGenderMap = new Map();
       for (const row of catGenderRes.rows || []) {
         const cat = String(row.category_name || "Other");
@@ -4197,6 +4233,7 @@ export async function handleApiRequest(req, res) {
           byBloodGroup: (bloodRes.rows || []).map((r) => ({ bloodGroup: r.blood_grp, count: Number(r.count) || 0 })),
           byInstitution: (instRes.rows || []).map((r) => ({ institution: r.inst_name, count: Number(r.count) || 0 })),
           deepSummary: { servingPolice, retiredPolice, nonPolice, previousMarathon },
+          byPreviousMarathon,
           expoCounters: (() => {
             const counterMap = new Map();
             for (const r of expoCountersRes.rows || []) {

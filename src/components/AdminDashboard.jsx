@@ -4919,6 +4919,11 @@ export function AdminDashboard({
           label: ins.institution,
           count: Number(ins.count) || 0
         }));
+        const prevMarathonRows = (liveStats?.byPreviousMarathon || []).map((r) => ({
+          label: r.rawKey === '__UNSPECIFIED__' ? (isHindi ? 'विवरण दर्ज नहीं (अन्य)' : 'Details Not Specified') : r.eventName,
+          rawKey: r.rawKey,
+          count: Number(r.count) || 0
+        }));
         const trendRows = liveStats?.dailyTrend || [];
         const maxTrendCount = Math.max(1, ...trendRows.map((d) => Number(d.count) || 0));
 
@@ -5143,6 +5148,34 @@ export function AdminDashboard({
                   {isHindi ? '5. शीर्ष 10 प्रतिभागी वर्ग / संस्थान (Top 10)' : '5. Top 10 Participant Types / Institutions'}
                 </h3>
                 {renderBarList(instRows, '#4f46e5', (item) => openAnalyticsDrill(item.label, { institution: item.rawKey }, 0))}
+              </div>
+
+              <div className="gov-card" style={{ padding: '18px 20px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '12px' }}>
+                  <h3 style={{ margin: 0, fontSize: '0.96rem', fontWeight: 800, color: 'var(--police-navy-950)' }}>
+                    {isHindi ? '6. पूर्व मैराथन विवरण (कहाँ भाग लिया)' : '6. Previous Marathon Events (Where Participated)'}
+                  </h3>
+                  {deepSum.previousMarathon > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => openAnalyticsDrill(isHindi ? '🏅 पूर्व मैराथन अनुभवी धावक' : '🏅 Previous Marathon Runners', { prevMarathon: '1' }, 0)}
+                      style={{ background: '#f5f3ff', color: '#6d28d9', border: '1px solid #ddd6fe', borderRadius: '6px', padding: '4px 10px', fontSize: '0.74rem', fontWeight: 800, cursor: 'pointer' }}
+                    >
+                      {isHindi ? `सभी ${deepSum.previousMarathon} की सूची →` : `View All ${deepSum.previousMarathon} →`}
+                    </button>
+                  )}
+                </div>
+                {prevMarathonRows.length === 0 ? (
+                  <p style={{ color: '#64748b', fontSize: '0.84rem', margin: 0 }}>
+                    {isHindi ? 'अभी तक किसी प्रतिभागी ने पूर्व मैराथन अनुभव दर्ज नहीं किया है।' : 'No runners have reported previous marathon participation yet.'}
+                  </p>
+                ) : (
+                  renderBarList(prevMarathonRows, '#7c3aed', (item) => openAnalyticsDrill(
+                    isHindi ? `पूर्व मैराथन: ${item.label}` : `Previous Marathon: ${item.label}`,
+                    { prevMarathon: '1', prevMarathonDetail: item.rawKey },
+                    0
+                  ))
+                )}
               </div>
 
               <div className="gov-card" style={{ padding: '18px 20px' }}>
