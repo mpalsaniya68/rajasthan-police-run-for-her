@@ -4663,11 +4663,24 @@ export async function handleApiRequest(req, res) {
         args.push(searchQuery, searchQuery.toUpperCase(), searchQuery, searchQuery);
       }
 
-      const countRes = await db.execute({
-        sql: `SELECT id, bib_number, full_name, mobile, category_name, district_name, tshirt_size, certificate_id, kit_collected FROM participants ${whereClause} LIMIT 5000;`,
-        args
-      });
-      const runners = countRes.rows || [];
+      const BATCH_SIZE = 2000;
+      const runners = [];
+      let lastId = null;
+      while (true) {
+        const batchWhere = lastId !== null
+          ? `${whereClause ? whereClause + " AND" : "WHERE"} id > ?`
+          : whereClause;
+        const batchArgs = lastId !== null ? [...args, lastId, BATCH_SIZE] : [...args, BATCH_SIZE];
+        const batchRes = await db.execute({
+          sql: `SELECT id, bib_number, full_name, mobile, category_name, district_name, tshirt_size, certificate_id, kit_collected FROM participants ${batchWhere} ORDER BY id ASC LIMIT ?;`,
+          args: batchArgs
+        });
+        const rows = batchRes.rows || [];
+        if (rows.length === 0) break;
+        runners.push(...rows);
+        if (rows.length < BATCH_SIZE) break;
+        lastId = rows[rows.length - 1].id;
+      }
       const recipientsCount = runners.length;
 
       const isDistrict = adminUser.role === "DISTRICT";
@@ -4702,29 +4715,74 @@ export async function handleApiRequest(req, res) {
         });
       } catch (e) {}
 
-      // Non-blocking dispatch
-      const toAlpVar = (str, fallback) => {
-        const cleaned = String(str || "").replace(/[^A-Za-z ]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 30);
+      // Approved DLT Broadcast Template (1777179636743148310):
+      // "Rajasthan Police Marathon 2027 Update: Dear {#alp#}, {#alp#} {#alp#}. For assistance call 112/1090. - RAJ POLICE"
+      const toAlpVar = (str, fallback, maxLen = 30) => {
+        const cleaned = String(str || "")
+          .replace(/&/g, "and")
+          .replace(/[^A-Za-z0-9 .-]/g, " ")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, maxLen)
+          .trim();
         return cleaned || fallback;
+      };
+      const splitDltBody = (text) => {
+        const cleanBody = String(text || "")
+          .replace(/&/g, "and")
+          .replace(/[^A-Za-z0-9 .,-]/g, " ")
+          .replace(/\s+/g, " ")
+          .trim();
+        if (!cleanBody) {
+          return { part1: "Important event update", part2: "please check portal" };
+        }
+        if (cleanBody.length <= 30) {
+          return { part1: cleanBody, part2: "check portal for details" };
+        }
+        let splitIdx = cleanBody.lastIndexOf(" ", 30);
+        if (splitIdx < 12) splitIdx = 30;
+        const part1 = cleanBody.slice(0, splitIdx).trim() || "Important event update";
+        const rest = cleanBody.slice(splitIdx).trim();
+        let part2 = rest.slice(0, 30).trim();
+        if (rest.length > 30) {
+          const cut2 = part2.lastIndexOf(" ");
+          if (cut2 >= 10) part2 = part2.slice(0, cut2).trim();
+        }
+        return { part1, part2: part2 || "check portal" };
       };
       const broadcastDltId = (process.env.SMS_DLT_TEMPLATE_ID || "").trim();
 
-      for (const r of runners.slice(0, 50)) {
-        const personalMsg = resolveMessagePlaceholders(message, r);
-        if (targetChannel === "WHATSAPP" || targetChannel === "BOTH") {
-          dispatchGatewayWhatsApp({ mobile: r.mobile, message: personalMsg });
+      const dispatchAllRunners = async () => {
+        const CHUNK_SIZE = 25;
+        for (let i = 0; i < runners.length; i += CHUNK_SIZE) {
+          const chunk = runners.slice(i, i + CHUNK_SIZE);
+          await Promise.allSettled(
+            chunk.map(async (r) => {
+              const personalMsg = resolveMessagePlaceholders(message, r);
+              if (targetChannel === "WHATSAPP" || targetChannel === "BOTH") {
+                await dispatchGatewayWhatsApp({ mobile: r.mobile, message: personalMsg });
+              }
+              if (targetChannel === "SMS" || targetChannel === "BOTH") {
+                let smsPayloadMsg = personalMsg;
+                if (broadcastDltId) {
+                  const alpName = toAlpVar(r.full_name || r.fullName, "Runner", 30);
+                  const { part1, part2 } = splitDltBody(personalMsg);
+                  smsPayloadMsg = `Rajasthan Police Marathon 2027 Update: Dear ${alpName}, ${part1} ${part2}. For assistance call 112/1090. - RAJ POLICE`;
+                }
+                await dispatchGatewaySms({ mobile: r.mobile, message: smsPayloadMsg, templateId: broadcastDltId });
+              }
+            })
+          );
         }
-        if (targetChannel === "SMS" || targetChannel === "BOTH") {
-          let smsPayloadMsg = personalMsg;
-          if (broadcastDltId) {
-            const alpName = toAlpVar(r.full_name || r.fullName, "Runner");
-            const cleanBody = personalMsg.replace(/[^A-Za-z ]+/g, " ").replace(/\s+/g, " ").trim();
-            const part1 = cleanBody.slice(0, 30).trim() || "Important event update";
-            const part2 = cleanBody.slice(30, 60).trim() || "please check portal";
-            smsPayloadMsg = `Rajasthan Police Marathon 2027 Update: Dear ${alpName}, ${part1} ${part2}. For assistance call 112/1090. - RAJ POLICE`;
-          }
-          dispatchGatewaySms({ mobile: r.mobile, message: smsPayloadMsg, templateId: broadcastDltId });
-        }
+      };
+
+      const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+      if (isServerless || runners.length <= 250) {
+        await dispatchAllRunners();
+      } else {
+        dispatchAllRunners().catch((err) => {
+          console.error("[Mass Broadcast Dispatch Error]:", err?.message || err);
+        });
       }
 
       return json({

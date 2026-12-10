@@ -117,7 +117,7 @@ export default function App() {
     }
   });
 
-  const [selectedCategoryForModal, setSelectedCategoryForModal] = useState("21k");
+  const [selectedCategoryForModal, setSelectedCategoryForModal] = useState("");
   const [selectedDistrictForRegister, setSelectedDistrictForRegister] = useState("JPR-COMM");
   const [selectedRegTab, setSelectedRegTab] = useState(() => {
     if (typeof window !== 'undefined' && window.location.hash.replace(/^#\/?/, '') === 'find-pass') {
@@ -321,7 +321,7 @@ export default function App() {
 
   };
 
-  const openRegisterModalWithCat = (catId = "21k") => {
+  const openRegisterModalWithCat = (catId = "") => {
     setSelectedCategoryForModal(catId);
     setSelectedRegTab("register");
     navigateToPage('register');

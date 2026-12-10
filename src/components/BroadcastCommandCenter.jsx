@@ -113,48 +113,21 @@ export function getBroadcastCampaigns(isDistrictRole, districtName = "जयप�
       id: "CONFIRMATION",
       badge: "Registration Confirmed",
       title: "Registration & E-Pass Confirmation",
-      desc: "Send e-pass, registration number & welcome notice to runners",
+      desc: "Send e-pass & registration confirmation via approved DLT SMS",
       icon: "🎫",
-      defaultChannel: "BOTH",
+      defaultChannel: "SMS",
       defaultAudience: "all",
-      text: `🏛️ *राजस्थान पुलिस मैराथन 2027 'RUN FOR HER'*
-
-प्रिय *{name}*,
-आपका पंजीकरण सफल रहा है! राजस्थान पुलिस परिवार इस ऐतिहासिक नारी सुरक्षा जन-आंदोलन में आपका हार्दिक स्वागत करता है।
-
-🔢 *पंजीकरण संख्या:* {bib}
-🏃 *दौड़ श्रेणी:* {category}
-📍 *आयोजन स्थल:* {district}
-👕 *टी-शर्ट साइज़:* {tshirtSize}
-
-📲 *अपना डिजिटल ई-पास व क्यूआर कोड तुरंत डाउनलोड करें:*
-👉 https://police.rajasthan.gov.in/epass/{certId}
-
-कृपया दौड़ दिवस पर अपना ई-पास व मूल फोटो पहचान पत्र साथ लाएं।
-📞 24x7 हेल्पलाइन: 112 / 1090
-- पुलिस महानिदेशक कार्यालय, राजस्थान पुलिस`
+      text: `Reg ID {bib} confirmed. Download E-Pass from portal`
     },
     {
       id: "PROMOTION",
       badge: "Awareness & Invite",
       title: "Women Safety Movement & Invite",
-      desc: "Statewide public awareness and invitation notice",
+      desc: "Statewide invitation notice via approved DLT SMS",
       icon: "📣",
-      defaultChannel: "WHATSAPP",
+      defaultChannel: "SMS",
       defaultAudience: "all",
-      text: `🌸 *राजस्थान पुलिस मैराथन 2027 'RUN FOR HER'*
-
-नमस्ते *{name}*,
-*"हर कदम नारी सुरक्षा, सम्मान एवं सशक्तिकरण के लिए"*
-
-24 जनवरी 2027 को अल्बर्ट हॉल, रामनिवास बाग, जयपुर में आयोजित होने वाली ऐतिहासिक राजस्थान पुलिस मैराथन का हिस्सा बनें।
-
-स्वयं दौड़ें और अपने परिजनों, मित्रों व सहकर्मियों को भी नारी सुरक्षा के इस राज्यव्यापी संकल्प से जोड़ें।
-
-👉 *ऑनलाइन पोर्टल:* https://police.rajasthan.gov.in/marathon
-📞 महिला हेल्पलाइन (गरिमा): 1090 | आपातकाल: 112
-
-- राजस्थान पुलिस सदैव आपकी सेवा व सुरक्षा में तत्पर`
+      text: `Join Run for Her on 24 Jan 2027 at Albert Hall Jaipur`
     },
     {
       id: "EXPO_KIT_REMINDER",
@@ -162,50 +135,29 @@ export function getBroadcastCampaigns(isDistrictRole, districtName = "जयप�
       title: "Expo Kit (T-Shirt & RFID) Reminder",
       desc: "Reminder for runners whose kit pick-up is pending (Jaipur)",
       icon: "👕",
-      defaultChannel: "BOTH",
+      defaultChannel: "SMS",
       defaultAudience: "kit_pending",
-      text: `👕 *राजस्थान पुलिस मैराथन 2027 — किट वितरण सूचना*
-
-आदरणीय *{name}*,
-आपकी रनर किट (टी-शर्ट साइज़: *{tshirtSize}* एवं पंजीकरण संख्या *#{bib}*) एक्सपो काउंटर पर तैयार है।
-
-📅 *वितरण तिथि:* 22 एवं 23 जनवरी 2027
-⏰ *समय:* प्रातः 10:00 AM से सायं 07:00 PM
-📍 *स्थान:* अल्बर्ट हॉल मैराथन एक्सपो, रामनिवास बाग, जेएलएन मार्ग, जयपुर
-
-⚠️ *महत्वपूर्ण:* किट प्राप्त करने हेतु अपना ई-पास (QR कोड) अथवा यह एसएमएस काउंटर पर दिखाएं।
-- एक्सपो प्रबंधन समिति, राजस्थान पुलिस`
+      text: `Collect Expo Kit 22-23 Jan 10AM-7PM at Albert Hall`
     },
     {
       id: "RACE_REMINDER",
       badge: "Race Day Advisory",
       title: "Race Day Flag-off & Route Advisory",
-      desc: "Reporting, flag-off, venue and parking instructions",
+      desc: "Reporting & flag-off advisory via approved DLT SMS",
       icon: "⚡",
-      defaultChannel: "BOTH",
+      defaultChannel: "SMS",
       defaultAudience: "all",
-      text: `⚡ *राजस्थान पुलिस मैराथन 2027 — रेस दिवस एडवाइजरी*
-
-प्रिय धावक *{name}*,
-मैराथन दिवस में केवल कुछ घंटे शेष हैं! अपनी तैयारी पूर्ण रखें:
-
-⏰ *रिपोर्टिंग समय:* प्रातः 05:00 AM (24 जनवरी 2027)
-🏁 *फ्लैग-ऑफ:* प्रातः 06:00 AM शार्प (अल्बर्ट हॉल, जयपुर)
-📍 *स्थान:* अल्बर्ट हॉल म्यूजियम gantry, रामनिवास बाग, जयपुर
-🅿️ *निःशुल्क पार्किंग:* रामनिवास बाग अंडरपास एवं जेडीए बहुमंजिला पार्किंग (स्टेडियम कट)
-
-कृपया पंजीकरण संख्या *#{bib}* व डिजिटल ई-पास साथ रखें। चिकित्सा व हाइड्रेशन बूथ प्रत्येक 500 मीटर पर उपलब्ध रहेंगे।
-- कमांड कंट्रोल रूम, राजस्थान पुलिस मुख्यालय`
+      text: `Race Day 24 Jan 2027 Report 5AM Flag-off 6AM Jaipur`
     },
     {
       id: "CUSTOM",
       badge: "Custom Message",
-      title: "Custom Broadcast Message",
-      desc: "Direct message with custom text and runner tags",
+      title: "Custom DLT SMS Message",
+      desc: "Write English message (max 60 chars) for approved DLT SMS",
       icon: "✍️",
-      defaultChannel: "BOTH",
+      defaultChannel: "SMS",
       defaultAudience: "all",
-      text: `राजस्थान पुलिस मैराथन 2027: प्रिय {name}, आपकी पंजीकरण संख्या {bib} ({category}) है। राजस्थान पुलिस नारी सुरक्षा संकल्प में आपके उत्साह की सराहना करती है। - राजस्थान पुलिस मुख्यालय`
+      text: `Your Bib {bib} is ready. Check portal for race updates`
     }
   ];
 }
@@ -220,7 +172,7 @@ export function BroadcastCommandCenter({ adminUser, participants = [], onRefresh
 
   // Configuration States
   const [selectedCampaignId, setSelectedCampaignId] = useState(isDistrictRole ? "CONFIRMATION" : "EXPO_KIT_REMINDER");
-  const [channel, setChannel] = useState("BOTH"); // "WHATSAPP", "SMS", "BOTH"
+  const [channel, setChannel] = useState("SMS"); // "WHATSAPP", "SMS", "BOTH"
   const [targetAudience, setTargetAudience] = useState(isDistrictRole ? "all" : "kit_pending"); // "all", "kit_pending", "kit_collected", "single"
   const [targetCategory, setTargetCategory] = useState("all"); // "all", "21k", "10k", "5k", "2k"
   const [targetDistrict, setTargetDistrict] = useState(defaultDist);
@@ -230,7 +182,7 @@ export function BroadcastCommandCenter({ adminUser, participants = [], onRefresh
   // Editor States
   const [title, setTitle] = useState(initialCamp.title);
   const [message, setMessage] = useState(initialCamp.text);
-  const [previewDeviceMode, setPreviewDeviceMode] = useState("whatsapp"); // "whatsapp" or "sms"
+  const [previewDeviceMode, setPreviewDeviceMode] = useState("sms"); // "whatsapp" or "sms"
 
   // Action States
   const [isSending, setIsSending] = useState(false);
@@ -826,9 +778,10 @@ export function BroadcastCommandCenter({ adminUser, participants = [], onRefresh
             {/* Message Textarea */}
             <div>
               <textarea
-                rows={9}
+                rows={4}
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
+                placeholder="Write English message (max 60 characters for approved DLT SMS)..."
                 style={{
                   width: '100%',
                   padding: '12px',
@@ -840,6 +793,27 @@ export function BroadcastCommandCenter({ adminUser, participants = [], onRefresh
                   resize: 'vertical'
                 }}
               />
+              {(() => {
+                const cleanEn = String(message || "")
+                  .replace(/&/g, "and")
+                  .replace(/[^A-Za-z0-9 .,{}_-]/g, " ")
+                  .replace(/\s+/g, " ")
+                  .trim();
+                const len = cleanEn.length;
+                return (
+                  <div style={{ marginTop: '8px', padding: '10px 12px', background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '8px', fontSize: '0.78rem', color: '#1e3a8a' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontWeight: 800, marginBottom: '4px' }}>
+                      <span>📋 Approved DLT SMS Format (Template: 1777179636743148310)</span>
+                      <span style={{ color: len > 60 ? '#b91c1c' : '#15803d' }}>
+                        {len}/60 chars {len > 60 ? '(60 से आगे कट जाएगा)' : '(OK)'}
+                      </span>
+                    </div>
+                    <div style={{ fontFamily: 'monospace', fontSize: '0.75rem', color: '#334155', wordBreak: 'break-word' }}>
+                      Rajasthan Police Marathon 2027 Update: Dear {'{Name}'}, <strong>{cleanEn.slice(0, 60) || 'Important event update'}</strong>. For assistance call 112/1090. - RAJ POLICE
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Send CTA Bar */}
@@ -1084,7 +1058,13 @@ export function BroadcastCommandCenter({ adminUser, participants = [], onRefresh
                     whiteSpace: 'pre-wrap',
                     wordBreak: 'break-word'
                   }}>
-                    {resolvedPreview}
+                    {previewDeviceMode === 'sms' ? (() => {
+                      const alpName = String(sampleRunner.fullName || 'Runner').replace(/[^A-Za-z0-9 .-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 30) || 'Runner';
+                      const cleanBody = String(resolvedPreview || '').replace(/&/g, 'and').replace(/[^A-Za-z0-9 .,-]/g, ' ').replace(/\s+/g, ' ').trim();
+                      const part1 = cleanBody.slice(0, 30).trim() || 'Important event update';
+                      const part2 = cleanBody.slice(30, 60).trim() || 'please check portal';
+                      return `Rajasthan Police Marathon 2027 Update: Dear ${alpName}, ${part1} ${part2}. For assistance call 112/1090. - RAJ POLICE`;
+                    })() : resolvedPreview}
                   </div>
                   <div style={{
                     fontSize: '0.62rem',

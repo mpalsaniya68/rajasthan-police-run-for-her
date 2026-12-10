@@ -37,7 +37,7 @@ import { formatLocalizedDistrict, formatLocalizedCategory, formatLocalizedName, 
 export { formatCleanDistrictName };
 
 export function RegistrationPage({
-  initialCategory = "21k",
+  initialCategory = "",
   initialDistrict = "JPR-COMM",
   initialTab = "register",
   isRegistrationClosed: propRegistrationClosed,
@@ -734,6 +734,12 @@ export function RegistrationPage({
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (!category) {
+      const msg = isHindi ? "कृपया दौड़ श्रेणी का चयन करें।" : "Please select a race category.";
+      setStepError(msg);
+      alert(msg);
+      return;
+    }
     const trimmedFullName = formData.fullName.trim();
     if (!trimmedFullName) {
       alert(isHindi ? "कृपया अपना पूरा नाम दर्ज करें।" : "Please enter your full name.");
@@ -2903,7 +2909,7 @@ export function RegistrationPage({
                   {/* Race Category Cards Grid */}
                   <div style={{ marginBottom: '24px' }}>
                     <label style={{ display: 'block', fontSize: '0.88rem', fontWeight: 800, color: 'var(--police-navy-950)', marginBottom: '10px' }}>
-                      {isHindi ? 'दौड़ श्रेणी चुनें:' : 'Select Race Category:'}
+                      {isHindi ? 'दौड़ श्रेणी चुनें:' : 'Select Race Category:'} <span style={{ color: 'var(--crimson-600)' }}>*</span>
                     </label>
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '14px' }}>
                       {availableCategories.map(cat => {
