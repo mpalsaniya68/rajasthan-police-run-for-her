@@ -4050,11 +4050,11 @@ export async function handleApiRequest(req, res) {
         args
       });
       const bloodRes = await db.execute({
-        sql: `SELECT COALESCE(NULLIF(UPPER(TRIM(blood_group)), ''), 'N/A') as blood_group, count(*) as count FROM participants ${whereClause} GROUP BY COALESCE(NULLIF(UPPER(TRIM(blood_group)), ''), 'N/A') ORDER BY count DESC;`,
+        sql: `SELECT COALESCE(NULLIF(UPPER(TRIM(blood_group)), ''), 'N/A') AS blood_grp, count(*) AS count FROM participants ${whereClause} GROUP BY blood_grp ORDER BY count DESC;`,
         args
       });
       const instRes = await db.execute({
-        sql: `SELECT COALESCE(NULLIF(TRIM(institution), ''), 'General Citizen') as institution, count(*) as count FROM participants ${whereClause} GROUP BY COALESCE(NULLIF(TRIM(institution), ''), 'General Citizen') ORDER BY count DESC LIMIT 10;`,
+        sql: `SELECT COALESCE(NULLIF(TRIM(institution), ''), 'General Citizen') AS inst_name, count(*) AS count FROM participants ${whereClause} GROUP BY inst_name ORDER BY count DESC LIMIT 10;`,
         args
       });
       const deepRes = await db.execute({
@@ -4168,8 +4168,8 @@ export async function handleApiRequest(req, res) {
           tshirtCounts,
           jaipurTshirtCounts,
           byAgeGroup,
-          byBloodGroup: (bloodRes.rows || []).map((r) => ({ bloodGroup: r.blood_group, count: Number(r.count) || 0 })),
-          byInstitution: (instRes.rows || []).map((r) => ({ institution: r.institution, count: Number(r.count) || 0 })),
+          byBloodGroup: (bloodRes.rows || []).map((r) => ({ bloodGroup: r.blood_grp, count: Number(r.count) || 0 })),
+          byInstitution: (instRes.rows || []).map((r) => ({ institution: r.inst_name, count: Number(r.count) || 0 })),
           deepSummary: { servingPolice, retiredPolice, nonPolice, previousMarathon },
           expoCounters: (() => {
             const counterMap = new Map();
