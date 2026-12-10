@@ -3871,9 +3871,12 @@ export async function handleApiRequest(req, res) {
       });
 
       const BATCH_SIZE = 2000;
-      const exportSql = `SELECT * FROM participants ${whereClause} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?;`;
-      let offset = 0;
-      let batchRes = await db.execute({ sql: exportSql, args: [...args, BATCH_SIZE, offset] });
+      const exportStartBoundary = getIstMysqlDatetime();
+      const baseWhere = whereClause ? `${whereClause} AND created_at <= ?` : "WHERE created_at <= ?";
+      const firstBatchSql = `SELECT * FROM participants ${baseWhere} ORDER BY created_at DESC, id DESC LIMIT ?;`;
+      const nextBatchSql = `SELECT * FROM participants ${baseWhere} AND (created_at < ? OR (created_at = ? AND id < ?)) ORDER BY created_at DESC, id DESC LIMIT ?;`;
+
+      let batchRes = await db.execute({ sql: firstBatchSql, args: [...args, exportStartBoundary, BATCH_SIZE] });
 
       const headers = [
         "Registration No.", "Full Name", "Gender", "DOB", "Mobile", "Blood Group",
@@ -3884,40 +3887,87 @@ export async function handleApiRequest(req, res) {
         ? `Rajasthan_Police_Marathon_${district}_Participants.csv`
         : `Rajasthan_Police_Marathon_Master_Statewide.csv`;
 
+      let responseClosed = false;
+      const onExportClose = () => {
+        responseClosed = true;
+      };
+      res.on("close", onExportClose);
+
+      const writeCsvChunk = async (chunk) => {
+        if (responseClosed || res.writableEnded || res.destroyed) return false;
+        const ok = res.write(chunk);
+        if (!ok) {
+          await new Promise((resolve) => {
+            const cleanup = () => {
+              res.off("drain", onDrain);
+              res.off("close", onDrainClose);
+              resolve();
+            };
+            const onDrain = () => cleanup();
+            const onDrainClose = () => {
+              responseClosed = true;
+              cleanup();
+            };
+            res.once("drain", onDrain);
+            res.once("close", onDrainClose);
+          });
+        }
+        return !responseClosed && !res.writableEnded && !res.destroyed;
+      };
+
       res.writeHead(200, {
         "Content-Type": "text/csv; charset=utf-8",
         "Content-Disposition": `attachment; filename="${filename}"`
       });
-      res.write(headers.join(",") + "\r\n");
 
-      while (batchRes.rows && batchRes.rows.length > 0) {
-        const csvLines = [];
-        for (const r of batchRes.rows) {
-          const prevMatch = /\[पूर्व मैराथन अनुभव:\s*([^\]]+)\]/i.exec(String(r.medical_notes || ""));
-          csvLines.push([
-            sanitizeCsvCell(r.bib_number),
-            sanitizeCsvCell(r.full_name),
-            sanitizeCsvCell(r.gender),
-            sanitizeCsvCell(r.dob),
-            sanitizeCsvCell(r.mobile),
-            sanitizeCsvCell(r.blood_group),
-            sanitizeCsvCell(r.category_name),
-            sanitizeCsvCell(r.district_name),
-            sanitizeCsvCell(r.institution || "General Citizen"),
-            sanitizeCsvCell(prevMatch ? prevMatch[1] : ""),
-            sanitizeCsvCell(r.tshirt_size),
-            sanitizeCsvCell(r.certificate_id),
-            sanitizeCsvCell(r.status),
-            sanitizeCsvCell(r.finish_time || "N/A"),
-            sanitizeCsvCell(r.created_at)
-          ].join(","));
+      try {
+        const headerWritten = await writeCsvChunk(headers.join(",") + "\r\n");
+        if (!headerWritten) return;
+
+        while (batchRes.rows && batchRes.rows.length > 0) {
+          if (responseClosed || res.writableEnded || res.destroyed) break;
+          const csvLines = [];
+          for (const r of batchRes.rows) {
+            const prevMatch = /\[पूर्व मैराथन अनुभव:\s*([^\]]+)\]/i.exec(String(r.medical_notes || ""));
+            csvLines.push([
+              sanitizeCsvCell(r.bib_number),
+              sanitizeCsvCell(r.full_name),
+              sanitizeCsvCell(r.gender),
+              sanitizeCsvCell(r.dob),
+              sanitizeCsvCell(r.mobile),
+              sanitizeCsvCell(r.blood_group),
+              sanitizeCsvCell(r.category_name),
+              sanitizeCsvCell(r.district_name),
+              sanitizeCsvCell(r.institution || "General Citizen"),
+              sanitizeCsvCell(prevMatch ? prevMatch[1] : ""),
+              sanitizeCsvCell(r.tshirt_size),
+              sanitizeCsvCell(r.certificate_id),
+              sanitizeCsvCell(r.status),
+              sanitizeCsvCell(r.finish_time || "N/A"),
+              sanitizeCsvCell(r.created_at)
+            ].join(","));
+          }
+          const chunkOk = await writeCsvChunk(csvLines.join("\r\n") + "\r\n");
+          if (!chunkOk || batchRes.rows.length < BATCH_SIZE) break;
+
+          const lastRow = batchRes.rows[batchRes.rows.length - 1];
+          batchRes = await db.execute({
+            sql: nextBatchSql,
+            args: [...args, exportStartBoundary, lastRow.created_at, lastRow.created_at, lastRow.id, BATCH_SIZE]
+          });
         }
-        res.write(csvLines.join("\r\n") + "\r\n");
-        if (batchRes.rows.length < BATCH_SIZE) break;
-        offset += BATCH_SIZE;
-        batchRes = await db.execute({ sql: exportSql, args: [...args, BATCH_SIZE, offset] });
+        if (!responseClosed && !res.writableEnded && !res.destroyed) {
+          res.end();
+        }
+      } catch (streamErr) {
+        console.error("[Admin Export Stream Error]:", streamErr);
+        if (!res.writableEnded && !res.destroyed) {
+          res.destroy(streamErr);
+        }
+      } finally {
+        res.off("close", onExportClose);
       }
-      return res.end();
+      return;
     }
 
     // 10. Admin Live Statistics (Total, Kits Handed Out, Medical Alerts - Supports District Filter)
@@ -4020,14 +4070,12 @@ export async function handleApiRequest(req, res) {
       const expoCountersRes = await db.execute({
         sql: `SELECT
                 COALESCE(NULLIF(TRIM(SUBSTRING_INDEX(COALESCE(collected_by, ''), ' [', 1)), ''), 'Counter-01') AS counter_name,
-                GROUP_CONCAT(DISTINCT NULLIF(TRIM(CASE WHEN LOCATE(' [', COALESCE(collected_by, '')) > 0 THEN TRIM(TRAILING ']' FROM SUBSTRING_INDEX(collected_by, ' [', -1)) ELSE '' END), '') ORDER BY collected_by SEPARATOR ', ') AS operators,
+                NULLIF(TRIM(CASE WHEN LOCATE(' [', COALESCE(collected_by, '')) > 0 THEN TRIM(TRAILING ']' FROM SUBSTRING_INDEX(collected_by, ' [', -1)) ELSE '' END), '') AS operator_name,
                 COUNT(*) AS count,
                 MAX(kit_collected_at) AS last_scan
               FROM participants
               ${whereClause ? whereClause + " AND" : "WHERE"} kit_collected = 1
-              GROUP BY COALESCE(NULLIF(TRIM(SUBSTRING_INDEX(COALESCE(collected_by, ''), ' [', 1)), ''), 'Counter-01')
-              ORDER BY count DESC
-              LIMIT 12;`,
+              GROUP BY counter_name, operator_name;`,
         args
       });
       const catGenderRes = await db.execute({
@@ -4123,12 +4171,32 @@ export async function handleApiRequest(req, res) {
           byBloodGroup: (bloodRes.rows || []).map((r) => ({ bloodGroup: r.blood_group, count: Number(r.count) || 0 })),
           byInstitution: (instRes.rows || []).map((r) => ({ institution: r.institution, count: Number(r.count) || 0 })),
           deepSummary: { servingPolice, retiredPolice, nonPolice, previousMarathon },
-          expoCounters: (expoCountersRes.rows || []).map((r) => ({
-            counterName: r.counter_name,
-            operators: r.operators ? String(r.operators).split(", ").filter(Boolean) : [],
-            count: Number(r.count) || 0,
-            lastScan: r.last_scan
-          })),
+          expoCounters: (() => {
+            const counterMap = new Map();
+            for (const r of expoCountersRes.rows || []) {
+              const counterName = String(r.counter_name || "Counter-01");
+              if (!counterMap.has(counterName)) {
+                counterMap.set(counterName, { counterName, operators: new Set(), count: 0, lastScan: null });
+              }
+              const entry = counterMap.get(counterName);
+              if (r.operator_name) {
+                entry.operators.add(String(r.operator_name));
+              }
+              entry.count += Number(r.count) || 0;
+              if (r.last_scan && (!entry.lastScan || String(r.last_scan) > String(entry.lastScan))) {
+                entry.lastScan = r.last_scan;
+              }
+            }
+            return Array.from(counterMap.values())
+              .sort((a, b) => b.count - a.count)
+              .slice(0, 12)
+              .map((c) => ({
+                counterName: c.counterName,
+                operators: Array.from(c.operators).sort(),
+                count: c.count,
+                lastScan: c.lastScan
+              }));
+          })(),
           catGenderMatrix: Array.from(catGenderMap.values()).sort((a, b) => b.total - a.total),
           familyInsights: {
             multiRunnerMobiles: Number(familyRes.rows[0]?.multi_mobiles) || 0,

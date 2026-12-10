@@ -67,8 +67,8 @@ function serveStaticFile(req, res, pathname) {
   const ext = path.extname(filePath).toLowerCase();
   const contentType = MIME_TYPES[ext] || "application/octet-stream";
   const isCompressible = [".html", ".js", ".mjs", ".css", ".json", ".svg"].includes(ext);
-  const encoding = isCompressible ? selectResponseEncoding(req.headers["accept-encoding"]) : null;
-  if (encoding === false) {
+  const negotiatedEncoding = selectResponseEncoding(req.headers["accept-encoding"]);
+  if (negotiatedEncoding === false) {
     res.writeHead(406, {
       "Content-Type": "text/plain; charset=utf-8",
       "Vary": "Accept-Encoding"
@@ -80,6 +80,7 @@ function serveStaticFile(req, res, pathname) {
     }
     return;
   }
+  const encoding = isCompressible ? negotiatedEncoding : null;
 
   const headers = {
     "Content-Type": contentType,

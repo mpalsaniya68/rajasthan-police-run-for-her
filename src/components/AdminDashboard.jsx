@@ -5197,7 +5197,8 @@ export function AdminDashboard({
                               const m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(String(r.dob).trim());
                               if (!m) {
                                 const y = parseInt(String(r.dob).slice(0, 4), 10);
-                                return Number.isFinite(y) ? 2027 - y : '';
+                                const age = Number.isFinite(y) ? 2027 - y : NaN;
+                                return Number.isFinite(age) && age >= 0 ? age : '';
                               }
                               const yr = Number(m[1]);
                               const mo = Number(m[2]);

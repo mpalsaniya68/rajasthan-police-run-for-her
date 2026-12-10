@@ -907,7 +907,7 @@ export function selectResponseEncoding(acceptEncodingHeader) {
       const match = /^q\s*=\s*(.*)$/i.exec(param);
       if (match) {
         const rawQ = match[1].trim();
-        if (!/^(?:0(?:\.\d{1,3})?|1(?:\.0{1,3})?)$/.test(rawQ)) {
+        if (!/^(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/.test(rawQ)) {
           invalidQ = true;
         } else {
           q = Number(rawQ);
