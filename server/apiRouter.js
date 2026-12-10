@@ -127,12 +127,12 @@ function buildParticipantFilterWhere({ q = "", category = "", kit = "", tshirt =
     whereClause += " AND medical_notes LIKE '%पूर्व मैराथन अनुभव%'";
   }
   if (prevMarathonDetail) {
-    if (prevMarathonDetail === "__UNSPECIFIED__") {
-      whereClause += " AND medical_notes LIKE '%पूर्व मैराथन अनुभव%' AND (medical_notes NOT LIKE '%[पूर्व मैराथन अनुभव:%]%' OR medical_notes LIKE '%[पूर्व मैराथन अनुभव:]%' OR medical_notes LIKE '%[पूर्व मैराथन अनुभव: ]%')";
-    } else {
-      const escapedDetail = prevMarathonDetail.slice(0, 150).replace(/[\\%_]/g, "\\$&");
-      whereClause += " AND medical_notes LIKE ? ESCAPE '\\\\'";
-      args.push(`%[पूर्व मैराथन अनुभव: ${escapedDetail}]%`);
+    const normDetail = prevMarathonDetail.trim().replace(/\s+/g, " ").slice(0, 150);
+    if (normDetail === "__UNSPECIFIED__") {
+      whereClause += " AND medical_notes LIKE '%पूर्व मैराथन अनुभव%' AND (medical_notes NOT LIKE '%[पूर्व मैराथन अनुभव:%]%' OR TRIM(REGEXP_REPLACE(SUBSTRING_INDEX(SUBSTRING_INDEX(medical_notes, '[पूर्व मैराथन अनुभव:', -1), ']', 1), '[[:space:]]+', ' ')) = '')";
+    } else if (normDetail) {
+      whereClause += " AND medical_notes LIKE '%[पूर्व मैराथन अनुभव:%]%' AND LOWER(TRIM(REGEXP_REPLACE(SUBSTRING_INDEX(SUBSTRING_INDEX(medical_notes, '[पूर्व मैराथन अनुभव:', -1), ']', 1), '[[:space:]]+', ' '))) = LOWER(?)";
+      args.push(normDetail);
     }
   }
   if (ageGroup) {
@@ -4739,28 +4739,43 @@ export async function handleApiRequest(req, res) {
         if (cleanBody.length <= 30) {
           return { part1: cleanBody, part2: "check portal for details" };
         }
-        let splitIdx = cleanBody.lastIndexOf(" ", 30);
-        if (splitIdx < 12) splitIdx = 30;
-        const part1 = cleanBody.slice(0, splitIdx).trim() || "Important event update";
-        const rest = cleanBody.slice(splitIdx).trim();
-        let part2 = rest.slice(0, 30).trim();
-        if (rest.length > 30) {
-          const cut2 = part2.lastIndexOf(" ");
-          if (cut2 >= 10) part2 = part2.slice(0, cut2).trim();
+        const capped = cleanBody.slice(0, 60).trim();
+        const minSplit = Math.max(1, capped.length - 31);
+        const maxSplit = Math.min(30, capped.length - 1);
+        let splitIdx = -1;
+        for (let i = maxSplit; i >= minSplit; i--) {
+          if (capped[i] === " ") {
+            splitIdx = i;
+            break;
+          }
         }
-        return { part1, part2: part2 || "check portal" };
+        if (splitIdx !== -1) {
+          return {
+            part1: capped.slice(0, splitIdx).trim() || "Important event update",
+            part2: capped.slice(splitIdx + 1).trim() || "check portal"
+          };
+        }
+        const fallbackSplit = capped.lastIndexOf(" ", 30);
+        const cut = fallbackSplit >= 1 ? fallbackSplit : 30;
+        const part1 = capped.slice(0, cut).trim() || "Important event update";
+        const part2 = capped.slice(cut).trim().slice(0, 30).trim() || "check portal";
+        return { part1, part2 };
       };
       const broadcastDltId = (process.env.SMS_DLT_TEMPLATE_ID || "").trim();
 
       const dispatchAllRunners = async () => {
         const CHUNK_SIZE = 25;
+        let sentCount = 0;
+        let failedCount = 0;
         for (let i = 0; i < runners.length; i += CHUNK_SIZE) {
           const chunk = runners.slice(i, i + CHUNK_SIZE);
-          await Promise.allSettled(
+          const outcomes = await Promise.allSettled(
             chunk.map(async (r) => {
               const personalMsg = resolveMessagePlaceholders(message, r);
+              let ok = true;
               if (targetChannel === "WHATSAPP" || targetChannel === "BOTH") {
-                await dispatchGatewayWhatsApp({ mobile: r.mobile, message: personalMsg });
+                const waRes = await dispatchGatewayWhatsApp({ mobile: r.mobile, message: personalMsg });
+                if (!waRes || waRes.success === false) ok = false;
               }
               if (targetChannel === "SMS" || targetChannel === "BOTH") {
                 let smsPayloadMsg = personalMsg;
@@ -4769,26 +4784,53 @@ export async function handleApiRequest(req, res) {
                   const { part1, part2 } = splitDltBody(personalMsg);
                   smsPayloadMsg = `Rajasthan Police Marathon 2027 Update: Dear ${alpName}, ${part1} ${part2}. For assistance call 112/1090. - RAJ POLICE`;
                 }
-                await dispatchGatewaySms({ mobile: r.mobile, message: smsPayloadMsg, templateId: broadcastDltId });
+                const smsRes = await dispatchGatewaySms({ mobile: r.mobile, message: smsPayloadMsg, templateId: broadcastDltId });
+                if (!smsRes || smsRes.success === false) ok = false;
               }
+              return ok;
             })
           );
+          for (const outcome of outcomes) {
+            if (outcome.status === "fulfilled" && outcome.value) {
+              sentCount += 1;
+            } else {
+              failedCount += 1;
+            }
+          }
         }
+        return { sentCount, failedCount };
       };
 
       const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
       if (isServerless || runners.length <= 250) {
-        await dispatchAllRunners();
-      } else {
-        dispatchAllRunners().catch((err) => {
-          console.error("[Mass Broadcast Dispatch Error]:", err?.message || err);
-        });
+        const { sentCount, failedCount } = await dispatchAllRunners();
+        const allFailed = recipientsCount > 0 && sentCount === 0;
+        return json({
+          success: !allFailed,
+          message: allFailed
+            ? "संदेश प्रेषण विफल रहा। कृपया SMS/WhatsApp गेटवे सेटिंग्स जांचें।"
+            : failedCount > 0
+              ? `संदेश ${sentCount}/${recipientsCount} धावकों को प्रेषित हुआ (${failedCount} विफल)।`
+              : `संदेश सफलतापूर्वक ${sentCount} पंजीकृत धावकों को प्रेषित किया गया।`,
+          recipientsCount,
+          sentCount,
+          failedCount,
+          channel: rawChannel,
+          templateType,
+          samplePreview,
+          dispatchedAt: now
+        }, allFailed ? 502 : 200);
       }
+
+      dispatchAllRunners().catch((err) => {
+        console.error("[Mass Broadcast Dispatch Error]:", err?.message || err);
+      });
 
       return json({
         success: true,
-        message: `संदेश सफलतापूर्वक ${recipientsCount} पंजीकृत धावकों को प्रेषित किया गया।`,
+        message: `संदेश ${recipientsCount} पंजीकृत धावकों के लिए कतारबद्ध कर दिया गया है।`,
         recipientsCount,
+        queuedInBackground: true,
         channel: rawChannel,
         templateType,
         samplePreview,

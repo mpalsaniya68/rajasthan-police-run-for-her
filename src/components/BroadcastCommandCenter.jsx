@@ -164,25 +164,70 @@ export function getBroadcastCampaigns(isDistrictRole, districtName = "जयप�
 
 const CAMPAIGNS = getBroadcastCampaigns(false, "जयपुर");
 
+function formatDltSmsPreview(name, bodyText) {
+  const alpName = String(name || "Runner")
+    .replace(/&/g, "and")
+    .replace(/[^A-Za-z0-9 .-]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 30)
+    .trim() || "Runner";
+  const cleanBody = String(bodyText || "")
+    .replace(/&/g, "and")
+    .replace(/[^A-Za-z0-9 .,-]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  let part1 = "Important event update";
+  let part2 = "please check portal";
+  if (cleanBody) {
+    if (cleanBody.length <= 30) {
+      part1 = cleanBody;
+      part2 = "check portal for details";
+    } else {
+      const capped = cleanBody.slice(0, 60).trim();
+      const minSplit = Math.max(1, capped.length - 31);
+      const maxSplit = Math.min(30, capped.length - 1);
+      let splitIdx = -1;
+      for (let i = maxSplit; i >= minSplit; i--) {
+        if (capped[i] === " ") {
+          splitIdx = i;
+          break;
+        }
+      }
+      if (splitIdx !== -1) {
+        part1 = capped.slice(0, splitIdx).trim() || "Important event update";
+        part2 = capped.slice(splitIdx + 1).trim() || "check portal";
+      } else {
+        const fallbackSplit = capped.lastIndexOf(" ", 30);
+        const cut = fallbackSplit >= 1 ? fallbackSplit : 30;
+        part1 = capped.slice(0, cut).trim() || "Important event update";
+        part2 = capped.slice(cut).trim().slice(0, 30).trim() || "check portal";
+      }
+    }
+  }
+  return `Rajasthan Police Marathon 2027 Update: Dear ${alpName}, ${part1} ${part2}. For assistance call 112/1090. - RAJ POLICE`;
+}
+
 export function BroadcastCommandCenter({ adminUser, participants = [], onRefresh }) {
   const isDistrictRole = adminUser?.role === 'DISTRICT';
   const districtName = adminUser?.districtName || adminUser?.districtId || "अलवर";
   const defaultDist = isDistrictRole ? (adminUser.districtId || adminUser.districtName) : "all";
   const campaigns = getBroadcastCampaigns(isDistrictRole, districtName);
+  const initialCamp = campaigns.find(c => c.id === (isDistrictRole ? "CONFIRMATION" : "EXPO_KIT_REMINDER")) || campaigns[0];
 
   // Configuration States
-  const [selectedCampaignId, setSelectedCampaignId] = useState(isDistrictRole ? "CONFIRMATION" : "EXPO_KIT_REMINDER");
-  const [channel, setChannel] = useState("SMS"); // "WHATSAPP", "SMS", "BOTH"
-  const [targetAudience, setTargetAudience] = useState(isDistrictRole ? "all" : "kit_pending"); // "all", "kit_pending", "kit_collected", "single"
+  const [selectedCampaignId, setSelectedCampaignId] = useState(initialCamp.id);
+  const [channel, setChannel] = useState(initialCamp.defaultChannel || "SMS"); // "WHATSAPP", "SMS", "BOTH"
+  const [targetAudience, setTargetAudience] = useState(initialCamp.defaultAudience || (isDistrictRole ? "all" : "kit_pending")); // "all", "kit_pending", "kit_collected", "single"
   const [targetCategory, setTargetCategory] = useState("all"); // "all", "21k", "10k", "5k", "2k"
   const [targetDistrict, setTargetDistrict] = useState(defaultDist);
   const [singleSearchQuery, setSingleSearchQuery] = useState("");
 
-  const initialCamp = campaigns.find(c => c.id === (isDistrictRole ? "CONFIRMATION" : "EXPO_KIT_REMINDER")) || campaigns[0];
   // Editor States
   const [title, setTitle] = useState(initialCamp.title);
   const [message, setMessage] = useState(initialCamp.text);
-  const [previewDeviceMode, setPreviewDeviceMode] = useState("sms"); // "whatsapp" or "sms"
+  const [previewDeviceMode, setPreviewDeviceMode] = useState(initialCamp.defaultChannel === "WHATSAPP" ? "whatsapp" : "sms"); // "whatsapp" or "sms"
 
   // Action States
   const [isSending, setIsSending] = useState(false);
@@ -1058,13 +1103,7 @@ export function BroadcastCommandCenter({ adminUser, participants = [], onRefresh
                     whiteSpace: 'pre-wrap',
                     wordBreak: 'break-word'
                   }}>
-                    {previewDeviceMode === 'sms' ? (() => {
-                      const alpName = String(sampleRunner.fullName || 'Runner').replace(/[^A-Za-z0-9 .-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 30) || 'Runner';
-                      const cleanBody = String(resolvedPreview || '').replace(/&/g, 'and').replace(/[^A-Za-z0-9 .,-]/g, ' ').replace(/\s+/g, ' ').trim();
-                      const part1 = cleanBody.slice(0, 30).trim() || 'Important event update';
-                      const part2 = cleanBody.slice(30, 60).trim() || 'please check portal';
-                      return `Rajasthan Police Marathon 2027 Update: Dear ${alpName}, ${part1} ${part2}. For assistance call 112/1090. - RAJ POLICE`;
-                    })() : resolvedPreview}
+                    {previewDeviceMode === 'sms' ? formatDltSmsPreview(sampleRunner.fullName, resolvedPreview) : resolvedPreview}
                   </div>
                   <div style={{
                     fontSize: '0.62rem',
