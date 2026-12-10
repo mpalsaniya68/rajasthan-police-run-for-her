@@ -4849,6 +4849,7 @@ export function AdminDashboard({
         <BroadcastCommandCenter
           adminUser={adminUser}
           participants={combinedRegistrations}
+          liveStats={liveStats}
           onRefresh={() => loadLiveDashboardData()}
         />
       )}

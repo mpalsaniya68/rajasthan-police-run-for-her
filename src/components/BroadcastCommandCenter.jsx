@@ -1,8 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { 
   Send, MessageSquare, CheckCircle2, AlertCircle, RefreshCw, Check
 } from 'lucide-react';
-import { apiSendBroadcast, apiGetBroadcastHistory } from '../services/api';
+import { apiSendBroadcast, apiGetBroadcastHistory, apiGetAdminParticipants } from '../services/api';
 import { formatLocalizedName, formatLocalizedDistrict, formatLocalizedCategory } from '../utils/localization';
 
 export function getBroadcastCampaigns(isDistrictRole, districtName = "जयपुर") {
@@ -207,7 +207,7 @@ function formatDltSmsPreview(name, bodyText) {
   return `Rajasthan Police Marathon 2027 Update: Dear ${alpName}, ${part1} ${part2}. For assistance call 112/1090. - RAJ POLICE`;
 }
 
-export function BroadcastCommandCenter({ adminUser, participants = [], onRefresh }) {
+export function BroadcastCommandCenter({ adminUser, participants = [], liveStats = null, onRefresh }) {
   const isDistrictRole = adminUser?.role === 'DISTRICT';
   const districtName = adminUser?.districtName || adminUser?.districtId || "अलवर";
   const defaultDist = isDistrictRole ? (adminUser.districtId || adminUser.districtName) : "all";
@@ -232,6 +232,9 @@ export function BroadcastCommandCenter({ adminUser, participants = [], onRefresh
   const [broadcastResult, setBroadcastResult] = useState(null);
   const [broadcastLogs, setBroadcastLogs] = useState([]);
   const [isLoadingLogs, setIsLoadingLogs] = useState(false);
+  const [liveTargetedCount, setLiveTargetedCount] = useState(null);
+  const [liveSampleRunner, setLiveSampleRunner] = useState(null);
+  const targetReqIdRef = useRef(0);
 
   // Auto-switch campaign template
   const handleSelectCampaign = (camp) => {
@@ -266,6 +269,48 @@ export function BroadcastCommandCenter({ adminUser, participants = [], onRefresh
   useEffect(() => {
     fetchLogs();
   }, []);
+
+  // Fetch exact live targeted count & sample runner from DB whenever filters change
+  const fetchLiveTargetCount = useCallback(async () => {
+    if (targetAudience === "single" && !singleSearchQuery.trim()) {
+      setLiveTargetedCount(0);
+      setLiveSampleRunner(null);
+      return;
+    }
+    const reqId = ++targetReqIdRef.current;
+    try {
+      const res = await apiGetAdminParticipants({
+        district: targetDistrict,
+        category: targetCategory,
+        kit: targetAudience === "kit_pending" ? "pending" : (targetAudience === "kit_collected" ? "collected" : ""),
+        q: targetAudience === "single" ? singleSearchQuery.trim() : "",
+        limit: 1,
+        offset: 0
+      });
+      if (reqId !== targetReqIdRef.current) return;
+      if (res && res.success) {
+        setLiveTargetedCount(Number(res.total) || 0);
+        const first = Array.isArray(res.participants) && res.participants[0] ? res.participants[0] : null;
+        setLiveSampleRunner(first ? {
+          fullName: first.full_name || first.fullName || "Runner",
+          bibNumber: first.bib_number || first.bibNumber || "RP-RFH-XXXXXX",
+          categoryName: first.category_name || first.categoryName || "21 KM Half Marathon",
+          districtName: first.district_name || first.districtName || "Jaipur",
+          tshirtSize: first.tshirt_size || first.tshirtSize || "M",
+          certificateId: first.certificate_id || first.certificateId || ""
+        } : null);
+      }
+    } catch (e) {
+      console.error("Broadcast live target count error:", e);
+    }
+  }, [targetAudience, targetCategory, targetDistrict, singleSearchQuery]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      fetchLiveTargetCount();
+    }, targetAudience === "single" ? 250 : 0);
+    return () => clearTimeout(timer);
+  }, [fetchLiveTargetCount, targetAudience]);
 
   // Compute Targeted Audience Count from current participants state
   const targetedRunners = participants.filter(r => {
@@ -303,19 +348,25 @@ export function BroadcastCommandCenter({ adminUser, participants = [], onRefresh
     return true;
   });
 
-  const recipientsCount = targetedRunners.length;
+  const liveTotalCount = liveStats?.total !== undefined ? Number(liveStats.total) : participants.length;
+  const liveKitPendingCount = liveStats?.kitsPending !== undefined
+    ? Number(liveStats.kitsPending)
+    : participants.filter(p => !p.bibCollected && !p.kit_collected).length;
+  const recipientsCount = targetAudience === "single" && !singleSearchQuery.trim()
+    ? 0
+    : (liveTargetedCount !== null ? liveTargetedCount : targetedRunners.length);
 
   // Resolved sample for live phone preview
   const sampleRunner = isDistrictRole
-    ? (targetedRunners[0] && targetedRunners[0].categoryName?.includes("5") ? targetedRunners[0] : {
+    ? (liveSampleRunner || (targetedRunners[0] && targetedRunners[0].categoryName?.includes("5") ? targetedRunners[0] : {
         fullName: "कविता मीणा",
         bibNumber: "RJ-ALW-05K-3042",
         categoryName: "5 KM Community Run",
         districtName: `${districtName} पुलिस`,
         tshirtSize: "N/A",
         certificateId: "RJ-POL-2027-3042"
-      })
-    : (targetedRunners[0] || {
+      }))
+    : (liveSampleRunner || targetedRunners[0] || {
         fullName: "सुनीता चौधरी",
         bibNumber: "RJ-21K-1009",
         categoryName: "21 KM Half Marathon",
@@ -428,21 +479,25 @@ export function BroadcastCommandCenter({ adminUser, participants = [], onRefresh
           </h2>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', fontSize: '0.8rem', fontWeight: 700 }}>
             <span style={{ background: '#f1f5f9', color: '#0f172a', padding: '4px 10px', borderRadius: '6px' }}>
-              Total: {participants.length}
+              Total: {liveTotalCount.toLocaleString()}
             </span>
             {!isDistrictRole && (
               <span style={{ background: '#fef9c3', color: '#854d0e', padding: '4px 10px', borderRadius: '6px' }}>
-                Kit Pending: {participants.filter(p => !p.bibCollected && !p.kit_collected).length}
+                Kit Pending: {liveKitPendingCount.toLocaleString()}
               </span>
             )}
             <span style={{ background: '#ecfdf5', color: '#065f46', padding: '4px 10px', borderRadius: '6px', border: '1px solid #a7f3d0' }}>
-              Targeted: {recipientsCount}
+              Targeted: {recipientsCount.toLocaleString()}
             </span>
           </div>
         </div>
 
         <button
-          onClick={fetchLogs}
+          onClick={() => {
+            fetchLogs();
+            fetchLiveTargetCount();
+            if (onRefresh) onRefresh();
+          }}
           disabled={isLoadingLogs}
           style={{
             background: '#f8fafc',
@@ -862,7 +917,7 @@ export function BroadcastCommandCenter({ adminUser, participants = [], onRefresh
             {/* Send CTA Bar */}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '16px', flexWrap: 'wrap', gap: '12px' }}>
               <div style={{ fontSize: '0.86rem', color: '#475569' }}>
-                🎯 Target: <strong style={{ color: 'var(--police-navy-950)' }}>{recipientsCount} Runners</strong>
+                🎯 Target: <strong style={{ color: 'var(--police-navy-950)' }}>{recipientsCount.toLocaleString()} Runners</strong>
                 <span style={{ margin: '0 8px', color: '#cbd5e1' }}>|</span>
                 Channel: <strong style={{ color: '#047857' }}>{channel === 'BOTH' ? 'WhatsApp + SMS' : channel}</strong>
               </div>
@@ -888,7 +943,7 @@ export function BroadcastCommandCenter({ adminUser, participants = [], onRefresh
                 }}
               >
                 <Send size={16} />
-                <span>{isSending ? 'Sending Broadcast...' : `Send Broadcast Now (${recipientsCount}) ➔`}</span>
+                <span>{isSending ? 'Sending Broadcast...' : `Send Broadcast Now (${recipientsCount.toLocaleString()}) ➔`}</span>
               </button>
             </div>
           </div>
