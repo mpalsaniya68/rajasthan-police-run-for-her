@@ -4025,15 +4025,55 @@ export function AdminDashboard({
                       onChange={(e) => {
                         const file = e.target.files?.[0];
                         if (!file) return;
-                        if (file.size > 1024 * 1024) {
-                          setAnnouncementFeedback({ type: 'error', text: isHindi ? 'इमेज 1 MB से कम होनी चाहिए।' : 'Image must be under 1 MB.' });
+                        if (file.size > 5 * 1024 * 1024) {
+                          setAnnouncementFeedback({ type: 'error', text: isHindi ? 'इमेज 5 MB से कम होनी चाहिए।' : 'Image must be under 5 MB.' });
                           return;
                         }
                         const reader = new FileReader();
                         reader.onload = () => {
-                          if (typeof reader.result === 'string') {
-                            setSiteAnnouncement((prev) => ({ ...prev, imageUrl: reader.result }));
+                          if (typeof reader.result !== 'string') return;
+                          const rawDataUrl = reader.result;
+                          // Skip canvas re-encoding for animated GIFs under 50KB
+                          if (file.type === 'image/gif' && rawDataUrl.length < 55000) {
+                            setSiteAnnouncement((prev) => ({ ...prev, imageUrl: rawDataUrl }));
+                            return;
                           }
+                          const img = new Image();
+                          img.onload = () => {
+                            const maxW = 900;
+                            const scale = img.width > maxW ? maxW / img.width : 1;
+                            const w = Math.max(1, Math.round(img.width * scale));
+                            const h = Math.max(1, Math.round(img.height * scale));
+                            const canvas = document.createElement('canvas');
+                            canvas.width = w;
+                            canvas.height = h;
+                            const ctx = canvas.getContext('2d');
+                            if (!ctx) {
+                              setSiteAnnouncement((prev) => ({ ...prev, imageUrl: rawDataUrl }));
+                              return;
+                            }
+                            ctx.fillStyle = '#ffffff';
+                            ctx.fillRect(0, 0, w, h);
+                            ctx.drawImage(img, 0, 0, w, h);
+                            let compressed = canvas.toDataURL('image/jpeg', 0.82);
+                            if (compressed.length > 58000) {
+                              compressed = canvas.toDataURL('image/jpeg', 0.65);
+                            }
+                            if (compressed.length > 58000) {
+                              const scale2 = 0.7;
+                              canvas.width = Math.max(1, Math.round(w * scale2));
+                              canvas.height = Math.max(1, Math.round(h * scale2));
+                              ctx.fillStyle = '#ffffff';
+                              ctx.fillRect(0, 0, canvas.width, canvas.height);
+                              ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                              compressed = canvas.toDataURL('image/jpeg', 0.68);
+                            }
+                            setSiteAnnouncement((prev) => ({ ...prev, imageUrl: compressed }));
+                          };
+                          img.onerror = () => {
+                            setSiteAnnouncement((prev) => ({ ...prev, imageUrl: rawDataUrl }));
+                          };
+                          img.src = rawDataUrl;
                         };
                         reader.readAsDataURL(file);
                       }}

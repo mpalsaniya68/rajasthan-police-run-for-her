@@ -1083,7 +1083,32 @@ export async function handleApiRequest(req, res) {
         });
       } catch (saveErr) {
         const isMissingImageCol = saveErr && (saveErr.errno === 1054 || saveErr.code === "ER_BAD_FIELD_ERROR" || /unknown column.*image_url/i.test(saveErr.message || ""));
-        if (!isMissingImageCol) throw saveErr;
+        const isDataTooLong = saveErr && (saveErr.errno === 1406 || saveErr.code === "ER_DATA_TOO_LONG");
+        const isPacketTooLarge = saveErr && (saveErr.errno === 1153 || saveErr.code === "ER_NET_PACKET_TOO_LARGE");
+
+        if (isPacketTooLarge) {
+          return error("इमेज का आकार सर्वर पैकेट सीमा से बड़ा है। कृपया छोटी इमेज अपलोड करें या HTTPS URL डालें।", 400);
+        }
+
+        if (isDataTooLong) {
+          let upgradedCol = false;
+          try {
+            await db.execute("ALTER TABLE m_site_announcements MODIFY COLUMN image_url MEDIUMTEXT;");
+            upgradedCol = true;
+          } catch (modErr) {
+            console.warn("[Announcement Save] Could not widen image_url column:", modErr?.message);
+          }
+          if (upgradedCol) {
+            await db.execute({
+              sql: upsertAnnouncementSqlWithImage,
+              args: upsertAnnouncementArgsWithImage
+            });
+          } else {
+            return error("इमेज डेटा डेटाबेस कॉलम सीमा से बड़ा है। कृपया छोटी इमेज चुनें या HTTPS इमेज URL डालें।", 400);
+          }
+        } else if (!isMissingImageCol) {
+          throw saveErr;
+        } else {
 
         let addedImageCol = false;
         try {
@@ -1120,6 +1145,7 @@ export async function handleApiRequest(req, res) {
                     updated_at = VALUES(updated_at);`,
             args: [isActive, severity, titleHi, titleEn, messageHi, messageEn, ctaLabelHi, ctaLabelEn, ctaPage, adminUser.username || "phq_admin", nowIst]
           });
+        }
         }
       }
 
