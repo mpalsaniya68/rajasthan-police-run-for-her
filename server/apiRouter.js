@@ -4761,8 +4761,10 @@ export async function handleApiRequest(req, res) {
       };
       const broadcastDltId = (process.env.SMS_DLT_TEMPLATE_ID || "").trim();
 
+      const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
       const dispatchAllRunners = async () => {
-        const CHUNK_SIZE = 25;
+        const CHUNK_SIZE = isServerless ? 10 : 4;
+        const CHUNK_DELAY_MS = isServerless ? 0 : 250;
         let sentCount = 0;
         let partialCount = 0;
         let failedCount = 0;
@@ -4771,6 +4773,9 @@ export async function handleApiRequest(req, res) {
         let waSent = 0;
         let waFailed = 0;
         for (let i = 0; i < runners.length; i += CHUNK_SIZE) {
+          if (i > 0 && CHUNK_DELAY_MS > 0) {
+            await new Promise((r) => setTimeout(r, CHUNK_DELAY_MS));
+          }
           const chunk = runners.slice(i, i + CHUNK_SIZE);
           const outcomes = await Promise.allSettled(
             chunk.map(async (r) => {
@@ -4817,10 +4822,10 @@ export async function handleApiRequest(req, res) {
             }
           }
         }
+        console.log(`[Mass Broadcast Complete]: total=${runners.length}, sent=${sentCount}, partial=${partialCount}, failed=${failedCount}, smsSent=${smsSent}, smsFailed=${smsFailed}`);
         return { sentCount, partialCount, failedCount, smsSent, smsFailed, waSent, waFailed };
       };
 
-      const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
       if (isServerless || runners.length <= 250) {
         const { sentCount, partialCount, failedCount, smsSent, smsFailed, waSent, waFailed } = await dispatchAllRunners();
         const allFailed = recipientsCount > 0 && sentCount === 0 && smsSent === 0 && waSent === 0;

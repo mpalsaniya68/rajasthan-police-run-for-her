@@ -13,18 +13,24 @@ const SMS_SENDER_ID = process.env.SMS_SENDER_ID || "RAJPOL";
 
 async function fetchSmsWithRetry(url, options) {
   let lastErr;
-  for (let attempt = 1; attempt <= 2; attempt++) {
+  for (let attempt = 1; attempt <= 3; attempt++) {
     try {
-      return await fetch(url, {
+      const res = await fetch(url, {
         ...options,
         signal: typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
           ? AbortSignal.timeout(12000)
           : undefined
       });
+      if ((res.status === 429 || res.status >= 500) && attempt < 3) {
+        await res.text().catch(() => {});
+        await new Promise((r) => setTimeout(r, attempt * 600));
+        continue;
+      }
+      return res;
     } catch (err) {
       lastErr = err;
-      if (attempt < 2) {
-        await new Promise((r) => setTimeout(r, 500));
+      if (attempt < 3) {
+        await new Promise((r) => setTimeout(r, attempt * 600));
       }
     }
   }
