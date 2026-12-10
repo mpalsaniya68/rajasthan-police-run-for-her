@@ -904,9 +904,9 @@ export function selectResponseEncoding(acceptEncodingHeader, availableEncodings 
     let invalidQ = false;
     for (let i = 1; i < parts.length; i++) {
       const param = parts[i].trim();
-      const match = /^q\s*=\s*(.*)$/i.exec(param);
-      if (match) {
-        const rawQ = match[1].trim();
+      const eqIdx = param.indexOf("=");
+      if (eqIdx !== -1 && param.slice(0, eqIdx).trim().toLowerCase() === "q") {
+        const rawQ = param.slice(eqIdx + 1).trim();
         if (!/^(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/.test(rawQ)) {
           invalidQ = true;
         } else {
