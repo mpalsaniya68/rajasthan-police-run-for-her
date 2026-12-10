@@ -199,10 +199,8 @@ function formatDltSmsPreview(name, bodyText) {
         part1 = capped.slice(0, splitIdx).trim() || "Important event update";
         part2 = capped.slice(splitIdx + 1).trim() || "check portal";
       } else {
-        const fallbackSplit = capped.lastIndexOf(" ", 30);
-        const cut = fallbackSplit >= 1 ? fallbackSplit : 30;
-        part1 = capped.slice(0, cut).trim() || "Important event update";
-        part2 = capped.slice(cut).trim().slice(0, 30).trim() || "check portal";
+        part1 = capped.slice(0, 30).trim() || "Important event update";
+        part2 = capped.slice(30).trim().slice(0, 30).trim() || "check portal";
       }
     }
   }

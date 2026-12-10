@@ -4755,10 +4755,8 @@ export async function handleApiRequest(req, res) {
             part2: capped.slice(splitIdx + 1).trim() || "check portal"
           };
         }
-        const fallbackSplit = capped.lastIndexOf(" ", 30);
-        const cut = fallbackSplit >= 1 ? fallbackSplit : 30;
-        const part1 = capped.slice(0, cut).trim() || "Important event update";
-        const part2 = capped.slice(cut).trim().slice(0, 30).trim() || "check portal";
+        const part1 = capped.slice(0, 30).trim() || "Important event update";
+        const part2 = capped.slice(30).trim().slice(0, 30).trim() || "check portal";
         return { part1, part2 };
       };
       const broadcastDltId = (process.env.SMS_DLT_TEMPLATE_ID || "").trim();
@@ -4766,16 +4764,22 @@ export async function handleApiRequest(req, res) {
       const dispatchAllRunners = async () => {
         const CHUNK_SIZE = 25;
         let sentCount = 0;
+        let partialCount = 0;
         let failedCount = 0;
+        let smsSent = 0;
+        let smsFailed = 0;
+        let waSent = 0;
+        let waFailed = 0;
         for (let i = 0; i < runners.length; i += CHUNK_SIZE) {
           const chunk = runners.slice(i, i + CHUNK_SIZE);
           const outcomes = await Promise.allSettled(
             chunk.map(async (r) => {
               const personalMsg = resolveMessagePlaceholders(message, r);
-              let ok = true;
+              let waOk = null;
+              let smsOk = null;
               if (targetChannel === "WHATSAPP" || targetChannel === "BOTH") {
                 const waRes = await dispatchGatewayWhatsApp({ mobile: r.mobile, message: personalMsg });
-                if (!waRes || waRes.success === false) ok = false;
+                waOk = Boolean(waRes && waRes.success !== false);
               }
               if (targetChannel === "SMS" || targetChannel === "BOTH") {
                 let smsPayloadMsg = personalMsg;
@@ -4785,36 +4789,57 @@ export async function handleApiRequest(req, res) {
                   smsPayloadMsg = `Rajasthan Police Marathon 2027 Update: Dear ${alpName}, ${part1} ${part2}. For assistance call 112/1090. - RAJ POLICE`;
                 }
                 const smsRes = await dispatchGatewaySms({ mobile: r.mobile, message: smsPayloadMsg, templateId: broadcastDltId });
-                if (!smsRes || smsRes.success === false) ok = false;
+                smsOk = Boolean(smsRes && smsRes.success !== false);
               }
-              return ok;
+              return { waOk, smsOk };
             })
           );
           for (const outcome of outcomes) {
             if (outcome.status === "fulfilled" && outcome.value) {
-              sentCount += 1;
+              const { waOk, smsOk } = outcome.value;
+              if (waOk === true) waSent += 1;
+              else if (waOk === false) waFailed += 1;
+              if (smsOk === true) smsSent += 1;
+              else if (smsOk === false) smsFailed += 1;
+
+              const anyOk = waOk === true || smsOk === true;
+              const anyFailed = waOk === false || smsOk === false;
+              if (anyOk) {
+                sentCount += 1;
+                if (anyFailed) partialCount += 1;
+              } else {
+                failedCount += 1;
+              }
             } else {
+              if (targetChannel === "WHATSAPP" || targetChannel === "BOTH") waFailed += 1;
+              if (targetChannel === "SMS" || targetChannel === "BOTH") smsFailed += 1;
               failedCount += 1;
             }
           }
         }
-        return { sentCount, failedCount };
+        return { sentCount, partialCount, failedCount, smsSent, smsFailed, waSent, waFailed };
       };
 
       const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
       if (isServerless || runners.length <= 250) {
-        const { sentCount, failedCount } = await dispatchAllRunners();
-        const allFailed = recipientsCount > 0 && sentCount === 0;
+        const { sentCount, partialCount, failedCount, smsSent, smsFailed, waSent, waFailed } = await dispatchAllRunners();
+        const allFailed = recipientsCount > 0 && sentCount === 0 && smsSent === 0 && waSent === 0;
         return json({
           success: !allFailed,
+          partialDelivery: partialCount > 0 || (sentCount > 0 && failedCount > 0),
           message: allFailed
             ? "संदेश प्रेषण विफल रहा। कृपया SMS/WhatsApp गेटवे सेटिंग्स जांचें।"
-            : failedCount > 0
-              ? `संदेश ${sentCount}/${recipientsCount} धावकों को प्रेषित हुआ (${failedCount} विफल)।`
+            : (failedCount > 0 || partialCount > 0)
+              ? `संदेश ${sentCount}/${recipientsCount} धावकों को प्रेषित हुआ (${partialCount} आंशिक, ${failedCount} विफल)।`
               : `संदेश सफलतापूर्वक ${sentCount} पंजीकृत धावकों को प्रेषित किया गया।`,
           recipientsCount,
           sentCount,
+          partialCount,
           failedCount,
+          channelBreakdown: {
+            sms: { sent: smsSent, failed: smsFailed },
+            whatsapp: { sent: waSent, failed: waFailed }
+          },
           channel: rawChannel,
           templateType,
           samplePreview,
