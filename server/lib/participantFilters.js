@@ -1,0 +1,85 @@
+/**
+ * Participant query filters and category constants (Single-Venue Jaipur Event)
+ */
+
+export const CATEGORY_NAMES = {
+  "21k": "21 KM Half Marathon",
+  "10k": "10 KM Speed Challenge",
+  "5k": "5 KM Community Run",
+  "2k": "2 KM Family & Senior Run"
+};
+
+export function sanitizeDistrictParam(val) {
+  if (!val) return "";
+  const s = String(val).trim().toLowerCase();
+  if (s === "all" || s === "undefined" || s === "null" || s === "समस्त") return "";
+  return val.trim();
+}
+
+export function buildParticipantFilterWhere({ q = "", category = "", kit = "", tshirt = "", institution = "", prevMarathon = "", prevMarathonDetail = "", ageGroup = "" }) {
+  let whereClause = "WHERE 1=1";
+  const args = [];
+
+  if (q) {
+    whereClause += " AND (bib_number LIKE ? OR full_name LIKE ? OR mobile LIKE ?)";
+    args.push(`%${q}%`, `%${q}%`, `%${q}%`);
+  }
+  if (category && category !== "all") {
+    whereClause += " AND category_id = ?";
+    args.push(category);
+  }
+  if (kit === "collected") {
+    whereClause += " AND kit_collected = 1";
+  } else if (kit === "pending") {
+    whereClause += " AND (kit_collected = 0 OR kit_collected IS NULL)";
+  }
+  if (tshirt && tshirt !== "ALL") {
+    whereClause += " AND UPPER(tshirt_size) = ?";
+    args.push(tshirt);
+  }
+  if (institution) {
+    if (institution === "__SERVING_POLICE__") {
+      whereClause += " AND LOWER(TRIM(COALESCE(institution, ''))) = 'rajasthan police'";
+    } else if (institution === "__RETIRED_POLICE__") {
+      whereClause += " AND LOWER(TRIM(COALESCE(institution, ''))) LIKE '%retired%'";
+    } else if (institution === "__NON_POLICE__") {
+      whereClause += " AND LOWER(TRIM(COALESCE(institution, ''))) != 'rajasthan police' AND LOWER(TRIM(COALESCE(institution, ''))) NOT LIKE '%retired%'";
+    } else if (institution === "General Citizen") {
+      whereClause += " AND COALESCE(NULLIF(TRIM(institution), ''), 'General Citizen') = 'General Citizen'";
+    } else {
+      whereClause += " AND TRIM(institution) = ?";
+      args.push(institution);
+    }
+  }
+  if (prevMarathon === "1" || prevMarathon === "true") {
+    whereClause += " AND medical_notes LIKE '%पूर्व मैराथन अनुभव%'";
+  }
+  if (prevMarathonDetail) {
+    const normDetail = prevMarathonDetail.trim().replace(/\s+/g, " ").slice(0, 150);
+    if (normDetail === "__UNSPECIFIED__") {
+      whereClause += " AND medical_notes LIKE '%पूर्व मैराथन अनुभव%' AND (medical_notes NOT LIKE '%[पूर्व मैराथन अनुभव:%]%' OR TRIM(REGEXP_REPLACE(SUBSTRING_INDEX(SUBSTRING_INDEX(medical_notes, '[पूर्व मैराथन अनुभव:', -1), ']', 1), '[[:space:]]+', ' ')) = '')";
+    } else if (normDetail) {
+      whereClause += " AND medical_notes LIKE '%[पूर्व मैराथन अनुभव:%]%' AND LOWER(TRIM(REGEXP_REPLACE(SUBSTRING_INDEX(SUBSTRING_INDEX(medical_notes, '[पूर्व मैराथन अनुभव:', -1), ']', 1), '[[:space:]]+', ' '))) = LOWER(?)";
+      args.push(normDetail);
+    }
+  }
+  if (ageGroup) {
+    if (ageGroup === "Under 18") {
+      whereClause += " AND dob IS NOT NULL AND TIMESTAMPDIFF(YEAR, dob, '2027-01-24') < 18";
+    } else if (ageGroup === "18-25") {
+      whereClause += " AND dob IS NOT NULL AND TIMESTAMPDIFF(YEAR, dob, '2027-01-24') BETWEEN 18 AND 25";
+    } else if (ageGroup === "26-30") {
+      whereClause += " AND dob IS NOT NULL AND TIMESTAMPDIFF(YEAR, dob, '2027-01-24') BETWEEN 26 AND 30";
+    } else if (ageGroup === "31-40") {
+      whereClause += " AND dob IS NOT NULL AND TIMESTAMPDIFF(YEAR, dob, '2027-01-24') BETWEEN 31 AND 40";
+    } else if (ageGroup === "41-50") {
+      whereClause += " AND dob IS NOT NULL AND TIMESTAMPDIFF(YEAR, dob, '2027-01-24') BETWEEN 41 AND 50";
+    } else if (ageGroup === "51+") {
+      whereClause += " AND dob IS NOT NULL AND TIMESTAMPDIFF(YEAR, dob, '2027-01-24') >= 51";
+    } else if (ageGroup === "N/A") {
+      whereClause += " AND dob IS NULL";
+    }
+  }
+
+  return { whereClause, args };
+}

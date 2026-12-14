@@ -61,253 +61,16 @@ import {
   BROADCAST_TEMPLATES,
   resolveMessagePlaceholders
 } from "./notifications.js";
+import { buildDltBroadcastSms } from "./lib/dltBroadcast.js";
+import {
+  CATEGORY_NAMES,
+  sanitizeDistrictParam,
+  buildParticipantFilterWhere
+} from "./lib/participantFilters.js";
 
-const CATEGORY_NAMES = {
-  "21k": "21 KM Half Marathon",
-  "10k": "10 KM Speed Challenge",
-  "5k": "5 KM Community Run",
-  "2k": "2 KM Family & Senior Run"
-};
+export { sanitizeDistrictParam };
 
-export const CATEGORY_FEES = {
-  "21k": 0,
-  "10k": 0,
-  "5k": 0,
-  "2k": 0
-};
 
-export const isJaipurDistrict = (districtId, districtName = '') => {
-  const str = `${districtId || ''} ${districtName || ''}`.toLowerCase().replace(/[^a-z0-9]/g, '');
-  return str.includes('jaipur') || str.includes('jprcomm') || str === 'jaipurcomm';
-};
-
-export function sanitizeDistrictParam(val) {
-  if (!val) return "";
-  const s = String(val).trim().toLowerCase();
-  if (s === "all" || s === "undefined" || s === "null" || s === " समस्त") return "";
-  return val.trim();
-}
-
-function buildParticipantFilterWhere({ q = "", category = "", kit = "", tshirt = "", institution = "", prevMarathon = "", prevMarathonDetail = "", ageGroup = "", district = "" }) {
-  let whereClause = "WHERE 1=1";
-  const args = [];
-
-  if (q) {
-    whereClause += " AND (bib_number LIKE ? OR full_name LIKE ? OR mobile LIKE ?)";
-    args.push(`%${q}%`, `%${q}%`, `%${q}%`);
-  }
-  if (category && category !== "all") {
-    whereClause += " AND category_id = ?";
-    args.push(category);
-  }
-  if (kit === "collected") {
-    whereClause += " AND kit_collected = 1";
-  } else if (kit === "pending") {
-    whereClause += " AND (kit_collected = 0 OR kit_collected IS NULL)";
-  }
-  if (tshirt && tshirt !== "ALL") {
-    whereClause += " AND UPPER(tshirt_size) = ?";
-    args.push(tshirt);
-  }
-  if (institution) {
-    if (institution === "__SERVING_POLICE__") {
-      whereClause += " AND LOWER(TRIM(COALESCE(institution, ''))) = 'rajasthan police'";
-    } else if (institution === "__RETIRED_POLICE__") {
-      whereClause += " AND LOWER(TRIM(COALESCE(institution, ''))) LIKE '%retired%'";
-    } else if (institution === "__NON_POLICE__") {
-      whereClause += " AND LOWER(TRIM(COALESCE(institution, ''))) != 'rajasthan police' AND LOWER(TRIM(COALESCE(institution, ''))) NOT LIKE '%retired%'";
-    } else if (institution === "General Citizen") {
-      whereClause += " AND COALESCE(NULLIF(TRIM(institution), ''), 'General Citizen') = 'General Citizen'";
-    } else {
-      whereClause += " AND TRIM(institution) = ?";
-      args.push(institution);
-    }
-  }
-  if (prevMarathon === "1" || prevMarathon === "true") {
-    whereClause += " AND medical_notes LIKE '%पूर्व मैराथन अनुभव%'";
-  }
-  if (prevMarathonDetail) {
-    const normDetail = prevMarathonDetail.trim().replace(/\s+/g, " ").slice(0, 150);
-    if (normDetail === "__UNSPECIFIED__") {
-      whereClause += " AND medical_notes LIKE '%पूर्व मैराथन अनुभव%' AND (medical_notes NOT LIKE '%[पूर्व मैराथन अनुभव:%]%' OR TRIM(REGEXP_REPLACE(SUBSTRING_INDEX(SUBSTRING_INDEX(medical_notes, '[पूर्व मैराथन अनुभव:', -1), ']', 1), '[[:space:]]+', ' ')) = '')";
-    } else if (normDetail) {
-      whereClause += " AND medical_notes LIKE '%[पूर्व मैराथन अनुभव:%]%' AND LOWER(TRIM(REGEXP_REPLACE(SUBSTRING_INDEX(SUBSTRING_INDEX(medical_notes, '[पूर्व मैराथन अनुभव:', -1), ']', 1), '[[:space:]]+', ' '))) = LOWER(?)";
-      args.push(normDetail);
-    }
-  }
-  if (ageGroup) {
-    if (ageGroup === "Under 18") {
-      whereClause += " AND dob IS NOT NULL AND TIMESTAMPDIFF(YEAR, dob, '2027-01-24') < 18";
-    } else if (ageGroup === "18-25") {
-      whereClause += " AND dob IS NOT NULL AND TIMESTAMPDIFF(YEAR, dob, '2027-01-24') BETWEEN 18 AND 25";
-    } else if (ageGroup === "26-30") {
-      whereClause += " AND dob IS NOT NULL AND TIMESTAMPDIFF(YEAR, dob, '2027-01-24') BETWEEN 26 AND 30";
-    } else if (ageGroup === "31-40") {
-      whereClause += " AND dob IS NOT NULL AND TIMESTAMPDIFF(YEAR, dob, '2027-01-24') BETWEEN 31 AND 40";
-    } else if (ageGroup === "41-50") {
-      whereClause += " AND dob IS NOT NULL AND TIMESTAMPDIFF(YEAR, dob, '2027-01-24') BETWEEN 41 AND 50";
-    } else if (ageGroup === "51+") {
-      whereClause += " AND dob IS NOT NULL AND TIMESTAMPDIFF(YEAR, dob, '2027-01-24') >= 51";
-    } else if (ageGroup === "N/A") {
-      whereClause += " AND dob IS NULL";
-    }
-  }
-  if (district && district !== "all") {
-    const distFilter = buildDistrictWhereFilter(district, "AND");
-    if (distFilter.clause) {
-      whereClause += ` ${distFilter.clause}`;
-      args.push(...distFilter.args);
-    }
-  }
-
-  return { whereClause, args };
-}
-
-const DISTRICT_NAMES = {
-  "jaipur": "जयपुर (Jaipur)",
-  "jaipur_comm": "जयपुर (Jaipur)",
-  "jpr_comm": "जयपुर (Jaipur)",
-  "jpr-comm": "जयपुर (Jaipur)",
-  "jodhpur_comm": "जोधपुर (Jodhpur)",
-  "jdh_comm": "जोधपुर (Jodhpur)",
-  "jdh-comm": "जोधपुर (Jodhpur)",
-  "kota_city": "कोटा (Kota)",
-  "kta_city": "कोटा (Kota)",
-  "kta-city": "कोटा (Kota)",
-  "ajmer": "अजमेर पुलिस (Ajmer)",
-  "alwar": "अलवर पुलिस (Alwar)",
-  "balotra": "बालोतरा पुलिस (Balotra)",
-  "banswara": "बांसवाड़ा पुलिस (Banswara)",
-  "baran": "बारां पुलिस (Baran)",
-  "barmer": "बाड़मेर पुलिस (Barmer)",
-  "beawar": "ब्यावर पुलिस (Beawar)",
-  "bharatpur": "भरतपुर पुलिस (Bharatpur)",
-  "bhilwara": "भीलवाड़ा पुलिस (Bhilwara)",
-  "bikaner": "बीकानेर पुलिस (Bikaner)",
-  "bundi": "बूंदी पुलिस (Bundi)",
-  "chittorgarh": "चित्तौड़गढ़ पुलिस (Chittorgarh)",
-  "churu": "चूरू पुलिस (Churu)",
-  "dausa": "दौसा पुलिस (Dausa)",
-  "deeg": "डीग पुलिस (Deeg)",
-  "dholpur": "धौलपुर पुलिस (Dholpur)",
-  "didwana": "डीडवाना-कुचामन पुलिस (Didwana-Kuchaman)",
-  "dungarpur": "डूंगरपुर पुलिस (Dungarpur)",
-  "hanumangarh": "हनुमानगढ़ पुलिस (Hanumangarh)",
-  "jaisalmer": "जैसलमेर पुलिस (Jaisalmer)",
-  "jalore": "जालौर पुलिस (Jalore)",
-  "jhalawar": "झालावाड़ पुलिस (Jhalawar)",
-  "jhunjhunu": "झुंझुनूं पुलिस (Jhunjhunu)",
-  "karauli": "करौली पुलिस (Karauli)",
-  "khairthal": "खैरथल-तिजारा पुलिस (Khairthal-Tijara)",
-  "kota": "कोटा पुलिस (Kota)",
-  "kotputli": "कोटपूतली-बहरोड़ पुलिस (Kotputli-Behror)",
-  "nagaur": "नागौर पुलिस (Nagaur)",
-  "pali": "पाली पुलिस (Pali)",
-  "phalodi": "फलोदी पुलिस (Phalodi)",
-  "pratapgarh": "प्रतापगढ़ पुलिस (Pratapgarh)",
-  "rajsamand": "राजसमंद पुलिस (Rajsamand)",
-  "salumbar": "सलूंबर पुलिस (Salumbar)",
-  "salumber": "सलूंबर पुलिस (Salumbar)",
-  "sawai_madhopur": "सवाई माधोपुर पुलिस (Sawai Madhopur)",
-  "sikar": "सीकर पुलिस (Sikar)",
-  "sirohi": "सिरोही पुलिस (Sirohi)",
-  "sri_ganganagar": "श्रीगंगानगर पुलिस (Sri Ganganagar)",
-  "tonk": "टोंक पुलिस (Tonk)",
-  "udaipur": "उदयपुर पुलिस (Udaipur)",
-  "cht": "चित्तौड़गढ़ पुलिस (Chittorgarh)",
-  "bkn": "बीकानेर पुलिस (Bikaner)",
-  "alw": "अलवर पुलिस (Alwar)",
-  "udp": "उदयपुर पुलिस (Udaipur)",
-  "ajm": "अजमेर पुलिस (Ajmer)",
-  "bhl": "भीलवाड़ा पुलिस (Bhilwara)",
-  "ngr": "नागौर पुलिस (Nagaur)",
-  "tnk": "टोंक पुलिस (Tonk)",
-  "bwr": "ब्यावर पुलिस (Beawar)",
-  "did": "डीडवाना-कुचामन पुलिस (Didwana-Kuchaman)",
-  "dsa": "दौसा पुलिस (Dausa)",
-  "jjn": "झुंझुनूं पुलिस (Jhunjhunu)",
-  "skr": "सीकर पुलिस (Sikar)",
-  "kht": "खैरथल-तिजारा पुलिस (Khairthal-Tijara)",
-  "ktp": "कोटपूतली-बहरोड़ पुलिस (Kotputli-Behror)",
-  "chu": "चूरू पुलिस (Churu)",
-  "hnm": "हनुमानगढ़ पुलिस (Hanumangarh)",
-  "sgn": "श्रीगंगानगर पुलिस (Sri Ganganagar)",
-  "btp": "भरतपुर पुलिस (Bharatpur)",
-  "deg": "डीग पुलिस (Deeg)",
-  "dhp": "धौलपुर पुलिस (Dholpur)",
-  "krl": "करौली पुलिस (Karauli)",
-  "swm": "सवाई माधोपुर पुलिस (Sawai Madhopur)",
-  "bnd": "बूंदी पुलिस (Bundi)",
-  "brn": "बारां पुलिस (Baran)",
-  "jhl": "झालावाड़ पुलिस (Jhalawar)",
-  "raj": "राजसमंद पुलिस (Rajsamand)",
-  "bsw": "बांसवाड़ा पुलिस (Banswara)",
-  "dng": "डूंगरपुर पुलिस (Dungarpur)",
-  "prt": "प्रतापगढ़ पुलिस (Pratapgarh)",
-  "slm": "सलूंबर पुलिस (Salumbar)",
-  "pli": "पाली पुलिस (Pali)",
-  "bmr": "बाड़मेर पुलिस (Barmer)",
-  "jsl": "जैसलमेर पुलिस (Jaisalmer)",
-  "jlr": "जालौर पुलिस (Jalore)",
-  "srh": "सिरोही पुलिस (Sirohi)",
-  "blt": "बालोतरा पुलिस (Balotra)",
-  "phl": "फलोदी पुलिस (Phalodi)"
-};
-
-export function getDistrictQueryTokens(dist) {
-  if (!dist) return [];
-  const raw = String(dist).trim();
-  const lower = raw.toLowerCase().replace(/[-_ ]+/g, '');
-  if (!lower || lower === 'all' || lower === 'समस्त' || lower === 'समस्तराजस्थान') return [];
-
-  const tokens = new Set([raw, raw.toLowerCase()]);
-
-  if (lower.includes('jodh') || lower.includes('jdh') || raw.includes('जोधपुर')) {
-    ['jdh_comm', 'jdh-comm', 'jdh', 'jodhpur_comm', 'jodhpur', 'जोधपुर'].forEach(t => tokens.add(t));
-  } else if (lower.includes('jaipur') || lower.includes('jpr') || raw.includes('जयपुर')) {
-    ['jaipur_comm', 'jaipur-comm', 'jpr_comm', 'jpr-comm', 'jpr', 'jaipur', 'जयपुर'].forEach(t => tokens.add(t));
-  } else if (lower.includes('kota') || lower.includes('kta') || raw.includes('कोटा')) {
-    ['kota_city', 'kta_city', 'kta-city', 'kta', 'kota', 'कोटा'].forEach(t => tokens.add(t));
-  } else if (lower.includes('chittor') || lower.includes('cht') || raw.includes('चित्तौड़')) {
-    ['cht', 'chittorgarh', 'चित्तौड़गढ़', 'चित्तौड़'].forEach(t => tokens.add(t));
-  } else if (lower.includes('alwar') || lower.includes('alw') || raw.includes('अलवर')) {
-    ['alw', 'alwar', 'अलवर'].forEach(t => tokens.add(t));
-  } else if (lower.includes('bikan') || lower.includes('bkn') || raw.includes('बीकानेर')) {
-    ['bkn', 'bikaner', 'बीकानेर'].forEach(t => tokens.add(t));
-  } else if (lower.includes('udaipur') || lower.includes('udp') || raw.includes('उदयपुर')) {
-    ['udp', 'udaipur', 'उदयपुर'].forEach(t => tokens.add(t));
-  } else if (lower.includes('ajmer') || lower.includes('ajm') || raw.includes('अजमेर')) {
-    ['ajm', 'ajmer', 'अजमेर'].forEach(t => tokens.add(t));
-  } else {
-    for (const [k, v] of Object.entries(DISTRICT_NAMES)) {
-      const vLower = v.toLowerCase();
-      const kNorm = k.toLowerCase().replace(/[-_ ]+/g, '');
-      const vNorm = vLower.replace(/[-_ ]+/g, '');
-      if (kNorm.includes(lower) || vNorm.includes(lower) || lower.includes(kNorm)) {
-        tokens.add(k);
-        tokens.add(v);
-        const m = v.match(/\((.*?)\)/);
-        if (m) tokens.add(m[1].toLowerCase());
-      }
-    }
-  }
-
-  return Array.from(tokens).filter(Boolean);
-}
-
-export function buildDistrictWhereFilter(dist, prefix = "AND") {
-  const tokens = getDistrictQueryTokens(dist);
-  if (!tokens || tokens.length === 0) {
-    return { clause: "", args: [] };
-  }
-  const placeholders = tokens.map(() => "(district_id = ? OR district_id LIKE ? OR district_name LIKE ?)").join(" OR ");
-  const args = [];
-  tokens.forEach(t => args.push(t, `%${t}%`, `%${t}%`));
-  return {
-    clause: `${prefix} (${placeholders})`,
-    args
-  };
-}
 
 // ========================================================
 // ⚡ ULTRA-FAST IN-MEMORY L1 CACHE FOR RUNNER & E-PASS SEARCH
@@ -910,6 +673,24 @@ export async function handleApiRequest(req, res) {
       });
     }
     // 1. Health & Status Check (Authenticated Admin Only — prevents unauthenticated infrastructure/DB disclosure)
+    if (pathname === "/readyz" && (method === "GET" || method === "HEAD")) {
+      const dbStatus = getDbStatus();
+      if (!dbStatus.isInitialized) {
+        res.writeHead(503, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+        res.end(method === "HEAD" ? undefined : JSON.stringify({ ready: false }));
+        return;
+      }
+      try {
+        await db.execute("SELECT 1;");
+        res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+        res.end(method === "HEAD" ? undefined : JSON.stringify({ ready: true }));
+      } catch {
+        res.writeHead(503, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+        res.end(method === "HEAD" ? undefined : JSON.stringify({ ready: false }));
+      }
+      return;
+    }
+
     if ((pathname === "/health" || pathname === "/") && method === "GET") {
       const adminUser = extractAdminUser(req, parsedUrl);
       if (!adminUser) {
@@ -1798,34 +1579,33 @@ export async function handleApiRequest(req, res) {
         return error("इस मोबाइल नंबर से अधिकतम 5 पंजीकरण की सीमा पूर्ण हो चुकी है (अधिकतम 5 अनुमत)।", 409);
       }
 
-      // Check if the same person (full_name) is already registered with this mobile number in this category
+      // Check if the same person (full_name) is already registered with this mobile number in ANY category (1 person = 1 category)
       const existingSameRunner = await db.execute({
-        sql: "SELECT id, bib_number FROM participants WHERE mobile = ? AND category_id = ? AND LOWER(TRIM(full_name)) = LOWER(TRIM(?))",
-        args: [data.mobile, data.categoryId, data.fullName]
+        sql: "SELECT id, bib_number, category_name FROM participants WHERE mobile = ? AND LOWER(TRIM(full_name)) = LOWER(TRIM(?)) LIMIT 1",
+        args: [data.mobile, data.fullName]
       });
 
       if (existingSameRunner.rows.length > 0) {
-        return error(`धावक '${data.fullName}' पहले से ${CATEGORY_NAMES[data.categoryId] || 'इस श्रेणी'} में पंजीकृत हैं (Bib: ${existingSameRunner.rows[0].bib_number})`, 409);
+        return error(`धावक '${data.fullName}' पहले से ${existingSameRunner.rows[0].category_name || 'किसी श्रेणी'} में पंजीकृत हैं (Bib: ${existingSameRunner.rows[0].bib_number})। एक प्रतिभागी केवल एक ही श्रेणी में पंजीकरण कर सकता है।`, 409);
       }
 
-      // Check if Govt Photo ID (Aadhaar/PAN/Voter) already registered in this category (DPDP Compliance)
+      // Check if Govt Photo ID (Aadhaar/PAN/Voter) already registered in ANY category (DPDP Compliance)
       const idHash = hashIdNumber(data.idType, data.idNumber);
       if (idHash && idHash.trim() !== "") {
         const existingId = await db.execute({
-          sql: "SELECT id, bib_number FROM participants WHERE id_hash = ? AND category_id = ? AND id_hash != ''",
-          args: [idHash, data.categoryId]
+          sql: "SELECT id, bib_number, category_name FROM participants WHERE id_hash = ? AND id_hash != '' LIMIT 1",
+          args: [idHash]
         });
         if (existingId.rows.length > 0) {
-          return error(`यह पहचान पत्र पहले से ${CATEGORY_NAMES[data.categoryId]} में पंजीकृत है (Bib: ${existingId.rows[0].bib_number})`, 409);
+          return error(`यह पहचान पत्र पहले से ${existingId.rows[0].category_name || 'किसी श्रेणी'} में पंजीकृत है (Bib: ${existingId.rows[0].bib_number})। एक प्रतिभागी केवल एक ही श्रेणी में पंजीकरण कर सकता है।`, 409);
         }
       }
 
-      // Atomic Bib Generation + Retry-on-Duplicate (handles high concurrency & multi-worker clusters)
+      // Atomic Bib Generation + Retry-on-Duplicate (Single-Venue Jaipur Event)
       const catName = CATEGORY_NAMES[data.categoryId] || data.categoryId.toUpperCase();
-      const distName = DISTRICT_NAMES[data.districtId] || data.districtId;
-      const isJaipur = isJaipurDistrict(data.districtId, distName);
-      const venueType = isJaipur ? 'jaipur' : 'district';
-      const finalTshirtSize = isJaipur ? (data.tshirtSize && data.tshirtSize !== 'N/A' ? data.tshirtSize : 'M') : 'N/A';
+      const distName = "जयपुर (Jaipur)";
+      const venueType = "jaipur";
+      const finalTshirtSize = data.tshirtSize && data.tshirtSize !== "N/A" ? data.tshirtSize : "M";
 
       const maskedId = maskIdNumber(data.idType, data.idNumber);
       const maskedMob = maskMobile(data.mobile);
@@ -1985,7 +1765,6 @@ export async function handleApiRequest(req, res) {
       return json({
         success: true,
         isFree: true,
-        fees: CATEGORY_FEES,
         categories: CATEGORY_NAMES
       });
     }
@@ -2956,8 +2735,8 @@ export async function handleApiRequest(req, res) {
       const isDistrict = stationType === "district" || body.role === "DISTRICT";
       const isGate = !isDistrict && (stationType === "gate" || body.role === "GATE_MARSHAL");
       const role = isDistrict ? "DISTRICT" : (isGate ? "GATE_MARSHAL" : "EXPO_VOLUNTEER");
-      const districtId = isDistrict ? (body.districtId || "alwar") : (body.districtId || "jaipur_comm");
-      const districtName = isDistrict ? (body.districtName || DISTRICT_NAMES[districtId] || "जिला पुलिस") : "जयपुर पुलिस आयुक्तालय";
+      const districtId = isDistrict ? (body.districtId || "jaipur_comm") : (body.districtId || "jaipur_comm");
+      const districtName = body.districtName || "जयपुर पुलिस आयुक्तालय";
       const counterId = isDistrict ? "" : (body.counterId || (role === "GATE_MARSHAL" ? "gate_01" : "counter_01")).trim();
       const counterName = isDistrict ? "जिला कमान डेस्क" : (body.counterName || counterId).trim();
 
@@ -4045,16 +3824,8 @@ export async function handleApiRequest(req, res) {
         });
       }
       const statsGen = adminStatsCacheGeneration;
-      let whereClause = "";
+      const whereClause = "";
       const args = [];
-
-      if (district && district !== "all") {
-        const distFilter = buildDistrictWhereFilter(district, "WHERE");
-        if (distFilter.clause) {
-          whereClause = distFilter.clause;
-          args.push(...distFilter.args);
-        }
-      }
 
       const totalRes = await db.execute({ sql: `SELECT count(*) as count FROM participants ${whereClause};`, args });
       const kitRes = await db.execute({ sql: `SELECT count(*) as count FROM participants ${whereClause ? whereClause + " AND" : "WHERE"} kit_collected = 1;`, args });
@@ -4416,15 +4187,8 @@ export async function handleApiRequest(req, res) {
         district = sanitizeDistrictParam(adminUser.districtId || adminUser.districtName);
       }
 
-      let whereClause = "";
+      const whereClause = "";
       const args = [];
-      if (district && district !== "all") {
-        const distFilter = buildDistrictWhereFilter(district, "WHERE");
-        if (distFilter.clause) {
-          whereClause = distFilter.clause;
-          args.push(...distFilter.args);
-        }
-      }
 
       const totalRes = await db.execute({ sql: `SELECT count(*) as count FROM participants ${whereClause};`, args });
       const gateRes = await db.execute({ 
@@ -4635,19 +4399,6 @@ export async function handleApiRequest(req, res) {
 
       let whereClause = "WHERE 1=1";
       const args = [];
-      if (adminUser.role === "DISTRICT") {
-        const distFilter = buildDistrictWhereFilter(adminUser.districtId || adminUser.districtName, "AND");
-        if (distFilter.clause) {
-          whereClause += ` ${distFilter.clause}`;
-          args.push(...distFilter.args);
-        }
-      } else if (targetDistrict && targetDistrict !== "all") {
-        const distFilter = buildDistrictWhereFilter(targetDistrict, "AND");
-        if (distFilter.clause) {
-          whereClause += ` ${distFilter.clause}`;
-          args.push(...distFilter.args);
-        }
-      }
 
       if (targetCategory && targetCategory !== "all") {
         whereClause += " AND category_id = ?";
@@ -4715,50 +4466,6 @@ export async function handleApiRequest(req, res) {
         });
       } catch (e) {}
 
-      // Approved DLT Broadcast Template (1777179636743148310):
-      // "Rajasthan Police Marathon 2027 Update: Dear {#alp#}, {#alp#} {#alp#}. For assistance call 112/1090. - RAJ POLICE"
-      const toAlpVar = (str, fallback, maxLen = 30) => {
-        const cleaned = String(str || "")
-          .replace(/&/g, "and")
-          .replace(/[^A-Za-z0-9 .-]/g, " ")
-          .replace(/\s+/g, " ")
-          .trim()
-          .slice(0, maxLen)
-          .trim();
-        return cleaned || fallback;
-      };
-      const splitDltBody = (text) => {
-        const cleanBody = String(text || "")
-          .replace(/&/g, "and")
-          .replace(/[^A-Za-z0-9 .,-]/g, " ")
-          .replace(/\s+/g, " ")
-          .trim();
-        if (!cleanBody) {
-          return { part1: "Important event update", part2: "please check portal" };
-        }
-        if (cleanBody.length <= 30) {
-          return { part1: cleanBody, part2: "check portal for details" };
-        }
-        const capped = cleanBody.slice(0, 60).trim();
-        const minSplit = Math.max(1, capped.length - 31);
-        const maxSplit = Math.min(30, capped.length - 1);
-        let splitIdx = -1;
-        for (let i = maxSplit; i >= minSplit; i--) {
-          if (capped[i] === " ") {
-            splitIdx = i;
-            break;
-          }
-        }
-        if (splitIdx !== -1) {
-          return {
-            part1: capped.slice(0, splitIdx).trim() || "Important event update",
-            part2: capped.slice(splitIdx + 1).trim() || "check portal"
-          };
-        }
-        const part1 = capped.slice(0, 30).trim() || "Important event update";
-        const part2 = capped.slice(30).trim().slice(0, 30).trim() || "check portal";
-        return { part1, part2 };
-      };
       const broadcastDltId = (process.env.SMS_DLT_TEMPLATE_ID || "").trim();
 
       const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
@@ -4789,9 +4496,7 @@ export async function handleApiRequest(req, res) {
               if (targetChannel === "SMS" || targetChannel === "BOTH") {
                 let smsPayloadMsg = personalMsg;
                 if (broadcastDltId) {
-                  const alpName = toAlpVar(r.full_name || r.fullName, "Runner", 30);
-                  const { part1, part2 } = splitDltBody(personalMsg);
-                  smsPayloadMsg = `Rajasthan Police Marathon 2027 Update: Dear ${alpName}, ${part1} ${part2}. For assistance call 112/1090. - RAJ POLICE`;
+                  smsPayloadMsg = buildDltBroadcastSms(r.full_name || r.fullName, personalMsg);
                 }
                 const smsRes = await dispatchGatewaySms({ mobile: r.mobile, message: smsPayloadMsg, templateId: broadcastDltId });
                 smsOk = Boolean(smsRes && smsRes.success !== false);

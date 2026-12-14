@@ -81,8 +81,11 @@ function serveStaticFile(req, res, pathname) {
     return;
   }
 
+  const stat = fs.statSync(filePath);
+  const etag = `W/"${stat.size.toString(16)}-${Math.trunc(stat.mtimeMs).toString(16)}-${encoding || "raw"}"`;
   const headers = {
     "Content-Type": contentType,
+    "ETag": etag,
     "Cache-Control": ext === ".html" ? "no-cache" : "public, max-age=31536000, immutable",
     "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
     "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'; require-trusted-types-for 'script'",
@@ -94,6 +97,13 @@ function serveStaticFile(req, res, pathname) {
     ...(isCompressible ? { "Vary": "Accept-Encoding" } : {}),
     ...(encoding ? { "Content-Encoding": encoding } : {})
   };
+
+  const ifNoneMatch = req.headers["if-none-match"];
+  if (ifNoneMatch && ifNoneMatch.split(",").map((s) => s.trim()).includes(etag)) {
+    res.writeHead(304, headers);
+    res.end();
+    return;
+  }
 
   res.writeHead(200, headers);
   if ((req.method || "GET").toUpperCase() === "HEAD") {
