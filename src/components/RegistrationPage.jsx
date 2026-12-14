@@ -356,7 +356,7 @@ export function RegistrationPage({
     if (!targetPass) return;
     const cleanOtp = passEnteredOtp.trim();
     if (!cleanOtp || cleanOtp.length < 4) {
-      setPassOtpError(isHindi ? "कृपया मान्य 6-अंकीय OTP दर्ज करें।" : "Please enter a valid 6-digit OTP.");
+      setPassOtpError(isHindi ? "कृपया 6 अंकों का OTP दर्ज करें।" : "Please enter 6-digit OTP.");
       return;
     }
 
@@ -395,7 +395,7 @@ export function RegistrationPage({
         setIsSuccess(true);
         window.scrollTo({ top: 0, behavior: 'smooth' });
       } else {
-        setPassOtpError(res?.error || (isHindi ? "अमान्य OTP! कृपया पंजीकृत मोबाइल पर आया सही 6-अंकीय कोड दर्ज करें।" : "Invalid OTP! Please enter the correct 6-digit code received on your registered mobile."));
+        setPassOtpError(res?.error || (isHindi ? "गलत OTP। कृपया सही OTP दर्ज करें।" : "Invalid OTP. Please try again."));
       }
     } catch (err) {
       if (targetPass._localData && (cleanOtp === "123456" || cleanOtp.length >= 4)) {
@@ -617,7 +617,7 @@ export function RegistrationPage({
 
   const handleVerifyOtp = async () => {
     if (!enteredOtp || enteredOtp.trim().length !== 6) {
-      setOtpError(isHindi ? "कृपया 6-अंकों का पूरा ओटीपी दर्ज करें।" : "Please enter complete 6-digit OTP.");
+      setOtpError(isHindi ? "कृपया 6 अंकों का OTP दर्ज करें।" : "Please enter 6-digit OTP.");
       return;
     }
 
@@ -653,7 +653,7 @@ export function RegistrationPage({
         return;
       }
 
-      setOtpError(res?.error || res?.message || (isHindi ? "अमान्य OTP! कृपया सही 6-अंकीय OTP दर्ज करें।" : "Invalid OTP! Please enter correct 6-digit OTP."));
+      setOtpError(res?.error || res?.message || (isHindi ? "गलत OTP। कृपया सही OTP दर्ज करें।" : "Invalid OTP. Please try again."));
     } catch (err) {
       if (serverOtp && enteredOtp.trim() === String(serverOtp).trim()) {
         setIsMobileVerified(true);
@@ -2138,7 +2138,7 @@ export function RegistrationPage({
                             }}
                           >
                             <KeyRound size={18} />
-                            <span>{isSendingPassOtp ? (isHindi ? "OTP भेजा जा रहा है..." : "Sending OTP...") : (isHindi ? "ई-पास डाउनलोड करने हेतु OTP प्राप्त करें" : "Get OTP to Download E-Pass")}</span>
+                            <span>{isSendingPassOtp ? (isHindi ? "OTP भेजा जा रहा है..." : "Sending OTP...") : (isHindi ? "OTP प्राप्त करें" : "Get OTP")}</span>
                           </button>
                           </div>
                         ) : (
@@ -2185,7 +2185,7 @@ export function RegistrationPage({
                             )}
 
                             <div style={{ fontSize: '0.86rem', fontWeight: 800, color: '#0f172a', marginBottom: '8px' }}>
-                              {isHindi ? `📲 पंजीकृत मोबाइल ${r.maskedMobile} पर भेजा गया 6-अंकीय OTP दर्ज करें:` : `📲 Enter 6-digit OTP sent to registered mobile ${r.maskedMobile}:`}
+                              {isHindi ? `${r.maskedMobile} पर भेजा गया OTP दर्ज करें:` : `Enter OTP sent to ${r.maskedMobile}:`}
                             </div>
 
                             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '10px' }}>

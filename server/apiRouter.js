@@ -572,7 +572,7 @@ export async function handleApiRequest(req, res) {
         username: u.username,
         maskedMobile: maskMobile(targetMobile),
         simulatedOtp: shouldSimulate ? otpCode : undefined,
-        message: `6-अंकीय OTP पंजीकृत मोबाइल (${maskMobile(targetMobile)}) पर भेज दिया गया है।`
+        message: `${maskMobile(targetMobile)} पर OTP भेज दिया गया है।`
       });
     }
 
@@ -598,7 +598,7 @@ export async function handleApiRequest(req, res) {
       }
 
       if (!resetToken || !enteredOtp || !newPassword) {
-        return error("सत्र टोकन, 6-अंकीय OTP और नया पासवर्ड सभी आवश्यक हैं।", 400);
+        return error("सत्र टोकन, OTP और नया पासवर्ड आवश्यक हैं।", 400);
       }
       if (newPassword.length < 8 || newPassword.length > 100) {
         return error("नया पासवर्ड कम से कम 8 अक्षरों का होना आवश्यक है।", 400);
@@ -642,7 +642,7 @@ export async function handleApiRequest(req, res) {
 
       if (!verifyOtpCodeHash(fpOtpKey, enteredOtp, savedCode)) {
         await db.execute({ sql: "UPDATE otp_codes SET attempts = attempts + 1 WHERE mobile = ?", args: [fpOtpKey] });
-        return error("अमान्य OTP कोड! कृपया सही 6-अंकीय OTP दर्ज करें।", 400);
+        return error("गलत OTP। कृपया सही OTP दर्ज करें।", 400);
       }
 
       await invalidateFpOtp();
@@ -1397,7 +1397,7 @@ export async function handleApiRequest(req, res) {
       const otp = (body.otp || "").trim();
 
       if (!otp) {
-        return error("कृपया 6-अंकीय OTP दर्ज करें।", 400);
+        return error("कृपया 6 अंकों का OTP दर्ज करें।", 400);
       }
 
       // 1. Check L1 cache first
@@ -1566,7 +1566,7 @@ export async function handleApiRequest(req, res) {
         : false;
 
       if (!isValidToken) {
-        return error("मोबाइल सत्यापन अनिवार्य है। कृपया पहले 6-अंकीय OTP सत्यापित करें।", 403);
+        return error("कृपया पहले मोबाइल OTP सत्यापित करें।", 403);
       }
 
       // Check mobile registration limit: Max 5 registrations per mobile number
@@ -2373,7 +2373,7 @@ export async function handleApiRequest(req, res) {
       const enteredOtp = (body.otp || "").trim();
 
       if (!tempToken || !enteredOtp) {
-        return error("सत्र टोकन एवं 6-अंकीय OTP दोनों आवश्यक हैं।", 400);
+        return error("सत्र टोकन और OTP दोनों आवश्यक हैं।", 400);
       }
 
       const verifyRes = verifyAdmin2faToken(tempToken, enteredOtp);
@@ -3091,7 +3091,7 @@ export async function handleApiRequest(req, res) {
       const code = String(body.otp || body.code || "").trim();
 
       if (!bibNumber || !code) {
-        return error("बिब नंबर एवं 6-अंकीय OTP आवश्यक है।", 400);
+        return error("बिब नंबर और OTP आवश्यक हैं।", 400);
       }
 
       const primaryOtpKey = `HANDOVER:${bibNumber}`;
@@ -3122,7 +3122,7 @@ export async function handleApiRequest(req, res) {
 
       if (!verifyOtpCodeHash(activeOtpKey, code, savedCode)) {
         await db.execute({ sql: "UPDATE otp_codes SET attempts = attempts + 1 WHERE mobile = ?", args: [activeOtpKey] });
-        return error("अमान्य OTP कोड! कृपया धावक के मोबाइल पर आया सही 6-अंकीय कोड दर्ज करें।", 400);
+        return error("गलत OTP। कृपया सही OTP दर्ज करें।", 400);
       }
 
       // Valid OTP: delete OTP and create cryptographic handover verification token
