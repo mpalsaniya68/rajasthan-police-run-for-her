@@ -992,6 +992,32 @@ export async function initDatabase(force = false) {
       }
     }
 
+    // Ensure t_sms_outbox exists for automatic SMS retry on gateway 503/5xx
+    try {
+      await db.execute(`
+        CREATE TABLE IF NOT EXISTS t_sms_outbox (
+          id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+          mobile VARCHAR(20) NOT NULL,
+          message TEXT NOT NULL,
+          template_id VARCHAR(64) NOT NULL DEFAULT '',
+          kind VARCHAR(40) NOT NULL DEFAULT 'general',
+          status VARCHAR(20) NOT NULL DEFAULT 'PENDING',
+          attempts INT UNSIGNED NOT NULL DEFAULT 0,
+          max_attempts INT UNSIGNED NOT NULL DEFAULT 5,
+          last_error VARCHAR(500) DEFAULT '',
+          next_retry_at BIGINT UNSIGNED NOT NULL DEFAULT 0,
+          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          sent_at DATETIME DEFAULT NULL,
+          PRIMARY KEY (id),
+          KEY idx_sms_outbox_status_retry (status, next_retry_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+      `);
+    } catch (outboxErr) {
+      if (outboxErr.errno !== 1142 && outboxErr.code !== "ER_TABLEACCESS_DENIED_ERROR") {
+        console.warn(`[DB Notice] Could not ensure t_sms_outbox: ${outboxErr.message}`);
+      }
+    }
+
     // 11. Seed category sequences if missing (Initialize last_seq to highest bib issued)
     const categories = ['21k', '10k', '5k', '2k'];
     for (const catId of categories) {

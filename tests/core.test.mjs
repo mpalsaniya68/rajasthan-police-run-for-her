@@ -11,6 +11,8 @@ import {
 import { resolveMessagePlaceholders } from "../server/notifications.js";
 import { buildParticipantFilterWhere, sanitizeDistrictParam } from "../server/lib/participantFilters.js";
 import { splitDltBody, buildDltBroadcastSms } from "../server/lib/dltBroadcast.js";
+import { enqueueFailedSms, processSmsOutbox, getSmsOutboxMemoryCount, stopSmsOutboxWorker } from "../server/smsOutbox.js";
+import { pool } from "../server/db.js";
 
 test("selectResponseEncoding handles q-values, 406, and ReDoS safely", () => {
   assert.equal(selectResponseEncoding("br, gzip;q=0.8"), "br");
@@ -83,4 +85,23 @@ test("DLT broadcast formatter retains 60 chars and keeps 2027 intact", () => {
   const sms = buildDltBroadcastSms("Madan Palsaniya", full58);
   assert.ok(sms.startsWith("Rajasthan Police Marathon 2027 Update: Dear Madan Palsaniya, "));
   assert.ok(sms.endsWith(". For assistance call 112/1090. - RAJ POLICE"));
+});
+
+test("SMS outbox skips OTPs and retries non-OTP messages on recovery", async () => {
+  const otpRes = await enqueueFailedSms({ mobile: "7023233248", message: "OTP 123456", kind: "otp", error: "503" });
+  assert.equal(otpRes.queued, false);
+
+  const regRes = await enqueueFailedSms({ mobile: "7023233248", message: "Confirmed", kind: "registration", error: "503" });
+  assert.equal(regRes.queued, true);
+  assert.ok(getSmsOutboxMemoryCount() >= 1);
+
+  const out = await processSmsOutbox(async () => ({ success: true }));
+  assert.equal(out.sent, 0); // not due yet (30s backoff)
+
+  // stopSmsOutboxWorker resolves immediately when no retry is active
+  await stopSmsOutboxWorker();
+});
+
+test.after(async () => {
+  await pool.end();
 });

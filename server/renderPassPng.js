@@ -3,6 +3,8 @@ import fs from "fs";
 import path from "path";
 import QRCode from "qrcode";
 
+let loggedMissingBrowserOnce = false;
+
 function getBrowserExecutablePath() {
   const candidates = [
     process.env.CHROME_BIN,
@@ -35,9 +37,6 @@ export async function generateEPassPngBuffer({
   epassUrl = "https://police.rajasthan.gov.in/epass/RJ-POL-2027-1F1381"
 } = {}) {
   const executablePath = getBrowserExecutablePath();
-  if (!executablePath) {
-    throw new Error("No Chrome/Edge browser found for E-Pass PNG generation");
-  }
 
   // Generate high-resolution QR code
   const passPayload = JSON.stringify({
@@ -50,6 +49,18 @@ export async function generateEPassPngBuffer({
     url: epassUrl,
     status: "OFFICIAL_POLICE_EPASS_CONFIRMED"
   });
+
+  if (!executablePath) {
+    if (!loggedMissingBrowserOnce) {
+      loggedMissingBrowserOnce = true;
+      console.info("[E-Pass PNG]: Chrome/Edge not found on host; using lightweight QR PNG + HTML E-Pass fallback.");
+    }
+    return QRCode.toBuffer(passPayload, {
+      width: 360,
+      margin: 2,
+      color: { dark: "#0a1c3d", light: "#ffffff" }
+    });
+  }
 
   const qrDataUrl = await QRCode.toDataURL(passPayload, {
     width: 240,

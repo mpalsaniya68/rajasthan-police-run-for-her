@@ -2,6 +2,7 @@ import crypto from "crypto";
 import zlib from "zlib";
 import { db, isProductionTurso, isProductionMysql, getDbStatus, getIstMysqlDatetime } from "./db.js";
 import { enqueueTimingScan, flushTimingQueue, registerRfidMapping } from "./timingQueue.js";
+import { processSmsOutbox } from "./smsOutbox.js";
 import {
   registrationSchema,
   bulkRegistrationSchema,
@@ -673,6 +674,20 @@ export async function handleApiRequest(req, res) {
       });
     }
     // 1. Health & Status Check (Authenticated Admin Only — prevents unauthenticated infrastructure/DB disclosure)
+    if (pathname === "/cron/sms-outbox" && (method === "GET" || method === "POST")) {
+      const cronSecret = (process.env.CRON_SECRET || "").trim();
+      const authHeader = String(req.headers["authorization"] || "");
+      const bearer = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "";
+      const isValidCronSecret = cronSecret && bearer.length === cronSecret.length &&
+        crypto.timingSafeEqual(Buffer.from(bearer, "utf8"), Buffer.from(cronSecret, "utf8"));
+      const adminUser = isValidCronSecret ? null : extractAdminUser(req, parsedUrl);
+      if (!isValidCronSecret && (!adminUser || (adminUser.role !== "PHQ" && adminUser.role !== "SUPER_ADMIN"))) {
+        return error("अनधिकृत अनुरोध (401 Unauthorized)।", 401);
+      }
+      const outboxResult = await processSmsOutbox(dispatchGatewaySms, 20);
+      return json({ success: true, ...outboxResult });
+    }
+
     if (pathname === "/readyz" && (method === "GET" || method === "HEAD")) {
       const dbStatus = getDbStatus();
       if (!dbStatus.isInitialized) {
@@ -4498,7 +4513,7 @@ export async function handleApiRequest(req, res) {
                 if (broadcastDltId) {
                   smsPayloadMsg = buildDltBroadcastSms(r.full_name || r.fullName, personalMsg);
                 }
-                const smsRes = await dispatchGatewaySms({ mobile: r.mobile, message: smsPayloadMsg, templateId: broadcastDltId });
+                const smsRes = await dispatchGatewaySms({ mobile: r.mobile, message: smsPayloadMsg, templateId: broadcastDltId, kind: "broadcast" });
                 smsOk = Boolean(smsRes && smsRes.success !== false);
               }
               return { waOk, smsOk };

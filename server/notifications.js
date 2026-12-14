@@ -8,6 +8,7 @@
  */
 
 import { sendLiveConfirmationEmail } from "./emailService.js";
+import { enqueueFailedSms } from "./smsOutbox.js";
 
 const SMS_SENDER_ID = process.env.SMS_SENDER_ID || "RAJPOL";
 
@@ -40,7 +41,7 @@ async function fetchSmsWithRetry(url, options) {
 /**
  * Unified SMS Gateway Dispatcher with Native RajSMS (DOIT&C Rajasthan) + Generic Support
  */
-export async function dispatchGatewaySms({ mobile, message, templateId = "" }) {
+export async function dispatchGatewaySms({ mobile, message, templateId = "", kind = "general", skipOutbox = false }) {
   const cleanMobile = String(mobile || "").replace(/\D/g, "").slice(-10);
   if (cleanMobile.length !== 10) {
     return { success: false, error: "Invalid 10-digit mobile number", simulated: true };
@@ -149,13 +150,36 @@ export async function dispatchGatewaySms({ mobile, message, templateId = "" }) {
           String(parsed.Status || parsed.status || "").toLowerCase() === "failed"
         )
       );
+      const isSuccess = res.ok && !gatewayRejected;
+      if (!isSuccess && !skipOutbox && kind !== "otp") {
+        try {
+          await enqueueFailedSms({
+            mobile: cleanMobile,
+            message,
+            templateId: dltTemplateId,
+            kind,
+            error: `HTTP ${res.status}: ${gatewayRespStr}`
+          });
+        } catch {}
+      }
       return {
-        success: res.ok && !gatewayRejected,
+        success: isSuccess,
         simulated: false,
         gatewayResponse: gatewayRespStr
       };
     } catch (err) {
       console.error(`[SMS Gateway Error]:`, err.message);
+      if (!skipOutbox && kind !== "otp") {
+        try {
+          await enqueueFailedSms({
+            mobile: cleanMobile,
+            message,
+            templateId: dltTemplateId,
+            kind,
+            error: err.message
+          });
+        } catch {}
+      }
       return {
         success: false,
         simulated: true,
@@ -216,7 +240,8 @@ export async function sendRegistrationNotification(participant) {
   const dispatchResult = await dispatchGatewaySms({
     mobile,
     message: smsText,
-    templateId: process.env.SMS_DLT_REG_TEMPLATE_ID || ""
+    templateId: process.env.SMS_DLT_REG_TEMPLATE_ID || "",
+    kind: "registration"
   });
 
   let emailResult = { simulated: true, sent: false };
@@ -300,7 +325,8 @@ export async function sendCertificateNotification(runner) {
   const dispatchResult = await dispatchGatewaySms({
     mobile,
     message: smsText,
-    templateId: process.env.SMS_DLT_CERT_TEMPLATE_ID || ""
+    templateId: process.env.SMS_DLT_CERT_TEMPLATE_ID || "",
+    kind: "certificate"
   });
 
   return {
@@ -348,7 +374,8 @@ export async function sendAdminOtpNotification({ mobile, otp, username, role }) 
   const dispatchResult = await dispatchGatewaySms({
     mobile: cleanMobile,
     message: smsText,
-    templateId: process.env.SMS_DLT_OTP_TEMPLATE_ID || ""
+    templateId: process.env.SMS_DLT_OTP_TEMPLATE_ID || "",
+    kind: "otp"
   });
 
   if (dispatchResult.simulated) {
@@ -400,7 +427,8 @@ export async function sendRegistrationOtpNotification({ mobile, otp }) {
   const dispatchResult = await dispatchGatewaySms({
     mobile: cleanMobile,
     message: smsText,
-    templateId: process.env.SMS_DLT_OTP_TEMPLATE_ID || ""
+    templateId: process.env.SMS_DLT_OTP_TEMPLATE_ID || "",
+    kind: "otp"
   });
 
   if (dispatchResult.simulated) {
@@ -420,7 +448,8 @@ export async function sendPassOtpNotification({ mobile, otp, fullName = "धा�
   const dispatchResult = await dispatchGatewaySms({
     mobile: cleanMobile,
     message: smsText,
-    templateId: process.env.SMS_DLT_OTP_TEMPLATE_ID || ""
+    templateId: process.env.SMS_DLT_OTP_TEMPLATE_ID || "",
+    kind: "otp"
   });
 
   if (dispatchResult.simulated) {
@@ -440,7 +469,8 @@ export async function sendHandoverOtpNotification({ mobile, otp, fullName = "ध
   const dispatchResult = await dispatchGatewaySms({
     mobile: cleanMobile,
     message: smsText,
-    templateId: process.env.SMS_DLT_OTP_TEMPLATE_ID || ""
+    templateId: process.env.SMS_DLT_OTP_TEMPLATE_ID || "",
+    kind: "otp"
   });
 
   if (dispatchResult.simulated) {

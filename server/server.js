@@ -7,6 +7,8 @@ import { handleApiRequest } from "./apiRouter.js";
 import { initDatabase, getDbStatus } from "./db.js";
 import { flushTimingQueue } from "./timingQueue.js";
 import { selectResponseEncoding } from "./security.js";
+import { dispatchGatewaySms } from "./notifications.js";
+import { startSmsOutboxWorker, stopSmsOutboxWorker } from "./smsOutbox.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -232,6 +234,7 @@ async function startServer() {
   });
 
   server.listen(PORT, HOST, () => {
+    startSmsOutboxWorker(dispatchGatewaySms);
     console.log(`
 ╔════════════════════════════════════════════════════════════════════════╗
 ║  🏛️  RAJASTHAN POLICE MARATHON 2027 - PRODUCTION SERVER ONLINE          ║
@@ -247,12 +250,18 @@ async function startServer() {
 
   // Graceful shutdown
   const shutdown = () => {
+    const outboxDrainPromise = stopSmsOutboxWorker();
     if (retryTimeout) {
       clearTimeout(retryTimeout);
       retryTimeout = null;
     }
     console.log("\n[Server] Shutting down Rajasthan Police Marathon Server gracefully...");
     server.close(async () => {
+      try {
+        await outboxDrainPromise;
+      } catch (err) {
+        console.error("[SMS Outbox] Error draining on shutdown:", err.message);
+      }
       try {
         const flushed = await flushTimingQueue();
         if (flushed?.flushed > 0) {
