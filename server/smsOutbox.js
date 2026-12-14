@@ -57,10 +57,13 @@ export async function enqueueFailedSms({ mobile, message, templateId = "", kind 
   return { queued: false };
 }
 
-export async function processSmsOutbox(dispatchFn, batchSize = 10) {
+export async function processSmsOutbox(dispatchFn, batchSize = 10, options = {}) {
   if (activeProcessPromise || typeof dispatchFn !== "function") {
     return { processed: 0, sent: 0, failed: 0 };
   }
+
+  const maxDurationMs = Number(options?.maxDurationMs) > 0 ? Number(options.maxDurationMs) : 0;
+  const deadline = maxDurationMs > 0 ? Date.now() + maxDurationMs : Infinity;
 
   const runPromise = (async () => {
     let processed = 0;
@@ -80,6 +83,7 @@ export async function processSmsOutbox(dispatchFn, batchSize = 10) {
           args: [now, batchSize]
         });
         for (const row of dueRes.rows || []) {
+          if (Date.now() >= deadline) break;
           const leaseUntil = Date.now() + CLAIM_LEASE_MS;
           const claimRes = await db.execute({
             sql: `UPDATE t_sms_outbox
@@ -87,17 +91,22 @@ export async function processSmsOutbox(dispatchFn, batchSize = 10) {
                   WHERE id = ? AND status IN ('PENDING', 'PROCESSING') AND next_retry_at <= ?`,
             args: [leaseUntil, row.id, now]
           });
-          if (Number(claimRes.rowsAffected || 0) !== 1) {
+          if (Number(claimRes.affectedRows || 0) !== 1) {
             continue;
           }
 
           processed += 1;
+          const remainingMs = maxDurationMs > 0 ? Math.max(0, deadline - Date.now()) : 0;
           const res = await dispatchFn({
             mobile: row.mobile,
             message: row.message,
             templateId: row.template_id,
             kind: row.kind,
-            skipOutbox: true
+            skipOutbox: true,
+            ...(maxDurationMs > 0 ? {
+              timeoutMs: Math.min(12000, Math.max(2000, Math.floor(remainingMs * 0.7))),
+              maxAttempts: remainingMs < 15000 ? 1 : 3
+            } : {})
           });
 
           if (res && res.success && !res.simulated) {
@@ -106,7 +115,7 @@ export async function processSmsOutbox(dispatchFn, batchSize = 10) {
               sql: "UPDATE t_sms_outbox SET status = 'SENT', attempts = attempts + 1, sent_at = ? WHERE id = ?",
               args: [getIstMysqlDatetime(), row.id]
             });
-          } else if (res && res.simulated) {
+          } else if (res && res.success && res.simulated) {
             // Pause retry without completing or exhausting attempts when gateway is in simulated mode
             await db.execute({
               sql: "UPDATE t_sms_outbox SET status = 'PENDING', next_retry_at = ? WHERE id = ?",
@@ -140,20 +149,26 @@ export async function processSmsOutbox(dispatchFn, batchSize = 10) {
 
     // 2. Process in-memory fallback queue
     for (let i = memOutbox.length - 1; i >= 0 && processed < batchSize * 2; i--) {
+      if (Date.now() >= deadline) break;
       const item = memOutbox[i];
       if (item.nextRetryAt > now) continue;
       processed += 1;
+      const remainingMs = maxDurationMs > 0 ? Math.max(0, deadline - Date.now()) : 0;
       const res = await dispatchFn({
         mobile: item.mobile,
         message: item.message,
         templateId: item.templateId,
         kind: item.kind,
-        skipOutbox: true
+        skipOutbox: true,
+        ...(maxDurationMs > 0 ? {
+          timeoutMs: Math.min(12000, Math.max(2000, Math.floor(remainingMs * 0.7))),
+          maxAttempts: remainingMs < 15000 ? 1 : 3
+        } : {})
       });
       if (res && res.success && !res.simulated) {
         sent += 1;
         memOutbox.splice(i, 1);
-      } else if (res && res.simulated) {
+      } else if (res && res.success && res.simulated) {
         item.nextRetryAt = nextRetryTimestamp(0);
       } else {
         failed += 1;

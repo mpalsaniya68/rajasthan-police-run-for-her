@@ -98,6 +98,10 @@ test("SMS outbox skips OTPs and retries non-OTP messages on recovery", async () 
   const out = await processSmsOutbox(async () => ({ success: true }));
   assert.equal(out.sent, 0); // not due yet (30s backoff)
 
+  // Bounded maxDurationMs prevents starting new dispatches when expired
+  const boundedOut = await processSmsOutbox(async () => ({ success: true }), 10, { maxDurationMs: 0 });
+  assert.equal(boundedOut.processed, 0);
+
   // stopSmsOutboxWorker resolves immediately when no retry is active
   await stopSmsOutboxWorker();
 });

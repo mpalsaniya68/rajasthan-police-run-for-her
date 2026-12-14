@@ -204,6 +204,24 @@ CREATE TABLE IF NOT EXISTS `m_site_announcements` (
   `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- 9c. Transactional: Durable SMS Outbox Retry Queue
+CREATE TABLE IF NOT EXISTS `t_sms_outbox` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `mobile` VARCHAR(20) NOT NULL,
+  `message` TEXT NOT NULL,
+  `template_id` VARCHAR(64) NOT NULL DEFAULT '',
+  `kind` VARCHAR(40) NOT NULL DEFAULT 'general',
+  `status` VARCHAR(20) NOT NULL DEFAULT 'PENDING',
+  `attempts` INT UNSIGNED NOT NULL DEFAULT 0,
+  `max_attempts` INT UNSIGNED NOT NULL DEFAULT 5,
+  `last_error` VARCHAR(500) DEFAULT '',
+  `next_retry_at` BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `sent_at` DATETIME DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_sms_outbox_status_retry` (`status`, `next_retry_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 
 -- ========================================================
 -- SECTION C: COMPATIBILITY VIEWS (DIRECT QUERY ALIASES)
@@ -220,6 +238,7 @@ CREATE OR REPLACE VIEW `schema_migrations` AS SELECT * FROM `m_schema_migrations
 CREATE OR REPLACE VIEW `race_categories` AS SELECT * FROM `m_race_categories`;
 CREATE OR REPLACE VIEW `districts` AS SELECT * FROM `m_districts`;
 CREATE OR REPLACE VIEW `site_announcements` AS SELECT * FROM `m_site_announcements`;
+CREATE OR REPLACE VIEW `sms_outbox` AS SELECT * FROM `t_sms_outbox`;
 
 
 -- ========================================================
@@ -262,3 +281,4 @@ CREATE OR REPLACE VIEW `schema_migrations` AS SELECT * FROM `m_schema_migrations
 CREATE OR REPLACE VIEW `race_categories` AS SELECT * FROM `m_race_categories`;
 CREATE OR REPLACE VIEW `districts` AS SELECT * FROM `m_districts`;
 CREATE OR REPLACE VIEW `site_announcements` AS SELECT * FROM `m_site_announcements`;
+CREATE OR REPLACE VIEW `sms_outbox` AS SELECT * FROM `t_sms_outbox`;

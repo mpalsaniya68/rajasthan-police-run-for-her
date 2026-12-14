@@ -12,17 +12,19 @@ import { enqueueFailedSms } from "./smsOutbox.js";
 
 const SMS_SENDER_ID = process.env.SMS_SENDER_ID || "RAJPOL";
 
-async function fetchSmsWithRetry(url, options) {
+async function fetchSmsWithRetry(url, options, { timeoutMs = 12000, maxAttempts = 3 } = {}) {
+  const attemptsLimit = Math.max(1, Number(maxAttempts) || 3);
+  const perAttemptTimeout = Math.max(1000, Number(timeoutMs) || 12000);
   let lastErr;
-  for (let attempt = 1; attempt <= 3; attempt++) {
+  for (let attempt = 1; attempt <= attemptsLimit; attempt++) {
     try {
       const res = await fetch(url, {
         ...options,
         signal: typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
-          ? AbortSignal.timeout(12000)
+          ? AbortSignal.timeout(perAttemptTimeout)
           : undefined
       });
-      if ((res.status === 429 || res.status >= 500) && attempt < 3) {
+      if ((res.status === 429 || res.status >= 500) && attempt < attemptsLimit) {
         await res.text().catch(() => {});
         await new Promise((r) => setTimeout(r, attempt * 600));
         continue;
@@ -30,7 +32,7 @@ async function fetchSmsWithRetry(url, options) {
       return res;
     } catch (err) {
       lastErr = err;
-      if (attempt < 3) {
+      if (attempt < attemptsLimit) {
         await new Promise((r) => setTimeout(r, attempt * 600));
       }
     }
@@ -41,7 +43,7 @@ async function fetchSmsWithRetry(url, options) {
 /**
  * Unified SMS Gateway Dispatcher with Native RajSMS (DOIT&C Rajasthan) + Generic Support
  */
-export async function dispatchGatewaySms({ mobile, message, templateId = "", kind = "general", skipOutbox = false }) {
+export async function dispatchGatewaySms({ mobile, message, templateId = "", kind = "general", skipOutbox = false, timeoutMs = 12000, maxAttempts = 3 }) {
   const cleanMobile = String(mobile || "").replace(/\D/g, "").slice(-10);
   if (cleanMobile.length !== 10) {
     return { success: false, error: "Invalid 10-digit mobile number", simulated: true };
@@ -75,7 +77,7 @@ export async function dispatchGatewaySms({ mobile, message, templateId = "", kin
             message,
             templateid: dltTemplateId
           })
-        });
+        }, { timeoutMs, maxAttempts });
       } else if (isRajSms) {
         // 🏛️ Official RajSMS Gateway (DOIT&C Government of Rajasthan)
         // Standard RajSMS postpush.do endpoint accepts form-urlencoded / query parameters
@@ -95,7 +97,7 @@ export async function dispatchGatewaySms({ mobile, message, templateId = "", kin
               "Content-Type": "application/x-www-form-urlencoded"
             },
             body: formParams.toString()
-          });
+          }, { timeoutMs, maxAttempts });
         } else {
           // Newer RajSMS REST endpoint (JSON)
           res = await fetchSmsWithRetry(gatewayUrl, {
@@ -114,7 +116,7 @@ export async function dispatchGatewaySms({ mobile, message, templateId = "", kin
               templateId: dltTemplateId,
               entityId: dltEntityId
             })
-          });
+          }, { timeoutMs, maxAttempts });
         }
       } else {
         // Standard Generic / MSG91 / NIC JSON Gateway
@@ -132,7 +134,7 @@ export async function dispatchGatewaySms({ mobile, message, templateId = "", kin
             message,
             templateId: dltTemplateId
           })
-        });
+        }, { timeoutMs, maxAttempts });
       }
 
       const textResp = await res.text();

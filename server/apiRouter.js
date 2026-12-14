@@ -684,7 +684,7 @@ export async function handleApiRequest(req, res) {
       if (!isValidCronSecret && (!adminUser || (adminUser.role !== "PHQ" && adminUser.role !== "SUPER_ADMIN"))) {
         return error("अनधिकृत अनुरोध (401 Unauthorized)।", 401);
       }
-      const outboxResult = await processSmsOutbox(dispatchGatewaySms, 20);
+      const outboxResult = await processSmsOutbox(dispatchGatewaySms, 5, { maxDurationMs: 7500 });
       return json({ success: true, ...outboxResult });
     }
 
