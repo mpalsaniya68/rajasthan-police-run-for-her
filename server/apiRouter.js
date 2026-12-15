@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import zlib from "zlib";
 import { db, isProductionTurso, isProductionMysql, getDbStatus, getIstMysqlDatetime } from "./db.js";
-import { enqueueTimingScan, flushTimingQueue, registerRfidMapping } from "./timingQueue.js";
+import { enqueueTimingScan, flushTimingQueue, registerRfidMapping, ensureRfidMapLoaded, subscribeTimingLive } from "./timingQueue.js";
 import { processSmsOutbox } from "./smsOutbox.js";
 import {
   registrationSchema,
@@ -1906,6 +1906,8 @@ export async function handleApiRequest(req, res) {
         return error("एक बैच में अधिकतम 2,000 स्कैन ही भेजे जा सकते हैं।", 400);
       }
 
+      await ensureRfidMapLoaded(false);
+
       let queued = 0;
       let deduplicated = 0;
       let rejected = 0;
@@ -1920,6 +1922,7 @@ export async function handleApiRequest(req, res) {
         }
         try {
           const resScan = await enqueueTimingScan({
+            scanId: s.scanId || s.clientScanId,
             bibNumber: s.bibNumber,
             rfidTag: s.rfidTagId || s.tagId,
             checkpointId: s.checkpointId,
@@ -1945,18 +1948,32 @@ export async function handleApiRequest(req, res) {
       }
 
       const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+      let persisted = false;
       if (body?.flushNow || isServerless) {
         await flushTimingQueue();
+        persisted = true;
       }
 
       return json({
         success: true,
+        persisted,
         totalReceived: scans.length,
         queued,
         deduplicated,
         rejected,
         ...(failedIndices.length > 0 ? { failedIndices } : {})
       });
+    }
+
+    // 5c. Live Timing Splits SSE Stream (Admin Session or Valid X-Timing-Key)
+    if (pathname === "/tracking/live" && method === "GET") {
+      const adminUser = extractAdminUser(req, parsedUrl);
+      const timingKey = req.headers["x-timing-key"] || parsedUrl.searchParams.get("key");
+      if (!adminUser && !isAuthorizedTimingKey(timingKey)) {
+        return error("अनधिकृत अनुरोध (401 Unauthorized)।", 401);
+      }
+      await subscribeTimingLive(req, res);
+      return;
     }
 
     // 6. Certificate Verification

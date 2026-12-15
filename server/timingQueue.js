@@ -1,16 +1,33 @@
 import { db, getIstMysqlDatetime } from "./db.js";
 
 const FLUSH_INTERVAL_MS = 250;
-const MAX_BATCH_SIZE = 250;
+const MAX_BATCH_SIZE = 500;
 const DEDUP_WINDOW_MS = 15000;
 const UNKNOWN_RFID_TTL_MS = 30000;
 const RFID_MAP_REFRESH_MS = 60000;
 const MAX_BUFFER_SIZE = 50000;
+const MAX_SSE_CLIENTS = 200;
+const SSE_MAX_PENDING_FRAMES = 16;
+const SSE_DRAIN_TIMEOUT_MS = 5000;
+const SHARED_POLL_INTERVAL_MS = 1000;
+const SHARED_POLL_TIMEOUT_MS = 5000;
+const SHARED_POLL_LIMIT = 1000;
+const GAP_GRACE_TICKS = 5;
 
 const scanBuffer = [];
 const recentScanMap = new Map(); // `${bibNumber}::${checkpointId}` -> timestampMs
 const rfidToBibMap = new Map();  // uppercase(rfidTagId) -> bibNumber
 const unknownRfidMap = new Map(); // uppercase(rfidTagId) -> timestampMs
+const liveSseClients = new Map(); // res -> clientState
+const recentLocalPollKeys = new Set(); // `${bibNumber}::${checkpointId}` awaiting poller consumption
+const emittedScanIds = new Set(); // recently emitted t_timing_scans.id values
+const recentClientScanIds = new Map(); // scanId -> timestampMs for idempotent batch retries
+let sharedPollTimer = null;
+let sharedLastSeenScanId = null;
+let sharedBaselinePromise = null;
+let sharedPollInFlight = false;
+let pendingGapStartTick = 0;
+let sharedPollTickCount = 0;
 
 let rfidMapLastLoadedAt = 0;
 let rfidMapLoadPromise = null;
@@ -121,8 +138,8 @@ export async function resolveBibFromScan(bibNumberInput, rfidTagInput) {
 function cleanupDedupCacheIfNeeded(nowMs) {
   if (nowMs - lastDedupCleanupAt < 30000) return;
   lastDedupCleanupAt = nowMs;
-  for (const [key, ts] of recentScanMap.entries()) {
-    if (nowMs - ts > DEDUP_WINDOW_MS * 2) {
+  for (const [key, entry] of recentScanMap.entries()) {
+    if (nowMs - entry.ts > DEDUP_WINDOW_MS * 2) {
       recentScanMap.delete(key);
     }
   }
@@ -150,8 +167,8 @@ function scheduleFlush(delayMs = FLUSH_INTERVAL_MS) {
  * Flush buffered timing scans to MySQL in bulk batches within a single transaction
  */
 export async function flushTimingQueue() {
-  if (activeFlushPromise) {
-    return activeFlushPromise;
+  while (activeFlushPromise) {
+    await activeFlushPromise;
   }
   if (scanBuffer.length === 0) {
     return { flushed: 0 };
@@ -274,10 +291,26 @@ export async function flushTimingQueue() {
         }
         consecutiveFlushFailures = 0;
         totalFlushed += freshScans.length;
+        broadcastLiveScans(freshScans);
       } catch (err) {
         console.error("[TimingQueue] Batch flush failed, re-queueing batch:", err.message);
         if (scanBuffer.length + batch.length <= MAX_BUFFER_SIZE) {
           scanBuffer.unshift(...batch);
+        } else {
+          for (const item of batch) {
+            if (item.dedupScanIds) {
+              for (const [sid, ts] of item.dedupScanIds.entries()) {
+                if (recentClientScanIds.get(sid) === ts) {
+                  recentClientScanIds.delete(sid);
+                }
+              }
+            }
+            const itemDedupKey = `${item.bibNumber}::${item.checkpointId}`;
+            const activeEntry = recentScanMap.get(itemDedupKey);
+            if (activeEntry && activeEntry.record === item) {
+              recentScanMap.delete(itemDedupKey);
+            }
+          }
         }
         throw err;
       }
@@ -298,6 +331,7 @@ export async function flushTimingQueue() {
  * Scans without a real scanTime or exceeding DB column limits (bib: 30, checkpoint: 50) are rejected.
  */
 export async function enqueueTimingScan({
+  scanId,
   bibNumber,
   rfidTag,
   checkpointId,
@@ -309,6 +343,7 @@ export async function enqueueTimingScan({
   speedKmh,
   deferFlush = false
 }) {
+  const cleanScanId = scanId ? String(scanId).trim().slice(0, 80) : "";
   const resolvedBib = await resolveBibFromScan(bibNumber, rfidTag);
   const cleanCheckpoint = String(checkpointId || "").trim();
   const cleanScanTime = scanTime !== undefined && scanTime !== null ? String(scanTime).trim() : "";
@@ -324,17 +359,37 @@ export async function enqueueTimingScan({
     return { status: "invalid" };
   }
 
+  const nowMs = Date.now();
+  if (cleanScanId) {
+    const prevTs = recentClientScanIds.get(cleanScanId);
+    if (prevTs && nowMs - prevTs < 3600_000) {
+      return { status: "deduplicated", bibNumber: resolvedBib };
+    }
+  }
+
   if (scanBuffer.length >= MAX_BUFFER_SIZE) {
     await flushTimingQueue();
   }
 
-  const nowMs = Date.now();
   cleanupDedupCacheIfNeeded(nowMs);
 
   const dedupKey = `${resolvedBib}::${cleanCheckpoint}`;
-  const lastSeenMs = recentScanMap.get(dedupKey);
-  if (lastSeenMs && nowMs - lastSeenMs < DEDUP_WINDOW_MS) {
+  const recentEntry = recentScanMap.get(dedupKey);
+  if (recentEntry && nowMs - recentEntry.ts < DEDUP_WINDOW_MS) {
+    if (cleanScanId) {
+      recentClientScanIds.set(cleanScanId, nowMs);
+      if (recentEntry.record && recentEntry.record.dedupScanIds) {
+        recentEntry.record.dedupScanIds.set(cleanScanId, nowMs);
+      }
+    }
     return { status: "deduplicated", bibNumber: resolvedBib };
+  }
+  if (cleanScanId) {
+    recentClientScanIds.set(cleanScanId, nowMs);
+    if (recentClientScanIds.size > 50000) {
+      const oldestKey = recentClientScanIds.keys().next().value;
+      if (oldestKey !== undefined) recentClientScanIds.delete(oldestKey);
+    }
   }
 
   const parsedElapsed =
@@ -359,7 +414,14 @@ export async function enqueueTimingScan({
       ? Number(speedKmh)
       : null;
 
+  const dedupScanIds = new Map();
+  if (cleanScanId) {
+    dedupScanIds.set(cleanScanId, nowMs);
+  }
+
   const record = {
+    scanId: cleanScanId,
+    dedupScanIds,
     bibNumber: resolvedBib,
     checkpointId: cleanCheckpoint,
     checkpointName: String(checkpointName || cleanCheckpoint).slice(0, 100),
@@ -371,7 +433,7 @@ export async function enqueueTimingScan({
     createdAt: getIstMysqlDatetime(new Date(nowMs))
   };
 
-  recentScanMap.set(dedupKey, nowMs);
+  recentScanMap.set(dedupKey, { ts: nowMs, record });
   scanBuffer.push(record);
 
   if (scanBuffer.length >= MAX_BATCH_SIZE || (!deferFlush && isServerlessEnv())) {
@@ -383,10 +445,342 @@ export async function enqueueTimingScan({
   return { status: "queued", bibNumber: resolvedBib };
 }
 
+function disconnectSseClient(client) {
+  if (!client) return;
+  if (client.heartbeat) {
+    clearInterval(client.heartbeat);
+    client.heartbeat = null;
+  }
+  if (client.drainTimer) {
+    clearTimeout(client.drainTimer);
+    client.drainTimer = null;
+  }
+  client.pendingFrames.length = 0;
+  liveSseClients.delete(client.res);
+  if (liveSseClients.size === 0) {
+    if (sharedPollTimer) {
+      clearInterval(sharedPollTimer);
+      sharedPollTimer = null;
+    }
+    sharedLastSeenScanId = null;
+    pendingGapStartTick = 0;
+    emittedScanIds.clear();
+    recentLocalPollKeys.clear();
+  }
+  if (!client.res.writableEnded && !client.res.destroyed) {
+    try {
+      client.res.destroy();
+    } catch {}
+  }
+}
+
+function flushClientPendingFrames(client) {
+  if (client.drainTimer) {
+    clearTimeout(client.drainTimer);
+    client.drainTimer = null;
+  }
+  while (client.pendingFrames.length > 0) {
+    if (client.res.writableEnded || client.res.destroyed) {
+      disconnectSseClient(client);
+      return;
+    }
+    const nextFrame = client.pendingFrames.shift();
+    let ok = false;
+    try {
+      ok = client.res.write(nextFrame);
+    } catch {
+      disconnectSseClient(client);
+      return;
+    }
+    if (!ok) {
+      client.draining = true;
+      client.drainTimer = setTimeout(() => {
+        disconnectSseClient(client);
+      }, SSE_DRAIN_TIMEOUT_MS);
+      if (typeof client.drainTimer.unref === "function") client.drainTimer.unref();
+      return;
+    }
+  }
+  client.draining = false;
+}
+
+function writeSseFrame(client, frame) {
+  if (!client || client.res.writableEnded || client.res.destroyed) {
+    disconnectSseClient(client);
+    return;
+  }
+  if (client.draining) {
+    if (client.pendingFrames.length >= SSE_MAX_PENDING_FRAMES) {
+      disconnectSseClient(client);
+      return;
+    }
+    client.pendingFrames.push(frame);
+    return;
+  }
+  let ok = false;
+  try {
+    ok = client.res.write(frame);
+  } catch {
+    disconnectSseClient(client);
+    return;
+  }
+  if (!ok) {
+    client.draining = true;
+    if (!client.drainTimer) {
+      client.drainTimer = setTimeout(() => {
+        disconnectSseClient(client);
+      }, SSE_DRAIN_TIMEOUT_MS);
+      if (typeof client.drainTimer.unref === "function") client.drainTimer.unref();
+    }
+  }
+}
+
+function recordRecentBroadcasts(scans) {
+  if (liveSseClients.size === 0 && !sharedPollTimer) return;
+  for (const s of scans) {
+    recentLocalPollKeys.add(`${s.bibNumber}::${s.checkpointId}`);
+  }
+  if (recentLocalPollKeys.size > 50000) {
+    const excess = recentLocalPollKeys.size - 50000;
+    let removed = 0;
+    for (const k of recentLocalPollKeys) {
+      recentLocalPollKeys.delete(k);
+      if (++removed >= excess) break;
+    }
+  }
+}
+
+function broadcastLiveScans(scans, { fromSharedPoller = false } = {}) {
+  if (!Array.isArray(scans) || scans.length === 0) return;
+  if (!fromSharedPoller) {
+    recordRecentBroadcasts(scans);
+  }
+  if (liveSseClients.size === 0) return;
+  const payload = JSON.stringify({
+    type: "splits",
+    count: scans.length,
+    scans: scans.map((s) => ({
+      bibNumber: s.bibNumber,
+      checkpointId: s.checkpointId,
+      checkpointName: s.checkpointName,
+      km: s.km,
+      scanTime: s.scanTime,
+      elapsedSeconds: s.elapsedSeconds,
+      pace: s.pace,
+      speedKmh: s.speedKmh
+    }))
+  });
+  const frame = `event: splits\ndata: ${payload}\n\n`;
+  for (const client of Array.from(liveSseClients.values())) {
+    writeSseFrame(client, frame);
+  }
+}
+
+async function executeBoundedPollQuery(sql, args = []) {
+  let timer;
+  try {
+    return await Promise.race([
+      db.execute({ sql, args }),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("Shared poll DB timeout")), SHARED_POLL_TIMEOUT_MS);
+        if (typeof timer.unref === "function") timer.unref();
+      })
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function ensureSharedPollBaseline() {
+  if (sharedLastSeenScanId !== null) return sharedLastSeenScanId;
+  if (sharedBaselinePromise) return sharedBaselinePromise;
+  sharedBaselinePromise = (async () => {
+    const maxRes = await executeBoundedPollQuery("SELECT COALESCE(MAX(id), 0) AS max_id FROM t_timing_scans", []);
+    const baseline = Number(maxRes.rows?.[0]?.max_id || 0);
+    sharedLastSeenScanId = baseline;
+    return baseline;
+  })();
+  try {
+    return await sharedBaselinePromise;
+  } finally {
+    sharedBaselinePromise = null;
+  }
+}
+
+function trimEmittedScanIds() {
+  if (emittedScanIds.size <= 5000) return;
+  const excess = emittedScanIds.size - 5000;
+  let removed = 0;
+  for (const id of emittedScanIds) {
+    emittedScanIds.delete(id);
+    if (++removed >= excess) break;
+  }
+}
+
+async function pollSharedTimingScans() {
+  if (sharedPollInFlight || liveSseClients.size === 0) return;
+  sharedPollInFlight = true;
+  sharedPollTickCount += 1;
+  try {
+    if (sharedLastSeenScanId === null) {
+      await ensureSharedPollBaseline();
+      return;
+    }
+
+    let pages = 0;
+    while (pages < 5 && liveSseClients.size > 0) {
+      pages += 1;
+      const res = await executeBoundedPollQuery(
+        `SELECT id, bib_number, checkpoint_id, checkpoint_name, km, scan_time, elapsed_seconds, pace, speed_kmh
+         FROM t_timing_scans
+         WHERE id > ?
+         ORDER BY id ASC
+         LIMIT ?`,
+        [sharedLastSeenScanId, SHARED_POLL_LIMIT]
+      );
+      if (liveSseClients.size === 0 || sharedLastSeenScanId === null) break;
+      const rows = res.rows || [];
+      if (rows.length === 0) break;
+
+      // Advance cursor conservatively across contiguous IDs to tolerate out-of-order commits
+      let expectedNextId = sharedLastSeenScanId + 1;
+      let contiguousCursor = sharedLastSeenScanId;
+      let sawGap = false;
+      const crossWorkerScans = [];
+
+      for (const r of rows) {
+        const rowId = Number(r.id);
+        if (!sawGap && rowId === expectedNextId) {
+          contiguousCursor = rowId;
+          expectedNextId = rowId + 1;
+        } else if (rowId > expectedNextId) {
+          sawGap = true;
+        }
+
+        if (emittedScanIds.has(rowId)) {
+          continue;
+        }
+        emittedScanIds.add(rowId);
+
+        const key = `${r.bib_number}::${r.checkpoint_id}`;
+        if (recentLocalPollKeys.delete(key)) {
+          continue;
+        }
+
+        crossWorkerScans.push({
+          bibNumber: r.bib_number,
+          checkpointId: r.checkpoint_id,
+          checkpointName: r.checkpoint_name,
+          km: r.km,
+          scanTime: r.scan_time,
+          elapsedSeconds: r.elapsed_seconds,
+          pace: r.pace,
+          speedKmh: r.speed_kmh
+        });
+      }
+
+      if (!sawGap) {
+        sharedLastSeenScanId = contiguousCursor;
+        pendingGapStartTick = 0;
+      } else {
+        if (contiguousCursor > sharedLastSeenScanId) {
+          sharedLastSeenScanId = contiguousCursor;
+          pendingGapStartTick = sharedPollTickCount;
+        } else if (pendingGapStartTick === 0) {
+          pendingGapStartTick = sharedPollTickCount;
+        }
+        if (sharedPollTickCount - pendingGapStartTick >= GAP_GRACE_TICKS) {
+          sharedLastSeenScanId = Number(rows[rows.length - 1].id || sharedLastSeenScanId);
+          pendingGapStartTick = 0;
+        }
+      }
+
+      trimEmittedScanIds();
+      if (crossWorkerScans.length > 0) {
+        broadcastLiveScans(crossWorkerScans, { fromSharedPoller: true });
+      }
+      if (rows.length < SHARED_POLL_LIMIT || sawGap) break;
+    }
+  } catch (err) {
+    console.warn("[TimingQueue] Shared live poll note:", err?.message);
+  } finally {
+    sharedPollInFlight = false;
+  }
+}
+
+function ensureSharedPollRunning() {
+  if (sharedPollTimer) return;
+  sharedPollTimer = setInterval(() => {
+    void pollSharedTimingScans();
+  }, SHARED_POLL_INTERVAL_MS);
+  if (typeof sharedPollTimer.unref === "function") sharedPollTimer.unref();
+}
+
+export async function subscribeTimingLive(req, res) {
+  if (liveSseClients.size >= MAX_SSE_CLIENTS) {
+    res.writeHead(503, { "Content-Type": "application/json; charset=utf-8" });
+    res.end(JSON.stringify({ success: false, error: "Too many live stream clients" }));
+    return;
+  }
+
+  try {
+    await ensureSharedPollBaseline();
+  } catch (err) {
+    if (!res.headersSent && !res.writableEnded && !res.destroyed) {
+      res.writeHead(503, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify({ success: false, error: "Live stream baseline unavailable" }));
+    }
+    return;
+  }
+
+  if (req.destroyed || res.writableEnded || res.destroyed) {
+    return;
+  }
+
+  if (liveSseClients.size >= MAX_SSE_CLIENTS) {
+    res.writeHead(503, { "Content-Type": "application/json; charset=utf-8" });
+    res.end(JSON.stringify({ success: false, error: "Too many live stream clients" }));
+    return;
+  }
+
+  res.writeHead(200, {
+    "Content-Type": "text/event-stream; charset=utf-8",
+    "Cache-Control": "no-cache, no-transform",
+    "Connection": "keep-alive",
+    "X-Accel-Buffering": "no"
+  });
+
+  const client = {
+    res,
+    draining: false,
+    drainTimer: null,
+    pendingFrames: [],
+    heartbeat: null
+  };
+  liveSseClients.set(res, client);
+  writeSseFrame(client, `event: connected\ndata: ${JSON.stringify({ ok: true, stats: getTimingQueueStats() })}\n\n`);
+
+  res.on("drain", () => {
+    flushClientPendingFrames(client);
+  });
+
+  client.heartbeat = setInterval(() => {
+    writeSseFrame(client, ": keepalive\n\n");
+  }, 15000);
+  if (typeof client.heartbeat.unref === "function") client.heartbeat.unref();
+
+  res.on("close", () => {
+    disconnectSseClient(client);
+  });
+
+  ensureSharedPollRunning();
+}
+
 export function getTimingQueueStats() {
   return {
     buffered: scanBuffer.length,
     rfidMappingsLoaded: rfidToBibMap.size,
-    dedupKeysTracked: recentScanMap.size
+    dedupKeysTracked: recentScanMap.size,
+    liveClients: liveSseClients.size
   };
 }
