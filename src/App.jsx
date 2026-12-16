@@ -1,6 +1,6 @@
 import React, { useState, useEffect, lazy, Suspense } from 'react';
 
-import { Shield } from 'lucide-react';
+import { Shield, AlertTriangle } from 'lucide-react';
 
 import { INITIAL_REGISTRATIONS } from './data/mockData';
 
@@ -53,7 +53,10 @@ class ErrorBoundary extends React.Component {
       return (
         <div style={{ padding: '40px 20px', textAlign: 'center', background: '#f8fafc', minHeight: '60vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
           <div style={{ maxWidth: '480px', width: '100%', background: '#ffffff', padding: '24px', borderRadius: '8px', border: '1px solid #cbd5e1', boxShadow: '0 2px 8px rgba(0,0,0,0.06)' }}>
-            <h3 style={{ color: '#dc2626', marginBottom: '10px' }}>⚠️ स्क्रीन लोड करने में समस्या आई</h3>
+            <h3 style={{ color: '#dc2626', marginBottom: '10px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
+              <AlertTriangle size={18} strokeWidth={1.75} aria-hidden="true" />
+              <span>स्क्रीन लोड करने में समस्या आई</span>
+            </h3>
             <p style={{ color: '#475569', fontSize: '0.88rem', marginBottom: '18px' }}>
               कृपया पुनः प्रयास करें अथवा मुख्य पृष्ठ पर जाएं।
             </p>

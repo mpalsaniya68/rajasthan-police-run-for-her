@@ -662,6 +662,58 @@ export async function apiGetBroadcastHistory() {
   }
 }
 
+export async function apiPreviewDailySmsCsv({ fromDate, toDate, category = "all" } = {}) {
+  try {
+    const token = typeof sessionStorage !== "undefined" ? sessionStorage.getItem("rajpol_admin_token") : null;
+    const params = new URLSearchParams({
+      preview: "1",
+      ...(fromDate ? { fromDate } : {}),
+      ...(toDate ? { toDate } : {}),
+      ...(category && category !== "all" ? { category } : {})
+    });
+    const res = await fetchWithRetry(`${API_BASE}/admin/daily-sms-csv?${params.toString()}`, {
+      headers: {
+        ...(token ? { "Authorization": `Bearer ${token}` } : {})
+      }
+    });
+    return await res.json();
+  } catch (err) {
+    console.error("apiPreviewDailySmsCsv error:", err);
+    return { success: false, uniqueMobiles: 0, totalRegistrations: 0 };
+  }
+}
+
+export async function apiDownloadDailySmsCsv({ fromDate, toDate, category = "all" } = {}) {
+  const token = typeof sessionStorage !== "undefined" ? sessionStorage.getItem("rajpol_admin_token") : null;
+  const params = new URLSearchParams({
+    ...(fromDate ? { fromDate } : {}),
+    ...(toDate ? { toDate } : {}),
+    ...(category && category !== "all" ? { category } : {})
+  });
+  const res = await fetch(`${API_BASE}/admin/daily-sms-csv?${params.toString()}`, {
+    headers: {
+      ...(token ? { "Authorization": `Bearer ${token}` } : {})
+    }
+  });
+  if (!res.ok) {
+    const errData = await res.json().catch(() => ({}));
+    return { success: false, error: errData.error || `Export failed (HTTP ${res.status})` };
+  }
+  const blob = await res.blob();
+  const disp = res.headers.get("Content-Disposition") || "";
+  const match = /filename="([^"]+)"/i.exec(disp);
+  const filename = match ? match[1] : `Rajasthan_Police_Marathon_SMS_Mobiles_${fromDate || "daily"}.csv`;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+  return { success: true, filename };
+}
+
 export async function apiGetPublicAnnouncement() {
   try {
     const res = await fetch(`${API_BASE}/public/announcement`);

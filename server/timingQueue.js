@@ -17,11 +17,15 @@ const GAP_GRACE_TICKS = 5;
 const scanBuffer = [];
 const recentScanMap = new Map(); // `${bibNumber}::${checkpointId}` -> timestampMs
 const rfidToBibMap = new Map();  // uppercase(rfidTagId) -> bibNumber
+const bibToCategoryMap = new Map(); // uppercase(bibNumber) -> categoryId ('21k' | '10k' | '5k' | '2k')
 const unknownRfidMap = new Map(); // uppercase(rfidTagId) -> timestampMs
 const liveSseClients = new Map(); // res -> clientState
 const recentLocalPollKeys = new Set(); // `${bibNumber}::${checkpointId}` awaiting poller consumption
 const emittedScanIds = new Set(); // recently emitted t_timing_scans.id values
 const recentClientScanIds = new Map(); // scanId -> timestampMs for idempotent batch retries
+const raceFlagOffMap = new Map(); // categoryId ('all' | '21k' | '10k' | '5k' | '2k') -> { gunStartAtMs, gunStartIso, startedBy }
+const FLAG_OFF_REFRESH_MS = 5000;
+let flagOffLastLoadedAt = 0;
 let sharedPollTimer = null;
 let sharedLastSeenScanId = null;
 let sharedBaselinePromise = null;
@@ -53,14 +57,22 @@ export async function ensureRfidMapLoaded(force = false) {
   rfidMapLoadPromise = (async () => {
     try {
       const res = await db.execute({
-        sql: "SELECT bib_number, rfid_tag_id FROM t_participants WHERE rfid_tag_id IS NOT NULL AND rfid_tag_id != ''",
+        sql: "SELECT bib_number, rfid_tag_id, category_id FROM t_participants WHERE (rfid_tag_id IS NOT NULL AND rfid_tag_id != '') OR (category_id IS NOT NULL AND category_id != '')",
         args: []
       });
       for (const row of res.rows) {
         const tag = String(row.rfid_tag_id || "").trim().toUpperCase();
         const bib = String(row.bib_number || "").trim();
+        const cat = String(row.category_id || "").trim().toLowerCase();
         if (tag && bib) {
           rfidToBibMap.set(tag, bib);
+        }
+        if (bib) {
+          if (cat) {
+            bibToCategoryMap.set(bib.toUpperCase(), cat);
+          } else {
+            bibToCategoryMap.delete(bib.toUpperCase());
+          }
         }
       }
       rfidMapLastLoadedAt = Date.now();
@@ -91,7 +103,12 @@ export function registerRfidMapping(rfidTag, bibNumber) {
  */
 export async function resolveBibFromScan(bibNumberInput, rfidTagInput) {
   let bibNumber = String(bibNumberInput || "").trim();
-  if (bibNumber) return bibNumber;
+  if (bibNumber) {
+    if (rfidMapLastLoadedAt === 0) {
+      await ensureRfidMapLoaded(false);
+    }
+    return bibNumber;
+  }
 
   const rawTag = String(rfidTagInput || "").trim();
   if (!rawTag) return "";
@@ -330,6 +347,124 @@ export async function flushTimingQueue() {
  * Enqueue a single validated RFID/checkpoint scan with 15s antenna deduplication.
  * Scans without a real scanTime or exceeding DB column limits (bib: 30, checkpoint: 50) are rejected.
  */
+let flagOffMutationGen = 0;
+let flagOffLoadPromise = null;
+
+export async function ensureFlagOffLoaded(force = false) {
+  const now = Date.now();
+  if (!force && flagOffLastLoadedAt > 0 && now - flagOffLastLoadedAt < FLAG_OFF_REFRESH_MS) return true;
+  if (flagOffLoadPromise) return flagOffLoadPromise;
+
+  const startGen = flagOffMutationGen;
+  flagOffLoadPromise = (async () => {
+    try {
+      const res = await db.execute({
+        sql: "SELECT details FROM audit_logs WHERE action = 'RACE_FLAG_OFF' ORDER BY id DESC",
+        args: []
+      });
+      if (startGen !== flagOffMutationGen) return true;
+      const nextMap = new Map();
+      for (const row of res.rows || []) {
+        try {
+          const parsed = JSON.parse(row.details || "{}");
+          const cat = String(parsed.categoryId || "all").toLowerCase();
+          if (parsed.gunStartAtMs && !nextMap.has(cat)) {
+            nextMap.set(cat, {
+              gunStartAtMs: Number(parsed.gunStartAtMs),
+              gunStartIso: parsed.gunStartIso || new Date(Number(parsed.gunStartAtMs)).toISOString(),
+              startedBy: parsed.startedBy || "admin"
+            });
+          }
+        } catch {}
+      }
+      if (startGen !== flagOffMutationGen) return true;
+      raceFlagOffMap.clear();
+      for (const [k, v] of nextMap.entries()) {
+        raceFlagOffMap.set(k, v);
+      }
+      flagOffLastLoadedAt = Date.now();
+      return true;
+    } catch (err) {
+      console.warn("[TimingQueue] Flag-off load note:", err?.message);
+      return false;
+    } finally {
+      flagOffLoadPromise = null;
+    }
+  })();
+
+  return flagOffLoadPromise;
+}
+
+export function setRaceFlagOff(categoryId = "all", gunStartAtMs = Date.now(), startedBy = "admin") {
+  flagOffMutationGen += 1;
+  const cat = String(categoryId || "all").toLowerCase();
+  const ts = Number(gunStartAtMs) || Date.now();
+  const entry = {
+    gunStartAtMs: ts,
+    gunStartIso: new Date(ts).toISOString(),
+    startedBy: String(startedBy || "admin")
+  };
+  raceFlagOffMap.set(cat, entry);
+  flagOffLastLoadedAt = Date.now();
+  return entry;
+}
+
+function parseScanInstantMs(scanTimeStr, referenceMs) {
+  const raw = String(scanTimeStr || "").trim();
+  if (!raw) return null;
+  if (/^\d{13}$/.test(raw)) return Number(raw);
+  if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}/.test(raw)) {
+    const normalized = raw.replace(" ", "T");
+    const hasTz = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(normalized);
+    const isoCandidate = hasTz ? normalized : `${normalized}+05:30`;
+    const parsed = Date.parse(isoCandidate);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  const timeMatch = raw.match(/^(\d{1,2}):(\d{2}):(\d{2})(?:\s*(AM|PM))?$/i);
+  if (timeMatch && Number.isFinite(referenceMs) && referenceMs > 0) {
+    let hh = Number(timeMatch[1]);
+    const mm = Number(timeMatch[2]);
+    const ss = Number(timeMatch[3]);
+    const ampm = timeMatch[4] ? timeMatch[4].toUpperCase() : "";
+    if (ampm === "PM" && hh < 12) hh += 12;
+    if (ampm === "AM" && hh === 12) hh = 0;
+    if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59 && ss >= 0 && ss <= 59) {
+      const istDate = new Date(referenceMs + 19800_000).toISOString().slice(0, 10);
+      const parsed = Date.parse(`${istDate}T${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}+05:30`);
+      if (Number.isFinite(parsed)) return parsed;
+    }
+  }
+  return null;
+}
+
+async function resolveCategoryForBib(bibNumber) {
+  const upperBib = String(bibNumber || "").trim().toUpperCase();
+  if (!upperBib) return "";
+  if (bibToCategoryMap.has(upperBib)) return bibToCategoryMap.get(upperBib);
+  const m = upperBib.match(/-(21K|10K|0?5K|0?2K)-/i);
+  if (m) return m[1].toLowerCase().replace(/^0/, "");
+  try {
+    const res = await db.execute({
+      sql: "SELECT category_id FROM t_participants WHERE UPPER(bib_number) = ? LIMIT 1",
+      args: [upperBib]
+    });
+    const cat = String(res.rows?.[0]?.category_id || "").trim().toLowerCase();
+    if (cat) {
+      bibToCategoryMap.set(upperBib, cat);
+      return cat;
+    }
+  } catch {}
+  return "";
+}
+
+export function getRaceFlagOffState() {
+  const result = {};
+  for (const [k, v] of raceFlagOffMap.entries()) {
+    result[k] = v;
+  }
+  return result;
+}
+
 export async function enqueueTimingScan({
   scanId,
   bibNumber,
@@ -384,22 +519,42 @@ export async function enqueueTimingScan({
     }
     return { status: "deduplicated", bibNumber: resolvedBib };
   }
+  let recordedTentativeScanId = false;
   if (cleanScanId) {
     recentClientScanIds.set(cleanScanId, nowMs);
+    recordedTentativeScanId = true;
     if (recentClientScanIds.size > 50000) {
       const oldestKey = recentClientScanIds.keys().next().value;
       if (oldestKey !== undefined) recentClientScanIds.delete(oldestKey);
     }
   }
 
-  const parsedElapsed =
+  const hasValidElapsed =
     elapsedSeconds !== undefined &&
     elapsedSeconds !== null &&
     elapsedSeconds !== "" &&
     Number.isFinite(Number(elapsedSeconds)) &&
-    Number(elapsedSeconds) >= 0
-      ? Math.trunc(Number(elapsedSeconds))
-      : 0;
+    Number(elapsedSeconds) >= 0;
+
+  let parsedElapsed = hasValidElapsed ? Math.trunc(Number(elapsedSeconds)) : 0;
+
+  if (!hasValidElapsed) {
+    const clockLoaded = await ensureFlagOffLoaded();
+    if (!clockLoaded && raceFlagOffMap.size === 0) {
+      if (recordedTentativeScanId) {
+        recentClientScanIds.delete(cleanScanId);
+      }
+      return { status: "retryable_error", bibNumber: resolvedBib };
+    }
+    const catKey = await resolveCategoryForBib(resolvedBib);
+    const flagEntry = (catKey && raceFlagOffMap.get(catKey)) || raceFlagOffMap.get("all");
+    if (flagEntry && flagEntry.gunStartAtMs > 0) {
+      const scanInstantMs = parseScanInstantMs(cleanScanTime, flagEntry.gunStartAtMs);
+      if (scanInstantMs !== null && scanInstantMs >= flagEntry.gunStartAtMs) {
+        parsedElapsed = Math.floor((scanInstantMs - flagEntry.gunStartAtMs) / 1000);
+      }
+    }
+  }
 
   const cleanPace =
     pace !== undefined && pace !== null && String(pace).trim()

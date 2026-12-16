@@ -238,6 +238,10 @@ export function AdminDashboard({
   const [leadCategory, setLeadCategory] = useState("all");
 
   const [leadGender, setLeadGender] = useState("all");
+  const leadCategoryRef = useRef(leadCategory);
+  const leadGenderRef = useRef(leadGender);
+  leadCategoryRef.current = leadCategory;
+  leadGenderRef.current = leadGender;
 
   const [leaderboardList, setLeaderboardList] = useState([]);
 
@@ -259,6 +263,79 @@ export function AdminDashboard({
   const [leaderboardError, setLeaderboardError] = useState('');
 
   const leaderboardReqIdRef = useRef(0);
+  const leaderboardInFlightRef = useRef(false);
+  const leaderboardPendingRefreshRef = useRef(false);
+  const clockMutationGenRef = useRef(0);
+  const [raceClocks, setRaceClocks] = useState({});
+  const [isStartingClock, setIsStartingClock] = useState(false);
+  const [clockError, setClockError] = useState('');
+  const [sseLiveConnected, setSseLiveConnected] = useState(false);
+
+  const handleStartRaceClock = async (categoryId = 'all') => {
+    const token = sessionStorage.getItem('rajpol_admin_token');
+    if (!token || isStartingClock) return;
+    clockMutationGenRef.current += 1;
+    setIsStartingClock(true);
+    setClockError('');
+    try {
+      const res = await fetch('/api/admin/race-clock', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+        body: JSON.stringify({ categoryId, gunStartAtMs: Date.now() })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data && data.success && data.clocks) {
+        setRaceClocks(data.clocks);
+      } else {
+        setClockError(data?.error || (isHindi ? 'फ्लैग-ऑफ क्लॉक सहेजने में त्रुटि हुई। कृपया पुनः प्रयास करें।' : 'Failed to start race clock. Please retry.'));
+      }
+    } catch {
+      setClockError(isHindi ? 'नेटवर्क त्रुटि: फ्लैग-ऑफ क्लॉक अपडेट नहीं हो सका।' : 'Network error while starting race clock.');
+    } finally {
+      setIsStartingClock(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!isOpen || adminTab !== 'leaderboard') {
+      setSseLiveConnected(false);
+      return;
+    }
+    const token = sessionStorage.getItem('rajpol_admin_token');
+    if (!token) return;
+
+    const clockReadGen = clockMutationGenRef.current;
+    fetch('/api/admin/race-clock', { headers: { 'Authorization': `Bearer ${token}` } })
+      .then(r => r.json())
+      .then(d => {
+        if (clockReadGen === clockMutationGenRef.current && d?.success && d.clocks) {
+          setRaceClocks(d.clocks);
+        }
+      })
+      .catch(() => {});
+
+    let es = null;
+    let refreshTimer = null;
+    try {
+      es = new EventSource(`/api/tracking/live?token=${encodeURIComponent(token)}`);
+      es.addEventListener('connected', () => setSseLiveConnected(true));
+      es.addEventListener('splits', () => {
+        if (!refreshTimer) {
+          refreshTimer = setTimeout(() => {
+            refreshTimer = null;
+            loadLeaderboardData(leadCategoryRef.current, leadGenderRef.current, { background: true });
+          }, 600);
+        }
+      });
+      es.onerror = () => setSseLiveConnected(false);
+    } catch {}
+
+    return () => {
+      if (refreshTimer) clearTimeout(refreshTimer);
+      if (es) es.close();
+      setSseLiveConnected(false);
+    };
+  }, [isOpen, adminTab]);
 
 
 
@@ -451,13 +528,21 @@ export function AdminDashboard({
 
   // Load leaderboard standings
 
-  const loadLeaderboardData = async (cat = leadCategory, gen = leadGender) => {
+  const loadLeaderboardData = async (cat = leadCategory, gen = leadGender, { background = false } = {}) => {
 
+    if (background && leaderboardInFlightRef.current) {
+      leaderboardPendingRefreshRef.current = true;
+      return;
+    }
+
+    leaderboardInFlightRef.current = true;
     const reqId = ++leaderboardReqIdRef.current;
 
-    setIsLoadingLeaderboard(true);
-    setLeaderboardStatus('loading');
-    setLeaderboardError('');
+    if (!background) {
+      setIsLoadingLeaderboard(true);
+      setLeaderboardStatus('loading');
+      setLeaderboardError('');
+    }
 
     try {
 
@@ -476,7 +561,7 @@ export function AdminDashboard({
         setLeaderboardList(res.leaderboard || []);
         setLeaderboardStatus('success');
 
-      } else {
+      } else if (!background) {
 
         setLeaderboardStatus('error');
         setLeaderboardError(res?.error || (isHindi ? 'लीडरबोर्ड लोड करने में त्रुटि हुई।' : 'Failed to load leaderboard.'));
@@ -488,15 +573,22 @@ export function AdminDashboard({
       if (reqId !== leaderboardReqIdRef.current) return;
 
       console.error("Leaderboard load error:", err);
-      setLeaderboardStatus('error');
-      setLeaderboardError(isHindi ? 'लीडरबोर्ड लोड करने में त्रुटि हुई।' : 'Failed to load leaderboard.');
+      if (!background) {
+        setLeaderboardStatus('error');
+        setLeaderboardError(isHindi ? 'लीडरबोर्ड लोड करने में त्रुटि हुई।' : 'Failed to load leaderboard.');
+      }
 
     } finally {
 
       if (reqId === leaderboardReqIdRef.current) {
-
-        setIsLoadingLeaderboard(false);
-
+        leaderboardInFlightRef.current = false;
+        if (!background) {
+          setIsLoadingLeaderboard(false);
+        }
+        if (leaderboardPendingRefreshRef.current) {
+          leaderboardPendingRefreshRef.current = false;
+          void loadLeaderboardData(leadCategoryRef.current, leadGenderRef.current, { background: true });
+        }
       }
 
     }
@@ -3596,7 +3688,41 @@ export function AdminDashboard({
 
           </div>
 
-
+          {/* Official Flag-Off Clock & Live SSE Status Bar */}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', padding: '10px 14px', marginBottom: '12px', background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '8px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', fontSize: '0.8rem' }}>
+              <span style={{ fontWeight: 800, color: 'var(--police-navy-900)' }}>
+                {isHindi ? 'आधिकारिक फ्लैग-ऑफ क्लॉक (Gun Start):' : 'Official Flag-Off Clock:'}
+              </span>
+              {raceClocks.all?.gunStartIso ? (
+                <span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#047857', background: '#ecfdf5', padding: '3px 8px', borderRadius: '4px', border: '1px solid #a7f3d0' }}>
+                  {new Date(raceClocks.all.gunStartIso).toLocaleTimeString('en-IN', { hour12: false, timeZone: 'Asia/Kolkata' })} IST
+                </span>
+              ) : (
+                <span style={{ color: '#64748b', fontWeight: 600 }}>{isHindi ? 'प्रारंभ प्रतीक्षित' : 'Not Started'}</span>
+              )}
+              <span style={{ fontSize: '0.72rem', fontWeight: 700, padding: '3px 8px', borderRadius: '12px', background: sseLiveConnected ? '#dcfce7' : '#f1f5f9', color: sseLiveConnected ? '#15803d' : '#64748b', border: '1px solid #cbd5e1' }}>
+                {sseLiveConnected ? '● LIVE SSE' : '○ SSE Offline'}
+              </span>
+            </div>
+            {(adminUser?.role === 'PHQ' || adminUser?.role === 'SUPER_ADMIN') && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                {clockError && (
+                  <span style={{ color: '#b91c1c', fontSize: '0.76rem', fontWeight: 700 }}>
+                    {clockError}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handleStartRaceClock('all')}
+                  disabled={isStartingClock}
+                  style={{ background: '#0a1c3d', color: '#ffffff', border: 'none', padding: '6px 14px', borderRadius: '6px', fontSize: '0.78rem', fontWeight: 700, cursor: 'pointer' }}
+                >
+                  {isStartingClock ? '...' : (raceClocks.all ? (isHindi ? 'फ्लैग-ऑफ रीसेट / सिंक करें' : 'Sync Flag-Off Clock') : (isHindi ? 'फ्लैग-ऑफ क्लॉक शुरू करें' : 'Start Race Clock'))}
+                </button>
+              </div>
+            )}
+          </div>
 
           {/* Standings Table */}
           <div className="admin-scroll-hint">
@@ -3765,29 +3891,24 @@ export function AdminDashboard({
                       </td>
 
                       <td style={{ padding: '12px 14px' }}>
-
-                        <span style={{
-
-                          background: row.status === 'FINISHED' ? '#dcfce7' : '#dbeafe',
-
-                          color: row.status === 'FINISHED' ? '#15803d' : '#1d4ed8',
-
-                          border: `1px solid ${row.status === 'FINISHED' ? '#86efac' : '#93c5fd'}`,
-
-                          padding: '3px 8px',
-
-                          borderRadius: '4px',
-
-                          fontSize: '0.72rem',
-
-                          fontWeight: 800
-
-                        }}>
-
-                          {row.status === 'FINISHED' ? '✓ FINISHED' : '● ON TRACK'}
-
-                        </span>
-
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', alignItems: 'flex-start' }}>
+                          <span style={{
+                            background: row.status === 'FINISHED' ? '#dcfce7' : '#dbeafe',
+                            color: row.status === 'FINISHED' ? '#15803d' : '#1d4ed8',
+                            border: `1px solid ${row.status === 'FINISHED' ? '#86efac' : '#93c5fd'}`,
+                            padding: '3px 8px',
+                            borderRadius: '4px',
+                            fontSize: '0.72rem',
+                            fontWeight: 800
+                          }}>
+                            {row.status === 'FINISHED' ? '✓ FINISHED' : '● ON TRACK'}
+                          </span>
+                          {row.anomaly_flag && (
+                            <span title={row.anomaly_reason} style={{ background: '#fef2f2', color: '#b91c1c', border: '1px solid #fecaca', padding: '2px 6px', borderRadius: '4px', fontSize: '0.68rem', fontWeight: 700 }}>
+                              Review Needed
+                            </span>
+                          )}
+                        </div>
                       </td>
 
                     </tr>

@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { 
-  Send, MessageSquare, CheckCircle2, AlertCircle, RefreshCw, Check
+  Send, MessageSquare, CheckCircle2, AlertCircle, RefreshCw, Check, Download, Calendar
 } from 'lucide-react';
-import { apiSendBroadcast, apiGetBroadcastHistory, apiGetAdminParticipants } from '../services/api';
+import { apiSendBroadcast, apiGetBroadcastHistory, apiGetAdminParticipants, apiPreviewDailySmsCsv, apiDownloadDailySmsCsv } from '../services/api';
 import { formatLocalizedName, formatLocalizedDistrict, formatLocalizedCategory } from '../utils/localization';
 
 export function getBroadcastCampaigns(isDistrictRole, districtName = "जयपुर") {
@@ -235,6 +235,65 @@ export function BroadcastCommandCenter({ adminUser, participants = [], liveStats
   const [liveTargetedCount, setLiveTargetedCount] = useState(null);
   const [liveSampleRunner, setLiveSampleRunner] = useState(null);
   const targetReqIdRef = useRef(0);
+
+  // Daily Bulk SMS Mobile CSV Export States
+  const getTodayIst = () => new Date(Date.now() + 19800000).toISOString().slice(0, 10);
+  const [csvDateMode, setCsvDateMode] = useState("single"); // "single" | "range"
+  const [csvFromDate, setCsvFromDate] = useState(() => getTodayIst());
+  const [csvToDate, setCsvToDate] = useState(() => getTodayIst());
+  const [csvCategory, setCsvCategory] = useState("all");
+  const [csvPreview, setCsvPreview] = useState({ loading: false, uniqueMobiles: null, totalRegistrations: null, recentExports: [] });
+  const [isDownloadingCsv, setIsDownloadingCsv] = useState(false);
+  const [csvStatusMsg, setCsvStatusMsg] = useState("");
+  const csvPreviewReqIdRef = useRef(0);
+
+  const loadCsvPreview = useCallback(async (fromD, toD, cat) => {
+    const reqId = ++csvPreviewReqIdRef.current;
+    setCsvPreview(prev => ({ ...prev, loading: true }));
+    const effectiveTo = csvDateMode === "single" ? fromD : toD;
+    const res = await apiPreviewDailySmsCsv({ fromDate: fromD, toDate: effectiveTo, category: cat });
+    if (reqId !== csvPreviewReqIdRef.current) return;
+    if (res && res.success) {
+      setCsvPreview({
+        loading: false,
+        uniqueMobiles: res.uniqueMobiles,
+        totalRegistrations: res.totalRegistrations,
+        recentExports: Array.isArray(res.recentExports) ? res.recentExports : []
+      });
+    } else {
+      setCsvPreview(prev => ({ ...prev, loading: false, uniqueMobiles: null, totalRegistrations: null }));
+    }
+  }, [csvDateMode]);
+
+  useEffect(() => {
+    void loadCsvPreview(csvFromDate, csvToDate, csvCategory);
+  }, [csvFromDate, csvToDate, csvCategory, loadCsvPreview]);
+
+  const handleDownloadDailySmsCsv = async () => {
+    setIsDownloadingCsv(true);
+    setCsvStatusMsg("");
+    const effectiveTo = csvDateMode === "single" ? csvFromDate : csvToDate;
+    try {
+      const res = await apiDownloadDailySmsCsv({ fromDate: csvFromDate, toDate: effectiveTo, category: csvCategory });
+      if (res && res.success) {
+        setCsvStatusMsg(`✓ Downloaded: ${res.filename}`);
+        void loadCsvPreview(csvFromDate, csvToDate, csvCategory);
+      } else {
+        setCsvStatusMsg(res?.error || "CSV डाउनलोड करने में त्रुटि हुई।");
+      }
+    } catch {
+      setCsvStatusMsg("CSV डाउनलोड करने में त्रुटि हुई।");
+    } finally {
+      setIsDownloadingCsv(false);
+    }
+  };
+
+  const effectiveCsvToDate = csvDateMode === "single" ? csvFromDate : csvToDate;
+  const matchingCsvExport = csvPreview.recentExports.find(ex =>
+    ex.fromDate === csvFromDate &&
+    ex.toDate === effectiveCsvToDate &&
+    (ex.category || "all") === csvCategory
+  );
 
   // Auto-switch campaign template
   const handleSelectCampaign = (camp) => {
@@ -516,6 +575,180 @@ export function BroadcastCommandCenter({ adminUser, participants = [], liveStats
           <RefreshCw size={13} className={isLoadingLogs ? "spin" : ""} />
           <span>Refresh</span>
         </button>
+      </div>
+
+      {/* Daily Bulk SMS Unique Mobile CSV Export Bar */}
+      <div style={{
+        background: '#ffffff',
+        border: '1px solid #e2e8f0',
+        borderRadius: '10px',
+        padding: '14px 18px',
+        display: 'flex',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        flexWrap: 'wrap',
+        gap: '12px'
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontWeight: 800, fontSize: '0.92rem', color: '#0a1c3d' }}>
+            <Calendar size={16} color="#1e40af" />
+            Daily Bulk SMS Mobile CSV (Unique Mobiles Only)
+          </span>
+          <div style={{ display: 'inline-flex', border: '1px solid #cbd5e1', borderRadius: '6px', overflow: 'hidden' }}>
+            <button
+              type="button"
+              onClick={() => {
+                setCsvDateMode("single");
+                setCsvToDate(csvFromDate);
+              }}
+              style={{
+                padding: '5px 10px',
+                fontSize: '0.76rem',
+                fontWeight: 700,
+                border: 'none',
+                cursor: 'pointer',
+                background: csvDateMode === "single" ? '#0a1c3d' : '#f8fafc',
+                color: csvDateMode === "single" ? '#ffffff' : '#334155'
+              }}
+            >
+              Single Date
+            </button>
+            <button
+              type="button"
+              onClick={() => setCsvDateMode("range")}
+              style={{
+                padding: '5px 10px',
+                fontSize: '0.76rem',
+                fontWeight: 700,
+                border: 'none',
+                borderLeft: '1px solid #cbd5e1',
+                cursor: 'pointer',
+                background: csvDateMode === "range" ? '#0a1c3d' : '#f8fafc',
+                color: csvDateMode === "range" ? '#ffffff' : '#334155'
+              }}
+            >
+              From – To Range
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const today = getTodayIst();
+              setCsvFromDate(today);
+              setCsvToDate(today);
+            }}
+            style={{
+              padding: '5px 10px',
+              fontSize: '0.76rem',
+              fontWeight: 700,
+              borderRadius: '6px',
+              border: '1px solid #bfdbfe',
+              background: '#eff6ff',
+              color: '#1d4ed8',
+              cursor: 'pointer'
+            }}
+          >
+            Today
+          </button>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <input
+            type="date"
+            value={csvFromDate}
+            onChange={(e) => {
+              const val = e.target.value;
+              setCsvFromDate(val);
+              if (csvDateMode === "single" || val > csvToDate) setCsvToDate(val);
+            }}
+            style={{ padding: '6px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '0.8rem', fontWeight: 600 }}
+          />
+          {csvDateMode === "range" && (
+            <>
+              <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#64748b' }}>to</span>
+              <input
+                type="date"
+                value={csvToDate}
+                min={csvFromDate}
+                onChange={(e) => setCsvToDate(e.target.value)}
+                style={{ padding: '6px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '0.8rem', fontWeight: 600 }}
+              />
+            </>
+          )}
+          <select
+            value={csvCategory}
+            onChange={(e) => setCsvCategory(e.target.value)}
+            style={{ padding: '6px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '0.8rem', fontWeight: 600, background: '#ffffff' }}
+          >
+            <option value="all">All Categories</option>
+            <option value="21k">21 KM</option>
+            <option value="10k">10 KM</option>
+            <option value="5k">5 KM</option>
+            <option value="2k">2 KM</option>
+          </select>
+          <span style={{
+            background: '#ecfdf5',
+            color: '#065f46',
+            border: '1px solid #a7f3d0',
+            padding: '6px 10px',
+            borderRadius: '6px',
+            fontSize: '0.78rem',
+            fontWeight: 800
+          }}>
+            {csvPreview.loading
+              ? 'Counting...'
+              : `Unique Mobiles: ${(csvPreview.uniqueMobiles ?? 0).toLocaleString()}${csvPreview.totalRegistrations != null ? ` (Reg: ${csvPreview.totalRegistrations.toLocaleString()})` : ''}`}
+          </span>
+          <button
+            type="button"
+            onClick={handleDownloadDailySmsCsv}
+            disabled={isDownloadingCsv || csvPreview.loading || (csvPreview.uniqueMobiles === 0)}
+            style={{
+              background: (isDownloadingCsv || csvPreview.uniqueMobiles === 0) ? '#94a3b8' : '#15803d',
+              color: '#ffffff',
+              border: 'none',
+              padding: '7px 14px',
+              borderRadius: '6px',
+              fontSize: '0.8rem',
+              fontWeight: 700,
+              cursor: (isDownloadingCsv || csvPreview.uniqueMobiles === 0) ? 'not-allowed' : 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px'
+            }}
+          >
+            <Download size={14} />
+            <span>{isDownloadingCsv ? 'Downloading...' : 'Download Mobile CSV'}</span>
+          </button>
+          {matchingCsvExport && (
+            <span style={{
+              background: '#fef3c7',
+              color: '#92400e',
+              border: '1px solid #fde68a',
+              padding: '5px 10px',
+              borderRadius: '6px',
+              fontSize: '0.75rem',
+              fontWeight: 700
+            }}>
+              ✓ Already Exported ({matchingCsvExport.uniqueMobiles} mobiles by {matchingCsvExport.actor})
+            </span>
+          )}
+          {csvStatusMsg && (
+            <span style={{ fontSize: '0.76rem', fontWeight: 700, color: csvStatusMsg.startsWith('✓') ? '#047857' : '#b91c1c' }}>
+              {csvStatusMsg}
+            </span>
+          )}
+        </div>
+        {csvPreview.recentExports.length > 0 && (
+          <div style={{ width: '100%', borderTop: '1px dashed #e2e8f0', paddingTop: '8px', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', fontSize: '0.74rem', color: '#475569' }}>
+            <strong style={{ color: '#0f172a' }}>Recent CSV Exports:</strong>
+            {csvPreview.recentExports.slice(0, 4).map((ex, idx) => (
+              <span key={`${ex.fromDate}-${ex.toDate}-${idx}`} style={{ background: '#f8fafc', border: '1px solid #e2e8f0', padding: '2px 8px', borderRadius: '4px' }}>
+                {ex.fromDate === ex.toDate ? ex.fromDate : `${ex.fromDate} → ${ex.toDate}`} ({ex.category}) • {ex.uniqueMobiles} mobiles
+              </span>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Broadcast Result Toast */}

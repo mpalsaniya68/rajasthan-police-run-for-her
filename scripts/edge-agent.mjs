@@ -178,7 +178,7 @@ function computeElapsedSeconds(scannedAtMs, explicitElapsed) {
   if (Number.isFinite(RACE_START_MS) && RACE_START_MS > 0) {
     return Math.max(0, Math.floor((scannedAtMs - RACE_START_MS) / 1000));
   }
-  return 0;
+  return undefined;
 }
 
 function handleRawRead({ tagId, bibNumber, rssi = -60, scannedAtMs = Date.now(), elapsedSeconds }) {

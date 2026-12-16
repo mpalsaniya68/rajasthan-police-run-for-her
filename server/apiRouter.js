@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import zlib from "zlib";
 import { db, isProductionTurso, isProductionMysql, getDbStatus, getIstMysqlDatetime } from "./db.js";
-import { enqueueTimingScan, flushTimingQueue, registerRfidMapping, ensureRfidMapLoaded, subscribeTimingLive } from "./timingQueue.js";
+import { enqueueTimingScan, flushTimingQueue, registerRfidMapping, ensureRfidMapLoaded, subscribeTimingLive, setRaceFlagOff, getRaceFlagOffState, ensureFlagOffLoaded } from "./timingQueue.js";
 import { processSmsOutbox } from "./smsOutbox.js";
 import {
   registrationSchema,
@@ -1880,6 +1880,9 @@ export async function handleApiRequest(req, res) {
       if (result.status === "invalid") {
         return error("वैध bibNumber/rfidTagId (<=30), checkpointId (<=50) एवं वास्तविक scanTime (<=35) आवश्यक हैं।", 400);
       }
+      if (result.status === "retryable_error") {
+        return error("आधिकारिक रेस क्लॉक लोड करने में अस्थायी त्रुटि हुई। कृपया पुनः प्रयास करें।", 503);
+      }
 
       return json({
         success: true,
@@ -3180,6 +3183,7 @@ export async function handleApiRequest(req, res) {
       const bibNumber = (body.bibNumber || "").trim().toUpperCase();
       const physicalBibNumber = (body.physicalBibNumber || body.assignedBibNumber || "").trim().toUpperCase();
       const rfidTag = (body.rfidTagId || "").trim();
+      const pickupBy = String(body.pickupBy || "").trim().slice(0, 100);
       const operatorName = (body.operatorName || adminUser.fullName || "वॉलंटियर").trim();
       const counterName = (body.counterName || adminUser.counterName || "एक्सपो काउंटर").trim();
 
@@ -3293,9 +3297,10 @@ export async function handleApiRequest(req, res) {
       // Immutable Audit Log with Verification Mode & Details
       const sizeNote = (runner.tshirt_size && runner.tshirt_size !== 'N/A') ? `, Size: ${runner.tshirt_size}` : '';
       const physBibNote = physicalBibNumber ? `, PhysicalBib: ${physicalBibNumber}` : '';
+      const pickupNote = pickupBy ? `, PickupBy: ${pickupBy}` : '';
       await db.execute({
         sql: "INSERT INTO audit_logs (actor, action, details, ip, created_at) VALUES (?, ?, ?, ?, ?)",
-        args: [operatorName, "KIT_HANDOVER_SUCCESS", `RegID: ${runner.bib_number}${physBibNote}${sizeNote}, Mode: ${verificationMode} (${verificationDetail}), Counter: ${counterName}, RFID: ${tag}`, clientIp, now]
+        args: [operatorName, "KIT_HANDOVER_SUCCESS", `RegID: ${runner.bib_number}${physBibNote}${sizeNote}${pickupNote}, Mode: ${verificationMode} (${verificationDetail}), Counter: ${counterName}, RFID: ${tag}`, clientIp, now]
       });
 
       const runnerSizeMsg = (runner.tshirt_size && runner.tshirt_size !== 'N/A') ? ` • साइज ${runner.tshirt_size}` : '';
@@ -3464,6 +3469,7 @@ export async function handleApiRequest(req, res) {
         return error("अनधिकृत पहुंच (401 Unauthorized)। कृपया एक्सपो डेस्क लॉगिन करें।", 401);
       }
 
+      const isVolunteerRole = adminUser.role === "EXPO_VOLUNTEER" || adminUser.role === "GATE_MARSHAL";
       const counterFilter = parsedUrl.searchParams.get("counterId") || adminUser.counterId || "";
       const counterName = adminUser.counterName || counterFilter;
       const operatorName = adminUser.fullName || adminUser.username || "";
@@ -3473,6 +3479,7 @@ export async function handleApiRequest(req, res) {
       try {
         const numMatch = (counterFilter + " " + counterName).match(/\d+/);
         const counterNum = numMatch ? numMatch[0] : "";
+        const allowUnfilteredAdmin = !isVolunteerRole && !counterFilter;
 
         const queryRes = await db.execute({
           sql: `SELECT id, bib_number, physical_bib_number, full_name, gender, category_name, district_name, tshirt_size, 
@@ -3480,22 +3487,22 @@ export async function handleApiRequest(req, res) {
                 FROM participants 
                 WHERE kit_collected = 1 
                   AND (
-                    collected_by LIKE ? 
-                    OR collected_by LIKE ?
-                    OR collected_by LIKE ?
-                    OR collected_by LIKE ?
-                    OR collected_by LIKE ?
-                    OR ? = ''
+                    (? != '' AND collected_by LIKE ?)
+                    OR (? != '' AND collected_by LIKE ?)
+                    OR (? != '' AND collected_by LIKE ?)
+                    OR (? != '' AND collected_by LIKE ?)
+                    OR (? != '' AND collected_by LIKE ?)
+                    OR ? = 1
                   )
                 ORDER BY kit_collected_at DESC 
                 LIMIT 300;`,
           args: [
-            `%${counterName}%`,
-            `%${counterFilter}%`,
-            `%${operatorName}%`,
-            `%counter_${counterNum}%`,
-            `%काउंटर-${counterNum}%`,
-            counterFilter
+            counterName, `%${counterName}%`,
+            counterFilter, `%${counterFilter}%`,
+            operatorName, `%${operatorName}%`,
+            counterNum, `%counter_${counterNum}%`,
+            counterNum, `%काउंटर-${counterNum}%`,
+            allowUnfilteredAdmin ? 1 : 0
           ]
         });
 
@@ -3558,34 +3565,55 @@ export async function handleApiRequest(req, res) {
         console.warn("[my-scans gate error]:", err);
       }
 
-      // 3. Counter Runner Checklist Roster ("किसको दी / किसको नहीं")
+      // 3. Counter Runner Checklist Roster & T-Shirt Stock (Admin only — volunteers scan any runner & view only their own delivered kits)
       let roster = [];
-      try {
-        const rosterRes = await db.execute({
-          sql: `SELECT id, bib_number, physical_bib_number, full_name, gender, category_id, category_name, district_name, tshirt_size, 
-                       kit_collected, kit_collected_at, collected_by, rfid_tag_id, masked_mobile
-                FROM participants 
-                ORDER BY kit_collected DESC, kit_collected_at DESC, created_at DESC 
-                LIMIT 500;`
-        });
-        roster = rosterRes.rows.map(r => ({
-          id: r.id,
-          bibNumber: String(r.bib_number || "").replace(/^RJ-[A-Z]{3,4}-/i, "RJ-"),
-          physicalBibNumber: r.physical_bib_number || null,
-          fullName: r.full_name,
-          gender: r.gender,
-          categoryId: r.category_id,
-          categoryName: r.category_name,
-          districtName: r.district_name,
-          tshirtSize: r.tshirt_size || "N/A",
-          rfidTagId: r.rfid_tag_id || `RFID-${r.bib_number}`,
-          kitCollected: Boolean(r.kit_collected),
-          kitCollectedAt: r.kit_collected_at,
-          collectedBy: r.collected_by,
-          maskedMobile: r.masked_mobile || ""
-        }));
-      } catch (err) {
-        console.warn("[my-scans roster error]:", err);
+      let tshirtStock = [];
+      if (!isVolunteerRole) {
+        try {
+          const stockRes = await db.execute({
+            sql: `SELECT COALESCE(NULLIF(TRIM(tshirt_size), ''), 'M') AS size,
+                         COUNT(*) AS total,
+                         SUM(CASE WHEN kit_collected = 1 THEN 1 ELSE 0 END) AS collected
+                  FROM participants
+                  GROUP BY COALESCE(NULLIF(TRIM(tshirt_size), ''), 'M')
+                  ORDER BY total DESC`
+          });
+          tshirtStock = (stockRes.rows || []).map(r => ({
+            size: String(r.size || 'M').toUpperCase(),
+            total: Number(r.total || 0),
+            collected: Number(r.collected || 0),
+            remaining: Math.max(0, Number(r.total || 0) - Number(r.collected || 0))
+          }));
+        } catch (stockErr) {
+          console.warn("[my-scans stock error]:", stockErr);
+        }
+        try {
+          const rosterRes = await db.execute({
+            sql: `SELECT id, bib_number, physical_bib_number, full_name, gender, category_id, category_name, district_name, tshirt_size, 
+                         kit_collected, kit_collected_at, collected_by, rfid_tag_id, masked_mobile
+                  FROM participants 
+                  ORDER BY kit_collected DESC, kit_collected_at DESC, created_at DESC 
+                  LIMIT 500;`
+          });
+          roster = rosterRes.rows.map(r => ({
+            id: r.id,
+            bibNumber: String(r.bib_number || "").replace(/^RJ-[A-Z]{3,4}-/i, "RJ-"),
+            physicalBibNumber: r.physical_bib_number || null,
+            fullName: r.full_name,
+            gender: r.gender,
+            categoryId: r.category_id,
+            categoryName: r.category_name,
+            districtName: r.district_name,
+            tshirtSize: r.tshirt_size || "N/A",
+            rfidTagId: r.rfid_tag_id || `RFID-${r.bib_number}`,
+            kitCollected: Boolean(r.kit_collected),
+            kitCollectedAt: r.kit_collected_at,
+            collectedBy: r.collected_by,
+            maskedMobile: r.masked_mobile || ""
+          }));
+        } catch (err) {
+          console.warn("[my-scans roster error]:", err);
+        }
       }
 
       // Combine and sort chronologically descending
@@ -3608,8 +3636,84 @@ export async function handleApiRequest(req, res) {
           operatorName: operatorName
         },
         scans: combined,
-        roster
+        roster,
+        tshirtStock
       });
+    }
+
+    // 7g. Gate Marshal Preloaded Verification Cache (Keyset-paginated non-PII list for offline race-morning verification)
+    if (pathname === "/expo/gate-cache" && method === "GET") {
+      const adminUser = extractAdminUser(req, parsedUrl);
+      if (!adminUser) {
+        return error("अनधिकृत पहुंच (401 Unauthorized)।", 401);
+      }
+      const afterId = String(parsedUrl.searchParams.get("afterId") || "").trim();
+      const pageLimit = Math.min(10000, Math.max(100, Number(parsedUrl.searchParams.get("limit") || 10000) || 10000));
+      const cacheRes = await db.execute({
+        sql: afterId
+          ? `SELECT id, bib_number, qr_token, category_id, gate_entered
+              FROM participants
+              WHERE id > ?
+              ORDER BY id ASC
+              LIMIT ?;`
+          : `SELECT id, bib_number, qr_token, category_id, gate_entered
+              FROM participants
+              ORDER BY id ASC
+              LIMIT ?;`,
+        args: afterId ? [afterId, pageLimit + 1] : [pageLimit + 1]
+      });
+      const rawRows = cacheRes.rows || [];
+      const hasMore = rawRows.length > pageLimit;
+      const pageRows = hasMore ? rawRows.slice(0, pageLimit) : rawRows;
+      const nextAfterId = pageRows.length > 0 ? String(pageRows[pageRows.length - 1].id || "") : afterId;
+      const entries = pageRows.map(r => ({
+        bib: String(r.bib_number || "").toUpperCase(),
+        qr: String(r.qr_token || ""),
+        cat: String(r.category_id || ""),
+        gate: Boolean(r.gate_entered)
+      }));
+      return json({
+        success: true,
+        count: entries.length,
+        hasMore,
+        nextAfterId,
+        generatedAt: new Date().toISOString(),
+        entries
+      });
+    }
+
+    // 7h. Official Race Flag-Off Clock (Admin Only)
+    if (pathname === "/admin/race-clock" && (method === "GET" || method === "POST")) {
+      const adminUser = extractAdminUser(req, parsedUrl);
+      if (!adminUser) {
+        return error("अनधिकृत पहुंच (401 Unauthorized)।", 401);
+      }
+      await ensureFlagOffLoaded(true);
+      if (method === "GET") {
+        return json({ success: true, clocks: getRaceFlagOffState() });
+      }
+      if (adminUser.role !== "PHQ" && adminUser.role !== "SUPER_ADMIN") {
+        return error("केवल PHQ एडमिन ही आधिकारिक रेस क्लॉक प्रारंभ कर सकते हैं।", 403);
+      }
+      const body = await parseJsonBody(req);
+      const categoryId = String(body?.categoryId || "all").toLowerCase();
+      const gunStartAtMs = Number(body?.gunStartAtMs) || Date.now();
+      const actor = adminUser.fullName || adminUser.username || "phq_admin";
+      const pendingEntry = {
+        gunStartAtMs,
+        gunStartIso: new Date(gunStartAtMs).toISOString(),
+        startedBy: actor
+      };
+      try {
+        await db.execute({
+          sql: "INSERT INTO audit_logs (actor, action, details, ip, created_at) VALUES (?, 'RACE_FLAG_OFF', ?, ?, ?)",
+          args: [actor, JSON.stringify({ categoryId, ...pendingEntry }), clientIp, getIstMysqlDatetime()]
+        });
+      } catch (e) {
+        return error("आधिकारिक रेस क्लॉक सहेजने में त्रुटि हुई। कृपया पुनः प्रयास करें।", 500);
+      }
+      const entry = setRaceFlagOff(categoryId, gunStartAtMs, actor);
+      return json({ success: true, categoryId, clock: entry, clocks: getRaceFlagOffState() });
     }
 
     // 8. Admin Participants Query (Paginated & Filterable by Role / District)
@@ -3816,6 +3920,118 @@ export async function handleApiRequest(req, res) {
       } finally {
         res.off("close", onExportClose);
       }
+      return;
+    }
+
+    // 9b. Daily Bulk SMS Unique Mobile CSV Export (Single Date or Date Range, Only Unique 10-digit Mobiles)
+    if (pathname === "/admin/daily-sms-csv" && method === "GET") {
+      if (adminApiLimiter.isRateLimited(clientIp)) {
+        return error("अत्यधिक अनुरोध। कृपया 1 मिनट बाद पुनः प्रयास करें।", 429);
+      }
+      const adminUser = extractAdminUser(req, parsedUrl);
+      if (!adminUser) {
+        return error("अनधिकृत पहुंच (401 Unauthorized)। डेटा डाउनलोड करने हेतु अधिकृत एडमिन लॉगिन आवश्यक है।", 401);
+      }
+
+      const isCommandUser = adminUser.role === "PHQ" || adminUser.role === "SUPER_ADMIN" || adminUser.role === "DISTRICT";
+      if (!isCommandUser) {
+        return error("अनधिकृत पहुंच (403 Forbidden)। डेटा डाउनलोड करने की अनुमति केवल पुलिस कमान अधिकारियों को है।", 403);
+      }
+
+      const todayIst = getIstMysqlDatetime().slice(0, 10);
+      const rawFrom = String(parsedUrl.searchParams.get("fromDate") || parsedUrl.searchParams.get("date") || todayIst).trim();
+      const rawTo = String(parsedUrl.searchParams.get("toDate") || rawFrom).trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(rawFrom) || !/^\d{4}-\d{2}-\d{2}$/.test(rawTo)) {
+        return error("वैध दिनांक प्रारूप (YYYY-MM-DD) आवश्यक है।", 400);
+      }
+      const fromDate = rawFrom <= rawTo ? rawFrom : rawTo;
+      const toDate = rawFrom <= rawTo ? rawTo : rawFrom;
+
+      let district = sanitizeDistrictParam(parsedUrl.searchParams.get("district"));
+      if (adminUser.role === "DISTRICT") {
+        district = sanitizeDistrictParam(adminUser.districtId || adminUser.districtName);
+      }
+      const category = String(parsedUrl.searchParams.get("category") || "").trim();
+      const { whereClause, args } = buildParticipantFilterWhere({ category, district });
+      const dateCond = "created_at >= ? AND created_at <= ?";
+      const finalWhere = whereClause ? `${whereClause} AND ${dateCond}` : `WHERE ${dateCond}`;
+      const finalArgs = [...args, `${fromDate} 00:00:00`, `${toDate} 23:59:59`];
+
+      const rowsRes = await db.execute({
+        sql: `SELECT mobile FROM participants ${finalWhere} ORDER BY created_at DESC, id DESC`,
+        args: finalArgs
+      });
+
+      const uniqueMobiles = new Set();
+      let totalRegistrations = 0;
+      for (const r of rowsRes.rows || []) {
+        totalRegistrations += 1;
+        const digits = String(r.mobile || "").replace(/\D/g, "");
+        const tenDigit = digits.length >= 10 ? digits.slice(-10) : digits;
+        if (/^[6-9]\d{9}$/.test(tenDigit)) {
+          uniqueMobiles.add(tenDigit);
+        }
+      }
+
+      if (parsedUrl.searchParams.get("preview") === "1") {
+        let recentExports = [];
+        try {
+          const histRes = await db.execute({
+            sql: "SELECT actor, details, created_at FROM audit_logs WHERE action = 'DAILY_SMS_CSV_EXPORT' ORDER BY id DESC LIMIT 10",
+            args: []
+          });
+          recentExports = (histRes.rows || []).map(row => {
+            try {
+              const d = JSON.parse(row.details || "{}");
+              return {
+                actor: row.actor || "admin",
+                createdAt: row.created_at,
+                fromDate: d.fromDate || "",
+                toDate: d.toDate || "",
+                category: d.category || "all",
+                uniqueMobiles: Number(d.uniqueMobiles || 0)
+              };
+            } catch {
+              return null;
+            }
+          }).filter(Boolean);
+        } catch {}
+
+        return json({
+          success: true,
+          fromDate,
+          toDate,
+          uniqueMobiles: uniqueMobiles.size,
+          totalRegistrations,
+          recentExports
+        });
+      }
+
+      const actor = adminUser.fullName || adminUser.username || "phq_admin";
+      try {
+        await db.execute({
+          sql: "INSERT INTO audit_logs (actor, action, details, ip, created_at) VALUES (?, 'DAILY_SMS_CSV_EXPORT', ?, ?, ?)",
+          args: [
+            actor,
+            JSON.stringify({ fromDate, toDate, category: category || "all", uniqueMobiles: uniqueMobiles.size, totalRegistrations }),
+            clientIp,
+            getIstMysqlDatetime()
+          ]
+        });
+      } catch {}
+
+      const filename = fromDate === toDate
+        ? `Rajasthan_Police_Marathon_SMS_Mobiles_${fromDate}.csv`
+        : `Rajasthan_Police_Marathon_SMS_Mobiles_${fromDate}_to_${toDate}.csv`;
+
+      const lines = ["mobile", ...Array.from(uniqueMobiles).map(m => sanitizeCsvCell(m))];
+      const csvBody = lines.join("\r\n") + "\r\n";
+
+      res.writeHead(200, {
+        "Content-Type": "text/csv; charset=utf-8",
+        "Content-Disposition": `attachment; filename="${filename}"`
+      });
+      res.end(csvBody);
       return;
     }
 
@@ -4199,11 +4415,109 @@ export async function handleApiRequest(req, res) {
       `;
 
       const leadRes = await db.execute({ sql: querySql, args: [...args, limit] });
+      const rows = leadRes.rows || [];
+
+      const scansByBib = new Map();
+      if (rows.length > 0) {
+        const bibs = rows.map(r => r.bib_number).filter(Boolean);
+        if (bibs.length > 0) {
+          const ph = bibs.map(() => "?").join(", ");
+          const scansRes = await db.execute({
+            sql: `SELECT bib_number, checkpoint_id, checkpoint_name, km, scan_time, elapsed_seconds
+                  FROM t_timing_scans
+                  WHERE bib_number IN (${ph})
+                  ORDER BY km ASC, elapsed_seconds ASC`,
+            args: bibs
+          });
+          for (const s of scansRes.rows || []) {
+            const list = scansByBib.get(s.bib_number) || [];
+            list.push(s);
+            scansByBib.set(s.bib_number, list);
+          }
+        }
+      }
+
+      const formatHms = (sec) => {
+        const s = Math.max(0, Math.trunc(Number(sec) || 0));
+        const h = String(Math.floor(s / 3600)).padStart(2, "0");
+        const m = String(Math.floor((s % 3600) / 60)).padStart(2, "0");
+        const r = String(s % 60).padStart(2, "0");
+        return `${h}:${m}:${r}`;
+      };
+
+      const parseScanTimeMs = (scanTimeStr) => {
+        const raw = String(scanTimeStr || "").trim();
+        if (!raw) return null;
+        if (/^\d{13}$/.test(raw)) return Number(raw);
+        if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}/.test(raw)) {
+          const normalized = raw.replace(" ", "T");
+          const hasTz = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(normalized);
+          const parsed = Date.parse(hasTz ? normalized : `${normalized}+05:30`);
+          if (Number.isFinite(parsed)) return parsed;
+        }
+        return null;
+      };
+
+      const minFinishByCat = { "21k": 3300, "10k": 1440, "5k": 720, "2k": 240 };
+
+      const enrichedLeaderboard = rows.map(row => {
+        const bibScans = scansByBib.get(row.bib_number) || [];
+        const startScan = bibScans.find(s => /^start$/i.test(String(s.checkpoint_id || "").trim()));
+        const finishScan = bibScans.find(s => /^finish$/i.test(String(s.checkpoint_id || "").trim()));
+        let chipTime = null;
+        let finishElapsed = finishScan ? Number(finishScan.elapsed_seconds || 0) : 0;
+        if (startScan && finishScan) {
+          const startMs = parseScanTimeMs(startScan.scan_time);
+          const finishMs = parseScanTimeMs(finishScan.scan_time);
+          if (startMs !== null && finishMs !== null && finishMs > startMs) {
+            finishElapsed = Math.floor((finishMs - startMs) / 1000);
+            chipTime = formatHms(finishElapsed);
+          } else if (Number(finishScan.elapsed_seconds) > Number(startScan.elapsed_seconds)) {
+            finishElapsed = Number(finishScan.elapsed_seconds) - Number(startScan.elapsed_seconds);
+            chipTime = formatHms(finishElapsed);
+          }
+        }
+        if (!chipTime && finishScan && Number(finishScan.elapsed_seconds) > 0) {
+          chipTime = formatHms(finishScan.elapsed_seconds);
+        }
+        if (!chipTime) {
+          chipTime = row.finish_time || null;
+        }
+
+        const catKey = String(row.category_id || "").toLowerCase();
+        const minSec = minFinishByCat[catKey] || 0;
+        const hasIntermediateCheckpoint = bibScans.some(s => {
+          const cp = String(s.checkpoint_id || "").trim().toLowerCase();
+          return cp !== "" && cp !== "start" && cp !== "finish";
+        });
+        let anomalyFlag = false;
+        let anomalyReason = "";
+        if (finishElapsed > 0 && minSec > 0 && finishElapsed < minSec) {
+          anomalyFlag = true;
+          anomalyReason = "Impossible finish pace";
+        } else if ((catKey === "21k" || catKey === "10k") && finishScan && !hasIntermediateCheckpoint) {
+          anomalyFlag = true;
+          anomalyReason = "Missing intermediate checkpoint split";
+        }
+
+        return {
+          ...row,
+          chip_time: chipTime,
+          anomaly_flag: anomalyFlag,
+          anomaly_reason: anomalyReason,
+          scans: bibScans.map(s => ({
+            km: s.km,
+            checkpoint_id: s.checkpoint_id,
+            scan_time: s.scan_time,
+            elapsed_seconds: s.elapsed_seconds
+          }))
+        };
+      });
 
       return json({
         success: true,
-        count: leadRes.rows.length,
-        leaderboard: leadRes.rows
+        count: enrichedLeaderboard.length,
+        leaderboard: enrichedLeaderboard
       });
     }
 
