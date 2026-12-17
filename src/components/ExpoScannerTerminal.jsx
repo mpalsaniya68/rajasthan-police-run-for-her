@@ -129,10 +129,29 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
   }, [handoverOtpCountdown]);
 
   const otpSendGenRef = useRef(0);
+  const otpVerifyGenRef = useRef(0);
   const activeHandoverOpIdRef = useRef(0);
+  const inFlightHandoverBibsRef = useRef(new Set());
+  const inFlightGateBibsRef = useRef(new Map());
+  const gateAdmissionsDuringLoadRef = useRef(null);
+  const offlineRetryTimerRef = useRef(null);
+  const offlineRetryAttemptRef = useRef(0);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (offlineRetryTimerRef.current) {
+        clearTimeout(offlineRetryTimerRef.current);
+        offlineRetryTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const resetHandoverVerification = () => {
     otpSendGenRef.current += 1;
+    otpVerifyGenRef.current += 1;
     activeHandoverOpIdRef.current += 1;
     setHandoverVerification({ verified: false, mode: null, token: null, runnerBib: null });
     setHandoverOtpInput('');
@@ -142,7 +161,9 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
     setHandoverOtpSuccess('');
     setSimulatedHandoverOtp('');
     setPhysicalBibInput('');
+    setPickupBy('');
     setIsSendingHandoverOtp(false);
+    setIsVerifyingHandoverOtp(false);
     setIsHandingOver(false);
   };
 
@@ -157,9 +178,23 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
     }
   };
 
+  const getCachedGateAdmitted = (bibOrQuery) => {
+    const key = String(bibOrQuery || '').trim().toUpperCase();
+    if (!key) return false;
+    try {
+      const cachedGate = JSON.parse(localStorage.getItem('rpm_gate_cache') || '[]');
+      return cachedGate.some(entry => String(entry?.bib || '').trim().toUpperCase() === key && Boolean(entry?.gate));
+    } catch {
+      return false;
+    }
+  };
+
   const markGateCacheAdmitted = (bib, cat = '') => {
     const key = String(bib || '').trim().toUpperCase();
-    if (!key) return;
+    if (!key) return false;
+    if (gateAdmissionsDuringLoadRef.current) {
+      gateAdmissionsDuringLoadRef.current.add(key);
+    }
     try {
       const cachedGate = JSON.parse(localStorage.getItem('rpm_gate_cache') || '[]');
       let found = false;
@@ -175,7 +210,10 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
       }
       localStorage.setItem('rpm_gate_cache', JSON.stringify(nextCache));
       setGateCacheCount(nextCache.length);
-    } catch {}
+      return true;
+    } catch {
+      return false;
+    }
   };
 
   const createQueueId = () => (
@@ -626,6 +664,7 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
   const handleFileScan = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    const fileReqId = verifyReqIdRef.current;
     setIsSearching(true);
     setScanStatus(null);
     setStatusMessage('');
@@ -727,9 +766,11 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
         throw new Error('NO_QR_FOUND');
       }
 
+      if (fileReqId !== verifyReqIdRef.current) return;
       setIsSearching(false);
       handleVerifyRunner(decodedText);
     } catch (err) {
+      if (fileReqId !== verifyReqIdRef.current) return;
       setIsSearching(false);
       console.error('File QR scan error:', err);
       alert('इस फोटो में कोई मान्य धावक QR कोड नहीं पहचाना जा सका। कृपया स्पष्ट फोटो चुनें अथवा नीचे बिब नंबर दर्ज करें।');
@@ -739,6 +780,8 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
 
   // Clear and immediately reopen camera for the next runner
   const handleScanNextRunner = async () => {
+    verifyReqIdRef.current += 1;
+    setIsSearching(false);
     isProcessingScanRef.current = false;
     setScannedRunner(null);
     setScanStatus(null);
@@ -809,10 +852,12 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
     });
 
     if (foundInRoster) {
-      const isColl = Boolean(foundInRoster.kitCollected || foundInRoster.kit_collected);
+      const rosterBib = foundInRoster.bibNumber || targetBibOrQuery.toUpperCase();
+      const pendingOff = getPendingOfflineHandover(rosterBib);
+      const isColl = Boolean(foundInRoster.kitCollected || foundInRoster.kit_collected || pendingOff);
       initialFound = {
         id: foundInRoster.id,
-        bibNumber: foundInRoster.bibNumber || targetBibOrQuery.toUpperCase(),
+        bibNumber: rosterBib,
         fullName: foundInRoster.fullName,
         categoryName: foundInRoster.categoryName,
         districtId: foundInRoster.districtId || foundInRoster.district_id,
@@ -822,15 +867,16 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
         bloodGroup: foundInRoster.bloodGroup || 'B+',
         medicalCondition: 'सामान्य (Fit)',
         kitCollected: isColl,
-        kitCollectedAt: isColl ? (foundInRoster.kitCollectedAt || null) : null,
-        collectedBy: isColl ? (foundInRoster.collectedBy || null) : null,
+        kitCollectedAt: isColl ? (foundInRoster.kitCollectedAt || (pendingOff ? 'ऑफलाइन कतार' : null)) : null,
+        collectedBy: isColl ? (foundInRoster.collectedBy || pendingOff?.counterName || pendingOff?.operatorName || null) : null,
         mobile: foundInRoster.maskedMobile || foundInRoster.mobile || '',
         rfidTagId: foundInRoster.rfidTagId || `RFID-${foundInRoster.bibNumber}`
       };
     } else if (parsedQr && parsedQr.bib) {
       const bibUpper = String(parsedQr.bib).toUpperCase();
       const collectedKits = JSON.parse(localStorage.getItem('rpm_collected_kits') || '{}');
-      const isLocallyCollected = !!collectedKits[bibUpper];
+      const pendingOff = getPendingOfflineHandover(bibUpper);
+      const isLocallyCollected = Boolean(collectedKits[bibUpper] || pendingOff);
       const collInfo = collectedKits[bibUpper];
 
       initialFound = {
@@ -846,8 +892,8 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
         medicalCondition: parsedQr.medicalAlert || 'सामान्य (Fit)',
         mobile: parsedQr.mobile || '',
         kitCollected: isLocallyCollected,
-        kitCollectedAt: collInfo?.time || null,
-        collectedBy: collInfo?.by || null,
+        kitCollectedAt: collInfo?.time || (pendingOff ? 'ऑफलाइन कतार' : null),
+        collectedBy: collInfo?.by || pendingOff?.counterName || pendingOff?.operatorName || null,
         rfidTagId: `RFID-${bibUpper}`
       };
     } else {
@@ -1033,9 +1079,9 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
           }
           return;
         }
-      } else if (res.status === 404 && parsedQr) {
+      } else if (res.status === 404) {
         if (reqId !== verifyReqIdRef.current) return;
-        // Anti-Fraud: If central DB confirms runner record DOES NOT exist, immediately invalidate forged QR pass!
+        // Anti-Fraud: If central DB confirms runner record DOES NOT exist, immediately invalidate pass!
         if (soundEnabled) playSound('error');
         setScanStatus('INVALID');
         setStatusMessage(`अमान्य ई-पास! बिब ("${targetBibOrQuery}") के लिए कोई वैध पंजीकरण नहीं मिला।`);
@@ -1202,10 +1248,15 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
       setHandoverOtpError('कृपया 6-अंकीय OTP दर्ज करें।');
       return;
     }
+    const targetBib = String(scannedRunner.bibNumber || '').trim().toUpperCase();
+    const verifyGen = ++otpVerifyGenRef.current;
+    const isCurrentOtpVerify = () => (
+      verifyGen === otpVerifyGenRef.current &&
+      String(scannedRunnerRef.current?.bibNumber || '').trim().toUpperCase() === targetBib
+    );
     setIsVerifyingHandoverOtp(true);
     setHandoverOtpError('');
     setHandoverOtpSuccess('');
-    const targetBib = String(scannedRunner.bibNumber || '').trim().toUpperCase();
     const token = sessionStorage.getItem('rajpol_admin_token');
 
     try {
@@ -1221,10 +1272,11 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
         })
       });
       const data = await res.json();
-      setIsVerifyingHandoverOtp(false);
-      if (String(scannedRunnerRef.current?.bibNumber || '').trim().toUpperCase() !== targetBib) {
+      if (!isCurrentOtpVerify()) {
+        if (verifyGen === otpVerifyGenRef.current) setIsVerifyingHandoverOtp(false);
         return;
       }
+      setIsVerifyingHandoverOtp(false);
 
       if (res.ok && data.success && data.verificationToken) {
         setHandoverVerification({
@@ -1240,6 +1292,10 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
         if (soundEnabled) playSound('duplicate');
       }
     } catch (e) {
+      if (!isCurrentOtpVerify()) {
+        if (verifyGen === otpVerifyGenRef.current) setIsVerifyingHandoverOtp(false);
+        return;
+      }
       setIsVerifyingHandoverOtp(false);
       setHandoverOtpError('सत्यापन सर्वर से संपर्क नहीं हो सका।');
     }
@@ -1254,15 +1310,31 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
       return;
     }
     const currentBibUpper = String(handoverTarget.bibNumber || '').trim().toUpperCase();
-    const isSameDisplayedRunner = () => String(scannedRunnerRef.current?.bibNumber || '').trim().toUpperCase() === currentBibUpper;
+    if (!currentBibUpper || inFlightHandoverBibsRef.current.has(currentBibUpper)) {
+      return;
+    }
+    if (getPendingOfflineHandover(currentBibUpper)) {
+      alert("⚠️ इस धावक की किट हैंडओवर पहले से ऑफलाइन कतार में लंबित है। कृपया पहले सिंक/सत्यापन पूरा करें।");
+      return;
+    }
     if (!handoverVerification.verified || handoverVerification.runnerBib !== currentBibUpper) {
       alert("⚠️ किट सुपुर्दगी से पूर्व वर्तमान धावक के पंजीकृत मोबाइल पर OTP सत्यापित करना अनिवार्य है।");
       return;
     }
-    const handoverOpId = ++activeHandoverOpIdRef.current;
-    setIsHandingOver(true);
-    const token = sessionStorage.getItem('rajpol_admin_token');
 
+    let token = '';
+    try {
+      token = sessionStorage.getItem('rajpol_admin_token') || '';
+    } catch (storageReadErr) {
+      console.error('Admin token read failed:', storageReadErr);
+      setScanStatus('INVALID');
+      setStatusMessage('❌ सत्र टोकन पढ़ने में त्रुटि! कृपया पुनः लॉगिन कर प्रयास करें।');
+      return;
+    }
+
+    const handoverOpId = ++activeHandoverOpIdRef.current;
+    const isSameDisplayedBib = () => String(scannedRunnerRef.current?.bibNumber || '').trim().toUpperCase() === currentBibUpper;
+    const isCurrentOp = () => handoverOpId === activeHandoverOpIdRef.current && isSameDisplayedBib();
     const nowStr = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
     const operatorStr = `${currentUser?.counterName || 'काउंटर-01'} [${currentUser?.fullName || 'वॉलंटियर'}]`;
     const assignedPhysicalBib = physicalBibInput.trim().toUpperCase();
@@ -1270,17 +1342,32 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
     const handoverToken = handoverVerification.token || undefined;
     const handoverPickupBy = pickupBy.trim() || undefined;
 
-    const markLocalKitCollected = () => {
+    inFlightHandoverBibsRef.current.add(currentBibUpper);
+    setIsHandingOver(true);
+
+    const markLocalKitCollected = (details = null) => {
       try {
         const collectedKits = JSON.parse(localStorage.getItem('rpm_collected_kits') || '{}');
-        collectedKits[currentBibUpper] = { time: nowStr, by: operatorStr, physicalBibNumber: assignedPhysicalBib || null };
+        const existingKit = collectedKits[currentBibUpper] || {};
+        const recTime = details ? (details.time ?? existingKit.time ?? handoverTarget.kitCollectedAt ?? null) : nowStr;
+        const recBy = details ? (details.by ?? existingKit.by ?? handoverTarget.collectedBy ?? null) : operatorStr;
+        const recPhysBib = details ? (details.physicalBibNumber ?? existingKit.physicalBibNumber ?? handoverTarget.physicalBibNumber ?? null) : (assignedPhysicalBib || null);
+        collectedKits[currentBibUpper] = { time: recTime, by: recBy, physicalBibNumber: recPhysBib };
         localStorage.setItem('rpm_collected_kits', JSON.stringify(collectedKits));
 
         const saved = localStorage.getItem('rpm_registrations');
         const list = saved ? JSON.parse(saved) : [];
         const updated = list.map(r => {
           if (r.id === handoverTarget.id || (r.bibNumber && r.bibNumber.toUpperCase() === currentBibUpper)) {
-            return { ...r, kitCollected: true, kit_collected: true, bibCollected: true, physicalBibNumber: assignedPhysicalBib || r.physicalBibNumber || null, kitCollectedAt: nowStr, collectedBy: operatorStr };
+            return {
+              ...r,
+              kitCollected: true,
+              kit_collected: true,
+              bibCollected: true,
+              physicalBibNumber: recPhysBib || r.physicalBibNumber || null,
+              kitCollectedAt: recTime || r.kitCollectedAt || null,
+              collectedBy: recBy || r.collectedBy || null
+            };
           }
           return r;
         });
@@ -1310,13 +1397,47 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
         })
       });
 
-      const data = await res.json();
+      if (res.status >= 500 || res.status === 429) {
+        throw new Error(`Retryable handover HTTP ${res.status}`);
+      }
+      const data = await res.json().catch(() => ({}));
       if (handoverOpId === activeHandoverOpIdRef.current) {
         setIsHandingOver(false);
       }
 
       if (data.alreadyCollected || !data.success || res.status === 409) {
-        if (isSameDisplayedRunner()) {
+        if (data.alreadyCollected) {
+          const rColl = data.runner || {};
+          const confirmedAt = rColl.kitCollectedAt || rColl.kit_collected_at || handoverTarget.kitCollectedAt || null;
+          const confirmedBy = rColl.collectedBy || rColl.collected_by || handoverTarget.collectedBy || null;
+          markLocalKitCollected({
+            time: confirmedAt,
+            by: confirmedBy,
+            physicalBibNumber: rColl.physicalBibNumber || rColl.physical_bib_number || null
+          });
+          setCounterRoster(prev => prev.map(r => {
+            if (r.id === handoverTarget.id || (r.bibNumber && r.bibNumber.toUpperCase() === currentBibUpper)) {
+              return {
+                ...r,
+                kitCollected: true,
+                kit_collected: true,
+                kitCollectedAt: confirmedAt || r.kitCollectedAt || null,
+                collectedBy: confirmedBy || r.collectedBy || null
+              };
+            }
+            return r;
+          }));
+          try {
+            const offlineQ = JSON.parse(localStorage.getItem('rpm_offline_handover_queue') || '[]');
+            const nextQ = offlineQ.filter(it => String(it?.bibNumber || '').trim().toUpperCase() !== currentBibUpper);
+            if (nextQ.length !== offlineQ.length) {
+              localStorage.setItem('rpm_offline_handover_queue', JSON.stringify(nextQ));
+              setOfflineHandoverCount(nextQ.length);
+              setHandoverConflicts(nextQ.filter(it => it && it.needsCorrection));
+            }
+          } catch {}
+        }
+        if (isCurrentOp()) {
           if (soundEnabled) playSound('duplicate');
           if (data.alreadyCollected) {
             setScanStatus('ALREADY_COLLECTED');
@@ -1326,8 +1447,8 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
               ...prev,
               kitCollected: true,
               kit_collected: true,
-              kitCollectedAt: rColl.kitCollectedAt || rColl.kit_collected_at || prev?.kitCollectedAt || nowStr,
-              collectedBy: rColl.collectedBy || rColl.collected_by || prev?.collectedBy || operatorStr
+              kitCollectedAt: rColl.kitCollectedAt || rColl.kit_collected_at || prev?.kitCollectedAt || null,
+              collectedBy: rColl.collectedBy || rColl.collected_by || prev?.collectedBy || null
             }));
           } else {
             setScanStatus('INVALID');
@@ -1352,11 +1473,11 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
             setHandoverConflicts(nextQ.filter(it => it && it.needsCorrection));
           }
         } catch {}
-        if (isSameDisplayedRunner()) {
+        if (isCurrentOp()) {
           if (soundEnabled) playSound('success');
-          setScanStatus('SUCCESS_HANDED_OVER');
           setStatusMessage(data.message || defaultSuccessMsg);
           resetHandoverVerification();
+          setScanStatus('SUCCESS_HANDED_OVER');
           setScannedRunner(prev => ({
             ...prev,
             kitCollected: true,
@@ -1431,7 +1552,7 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
         console.error('Offline handover queue persistence failed:', storageErr);
       }
       if (!persistedOffline) {
-        if (isSameDisplayedRunner()) {
+        if (isCurrentOp()) {
           if (soundEnabled) playSound('error');
           setScanStatus('INVALID');
           setStatusMessage('❌ ऑफलाइन स्टोरेज में सहेजने में विफल! ब्राउज़र स्टोरेज पूर्ण/अवरुद्ध है, कृपया नेटवर्क बहाल कर पुनः प्रयास करें।');
@@ -1439,12 +1560,15 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
         return;
       }
       markLocalKitCollected();
+      if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+        scheduleOfflineRetry(true);
+      }
       const sizeText = (handoverTarget.tshirtSize && handoverTarget.tshirtSize !== 'N/A') ? ` • साइज ${handoverTarget.tshirtSize}` : '';
-      if (isSameDisplayedRunner()) {
+      if (isCurrentOp()) {
         if (soundEnabled) playSound('success');
-        setScanStatus('SUCCESS_HANDED_OVER');
         setStatusMessage(`ऑफलाइन कतार में सहेजा गया (नेट आते ही सिंक होगा): ${handoverTarget.fullName}${sizeText}`);
         resetHandoverVerification();
+        setScanStatus('SUCCESS_HANDED_OVER');
         setScannedRunner(prev => ({
           ...prev,
           kitCollected: true,
@@ -1479,12 +1603,16 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
         totalKitsDistributed: (prev.totalKitsDistributed || 0) + 1,
         pendingKits: Math.max(0, (prev.pendingKits || 1) - 1)
       }));
+    } finally {
+      inFlightHandoverBibsRef.current.delete(currentBibUpper);
     }
   };
 
   // Select runner directly from bottom table / roster
   const handleSelectRunnerFromList = (runner) => {
     if (!runner) return;
+    const reqId = ++verifyReqIdRef.current;
+    setIsSearching(false);
     const pendingOffline = getPendingOfflineHandover(runner.bibNumber);
     const isCollected = Boolean(runner.kitCollected || runner.kit_collected || pendingOffline);
     const collectedAt = (runner.kitCollected || runner.kit_collected)
@@ -1513,7 +1641,7 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
       }
     }
 
-    setScannedRunner({
+    const selectedRunnerObj = {
       id: runner.id,
       bibNumber: runner.bibNumber,
       physicalBibNumber: runner.physicalBibNumber || null,
@@ -1530,10 +1658,24 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
       collectedBy: isCollected ? collectedBy : null,
       collected_by: isCollected ? collectedBy : null,
       mobile: runner.maskedMobile || runner.mobile || '',
-      rfidTagId: runner.rfidTagId || `RFID-${runner.bibNumber}`
-    });
+      rfidTagId: runner.rfidTagId || `RFID-${runner.bibNumber}`,
+      gate_entered: Boolean(runner.gate_entered || runner.gateEntered)
+    };
+    setScannedRunner(selectedRunnerObj);
     setSearchQuery(runner.bibNumber);
-    if (isCollected) {
+    if (terminalMode === 'gate') {
+      const localMarker = getLocalGateAdmitted(targetBibUpper);
+      const cachedAdmitted = !localMarker && getCachedGateAdmitted(targetBibUpper);
+      if (selectedRunnerObj.gate_entered || localMarker || cachedAdmitted) {
+        if (soundEnabled) playSound('duplicate');
+        setScanStatus('GATE_ALREADY_ENTERED');
+        setStatusMessage(`⚠️ पूर्व में प्रवेशित! Bib ${runner.bibNumber} पहले ही प्रवेश ले चुका है।`);
+      } else {
+        setScanStatus('GATE_PENDING');
+        setStatusMessage(`गेट प्रवेश सत्यापन जारी (${runner.fullName})...`);
+        void handleApproveGateEntry(selectedRunnerObj, reqId);
+      }
+    } else if (isCollected) {
       if (soundEnabled) playSound('duplicate');
       setScanStatus('ALREADY_COLLECTED');
       setStatusMessage(`⚠️ पूर्व में वितरित! यह किट ${collectedBy || 'काउंटर'} द्वारा ${collectedAt ? `(${collectedAt}) ` : ''}सुपुर्द की जा चुकी है।`);
@@ -1554,49 +1696,73 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
   const handleApproveGateEntry = async (runner, expectedReqId = null) => {
     const target = runner || scannedRunner;
     if (!target) return;
-    const isCurrentCard = () => expectedReqId === null || expectedReqId === verifyReqIdRef.current;
-    const localMarker = getLocalGateAdmitted(target.bibNumber);
-    if (localMarker) {
-      if (isCurrentCard()) {
-        if (soundEnabled) playSound('duplicate');
-        setScanStatus('GATE_ALREADY_ENTERED');
-        setStatusMessage(`⚠️ पूर्व में प्रवेशित (ऑफलाइन लॉग)! Bib ${target.bibNumber} पहले ही ${localMarker.time} पर प्रवेश ले चुका है।`);
-      }
+    const bibKey = String(target.bibNumber || '').trim().toUpperCase();
+    if (!bibKey) return;
+    const existingInFlight = inFlightGateBibsRef.current.get(bibKey);
+    if (existingInFlight) {
+      existingInFlight.latestReqId = expectedReqId;
+      await existingInFlight.promise;
       return;
     }
-    const token = sessionStorage.getItem('rajpol_admin_token');
-
+    const flightEntry = { latestReqId: expectedReqId, promise: null };
+    const isCurrentCard = () => flightEntry.latestReqId === null || flightEntry.latestReqId === verifyReqIdRef.current;
+    const runApproval = async () => {
     try {
-      const res = await fetch('/api/expo/gate-entry', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        },
-        body: JSON.stringify({
-          runnerId: target.id,
-          bibNumber: target.bibNumber,
-          gateName: currentUser?.counterName || 'अल्बर्ट हॉल मुख्य प्रवेश गेट',
-          marshalName: currentUser?.fullName || 'गेट मार्शल'
-        })
-      });
-      const data = await res.json();
-      if (data.status === 'ALREADY_ENTERED') {
+      const localMarker = getLocalGateAdmitted(bibKey);
+      const cachedAdmitted = !localMarker && getCachedGateAdmitted(bibKey);
+      if (localMarker || cachedAdmitted) {
         if (isCurrentCard()) {
           if (soundEnabled) playSound('duplicate');
           setScanStatus('GATE_ALREADY_ENTERED');
-          setStatusMessage(data.message || `⚠️ पूर्व में प्रवेशित! Bib ${target.bibNumber} पहले ही प्रवेश ले चुका है।`);
+          setStatusMessage(localMarker
+            ? `⚠️ पूर्व में प्रवेशित (ऑफलाइन लॉग)! Bib ${target.bibNumber} पहले ही ${localMarker.time} पर प्रवेश ले चुका है।`
+            : `⚠️ पूर्व में प्रवेशित (ऑफलाइन कैश)! Bib ${target.bibNumber} पहले ही प्रवेश ले चुका है।`);
         }
         return;
       }
-      if (data.success) {
+      const token = sessionStorage.getItem('rajpol_admin_token');
+
+      try {
+        const res = await fetch('/api/expo/gate-entry', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${token}`
+          },
+          body: JSON.stringify({
+            runnerId: target.id,
+            bibNumber: target.bibNumber,
+            gateName: currentUser?.counterName || 'अल्बर्ट हॉल मुख्य प्रवेश गेट',
+            marshalName: currentUser?.fullName || 'गेट मार्शल'
+          })
+        });
+        if (res.status >= 500 || res.status === 429) {
+          throw new Error(`Retryable gate HTTP ${res.status}`);
+        }
+        const data = await res.json().catch(() => ({}));
+        if (data.status === 'ALREADY_ENTERED') {
+          markGateCacheAdmitted(target.bibNumber, target.categoryId);
+          if (isCurrentCard()) {
+            if (soundEnabled) playSound('duplicate');
+            setScanStatus('GATE_ALREADY_ENTERED');
+            setStatusMessage(data.message || `⚠️ पूर्व में प्रवेशित! Bib ${target.bibNumber} पहले ही प्रवेश ले चुका है।`);
+          }
+          return;
+        }
+        if (!res.ok || !data.success) {
+          if (isCurrentCard()) {
+            if (soundEnabled) playSound('error');
+            setScanStatus('INVALID');
+            setStatusMessage(data.message || data.error || `❌ गेट प्रवेश अस्वीकृत (HTTP ${res.status})`);
+          }
+          return;
+        }
         markGateCacheAdmitted(target.bibNumber, target.categoryId);
         if (isCurrentCard()) {
           if (soundEnabled) playSound('success');
           setScanStatus('GATE_APPROVED');
           setStatusMessage(`✓ गेट प्रवेश स्वीकृत: ${target.fullName} (Bib: ${target.bibNumber})`);
         }
-        // Prepend to logged-in volunteer's live scan history list
         const newGateRecord = {
           id: `gate_${Date.now()}_${target.bibNumber}`,
           type: "GATE_ENTRY",
@@ -1611,50 +1777,95 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
           operatorInfo: currentUser?.counterName || "गेट स्टेशन",
           statusLabel: "गेट प्रवेश अधिकृत"
         };
-        setVolunteerScans(prev => [newGateRecord, ...prev]);
+        setVolunteerScans(prev => [newGateRecord, ...prev.filter(x => !(x.type === "GATE_ENTRY" && String(x.bibNumber || '').toUpperCase() === bibKey))]);
         setCounterStats(prev => ({
           ...prev,
           totalGateEntries: prev.totalGateEntries + 1
         }));
         fetchStats();
-      }
-    } catch (e) {
-      let persistedGateOffline = false;
-      const queuedAt = new Date().toISOString();
-      try {
-        const offlineGateQ = JSON.parse(localStorage.getItem('rpm_offline_gate_queue') || '[]');
-        offlineGateQ.push({
-          queueId: createQueueId(),
-          runnerId: target.id,
-          bibNumber: target.bibNumber,
-          gateName: currentUser?.counterName || 'अल्बर्ट हॉल मुख्य प्रवेश गेट',
-          marshalName: currentUser?.fullName || 'गेट मार्शल',
-          queuedAt
-        });
-        localStorage.setItem('rpm_offline_gate_queue', JSON.stringify(offlineGateQ));
-        setOfflineGateCount(offlineGateQ.length);
-        persistedGateOffline = true;
-      } catch (storageErr) {
-        console.error('Offline gate queue persistence failed:', storageErr);
-      }
-      if (!persistedGateOffline) {
-        if (isCurrentCard()) {
-          if (soundEnabled) playSound('error');
-          setScanStatus('INVALID');
-          setStatusMessage('❌ ऑफलाइन गेट प्रवेश सहेजने में विफल! ब्राउज़र स्टोरेज पूर्ण/अवरुद्ध है, कृपया पुनः प्रयास करें।');
+      } catch (e) {
+        let persistedGateOffline = false;
+        const queuedAt = new Date().toISOString();
+        const queueId = createQueueId();
+        try {
+          const offlineGateQ = JSON.parse(localStorage.getItem('rpm_offline_gate_queue') || '[]');
+          offlineGateQ.push({
+            queueId,
+            runnerId: target.id,
+            bibNumber: target.bibNumber,
+            gateName: currentUser?.counterName || 'अल्बर्ट हॉल मुख्य प्रवेश गेट',
+            marshalName: currentUser?.fullName || 'गेट मार्शल',
+            queuedAt
+          });
+          localStorage.setItem('rpm_offline_gate_queue', JSON.stringify(offlineGateQ));
+          setOfflineGateCount(offlineGateQ.length);
+          persistedGateOffline = true;
+        } catch (storageErr) {
+          console.error('Offline gate queue persistence failed:', storageErr);
         }
-        return;
+        if (!persistedGateOffline) {
+          if (isCurrentCard()) {
+            if (soundEnabled) playSound('error');
+            setScanStatus('INVALID');
+            setStatusMessage('❌ ऑफलाइन गेट प्रवेश सहेजने में विफल! ब्राउज़र स्टोरेज पूर्ण/अवरुद्ध है, कृपया पुनः प्रयास करें।');
+          }
+          return;
+        }
+        try {
+          recordLocalGateAdmitted(target.bibNumber, new Date(queuedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true }));
+        } catch {}
+        if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+          scheduleOfflineRetry(true);
+        }
+        const pendingGateRecord = {
+          id: `gate_offline_${queueId}`,
+          type: "GATE_ENTRY",
+          bibNumber: target.bibNumber,
+          fullName: target.fullName,
+          gender: target.gender || "-",
+          categoryName: target.categoryName || "प्रवेश द्वार",
+          districtName: target.districtName || "जयपुर",
+          tshirtSize: "N/A",
+          rfidTagId: "-",
+          timestamp: queuedAt,
+          operatorInfo: currentUser?.counterName || "गेट स्टेशन",
+          statusLabel: "ऑफलाइन सहेजा गया (Sync Pending)"
+        };
+        setVolunteerScans(prev => [pendingGateRecord, ...prev.filter(x => !(x.type === "GATE_ENTRY" && String(x.bibNumber || '').toUpperCase() === bibKey))]);
+        if (isCurrentCard()) {
+          if (soundEnabled) playSound('success');
+          setScanStatus('GATE_APPROVED');
+          setStatusMessage(`✓ गेट प्रवेश (ऑफलाइन सहेजा गया): ${target.fullName} (Bib: ${target.bibNumber})`);
+        }
+        setCounterStats(prev => ({ ...prev, totalGateEntries: (prev.totalGateEntries || 0) + 1 }));
       }
-      try {
-        recordLocalGateAdmitted(target.bibNumber, new Date(queuedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true }));
-      } catch {}
-      if (isCurrentCard()) {
-        if (soundEnabled) playSound('success');
-        setScanStatus('GATE_APPROVED');
-        setStatusMessage(`✓ गेट प्रवेश (ऑफलाइन सहेजा गया): ${target.fullName} (Bib: ${target.bibNumber})`);
+    } finally {
+      if (inFlightGateBibsRef.current.get(bibKey) === flightEntry) {
+        inFlightGateBibsRef.current.delete(bibKey);
       }
-      setCounterStats(prev => ({ ...prev, totalGateEntries: (prev.totalGateEntries || 0) + 1 }));
     }
+    };
+    inFlightGateBibsRef.current.set(bibKey, flightEntry);
+    flightEntry.promise = runApproval();
+    await flightEntry.promise;
+  };
+
+  const scheduleOfflineRetry = (resetAttempts = false) => {
+    if (!isMountedRef.current) return;
+    if (resetAttempts) {
+      offlineRetryAttemptRef.current = 0;
+    }
+    if (offlineRetryAttemptRef.current >= 5) return;
+    if (offlineRetryTimerRef.current) return;
+    const delayMs = Math.min(60000, 3000 * (2 ** offlineRetryAttemptRef.current));
+    offlineRetryAttemptRef.current += 1;
+    offlineRetryTimerRef.current = setTimeout(() => {
+      offlineRetryTimerRef.current = null;
+      if (!isMountedRef.current) return;
+      if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+        void syncOfflineQueues();
+      }
+    }, delayMs);
   };
 
   // Preload Gate Marshal cache & auto-sync offline queues when online
@@ -1682,7 +1893,10 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
               body: JSON.stringify(item)
             });
             if (res.ok) {
-              ackedIds.add(itemId);
+              const okData = await res.json().catch(() => ({}));
+              if (okData.success === true || okData.alreadyCollected === true) {
+                ackedIds.add(itemId);
+              }
             } else if (res.status === 409) {
               const errData = await res.json().catch(() => ({}));
               if (errData.alreadyCollected === true) {
@@ -1696,10 +1910,14 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
               }
             } else if (res.status === 403) {
               const errData = await res.json().catch(() => ({}));
+              const errMsg = String(errData.error || '');
+              const isTokenIssue = /टोकन|OTP|token|expired/i.test(errMsg);
               itemMetaUpdates.set(itemId, {
                 needsCorrection: true,
-                conflictType: 'TOKEN_EXPIRED',
-                lastError: errData.error || 'OTP सत्यापन टोकन की समय-सीमा समाप्त हो गई (403)। कृपया पुनः OTP सत्यापित करें।'
+                conflictType: isTokenIssue ? 'TOKEN_EXPIRED' : 'PERMISSION_DENIED',
+                lastError: errMsg || (isTokenIssue
+                  ? 'OTP सत्यापन टोकन की समय-सीमा समाप्त हो गई (403)। कृपया पुनः OTP सत्यापित करें।'
+                  : 'अधिकार अस्वीकृत (403 Forbidden)।')
               });
             }
           } catch {}
@@ -1720,30 +1938,77 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
       const rawGQueue = JSON.parse(localStorage.getItem('rpm_offline_gate_queue') || '[]');
       if (rawGQueue.length > 0) {
         const ackedGateIds = new Set();
-        const ackedGateBibs = [];
+        const ackedGateBibSet = new Set();
+        const gateMetaUpdates = new Map();
         for (const item of rawGQueue) {
           const itemId = getItemId(item);
+          if (item?.needsCorrection) continue;
           try {
             const res = await fetch('/api/expo/gate-entry', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
               body: JSON.stringify(item)
             });
-            if (res.ok || res.status === 409) {
+            if (res.status >= 500 || res.status === 429) {
+              continue;
+            }
+            const data = await res.json().catch(() => ({}));
+            if (data.success === true || data.status === 'ALREADY_ENTERED') {
               ackedGateIds.add(itemId);
-              if (item?.bibNumber) ackedGateBibs.push(item.bibNumber);
+              const bUpper = String(item?.bibNumber || '').trim().toUpperCase();
+              if (bUpper) ackedGateBibSet.add(bUpper);
+            } else if (!res.ok || data.success === false) {
+              gateMetaUpdates.set(itemId, {
+                needsCorrection: true,
+                lastError: data.message || data.error || `गेट प्रवेश अस्वीकृत (HTTP ${res.status})`
+              });
             }
           } catch {}
         }
-        const latestGQueue = JSON.parse(localStorage.getItem('rpm_offline_gate_queue') || '[]');
-        const nextGQueue = latestGQueue.filter(it => !ackedGateIds.has(getItemId(it)));
-        localStorage.setItem('rpm_offline_gate_queue', JSON.stringify(nextGQueue));
-        setOfflineGateCount(nextGQueue.length);
-        if (ackedGateBibs.length > 0) {
-          for (const ackBib of ackedGateBibs) {
-            markGateCacheAdmitted(ackBib);
+        let cachePersisted = ackedGateBibSet.size === 0;
+        if (ackedGateBibSet.size > 0) {
+          if (gateAdmissionsDuringLoadRef.current) {
+            for (const ackBib of ackedGateBibSet) {
+              gateAdmissionsDuringLoadRef.current.add(ackBib);
+            }
           }
-          clearLocalGateAdmitted(ackedGateBibs);
+          try {
+            const cachedGate = JSON.parse(localStorage.getItem('rpm_gate_cache') || '[]');
+            const seenBibs = new Set();
+            const nextCache = cachedGate.map(entry => {
+              const eBib = String(entry?.bib || '').trim().toUpperCase();
+              if (eBib) seenBibs.add(eBib);
+              if (eBib && ackedGateBibSet.has(eBib) && !entry.gate) {
+                return { ...entry, gate: true };
+              }
+              return entry;
+            });
+            for (const ackBib of ackedGateBibSet) {
+              if (!seenBibs.has(ackBib)) {
+                nextCache.push({ bib: ackBib, qr: '', cat: '', gate: true });
+              }
+            }
+            localStorage.setItem('rpm_gate_cache', JSON.stringify(nextCache));
+            setGateCacheCount(nextCache.length);
+            cachePersisted = true;
+          } catch {
+            cachePersisted = false;
+          }
+        }
+        if (cachePersisted && (ackedGateIds.size > 0 || gateMetaUpdates.size > 0)) {
+          const latestGQueue = JSON.parse(localStorage.getItem('rpm_offline_gate_queue') || '[]');
+          const nextGQueue = latestGQueue
+            .filter(it => !ackedGateIds.has(getItemId(it)))
+            .map(it => {
+              const meta = gateMetaUpdates.get(getItemId(it));
+              return meta ? { ...it, ...meta } : it;
+            });
+          localStorage.setItem('rpm_offline_gate_queue', JSON.stringify(nextGQueue));
+          setOfflineGateCount(nextGQueue.length);
+          if (ackedGateBibSet.size > 0) {
+            clearLocalGateAdmitted(Array.from(ackedGateBibSet));
+            fetchVolunteerHistory();
+          }
         }
       }
     } catch {} finally {
@@ -1751,20 +2016,34 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
       if (resyncRequestedRef.current) {
         resyncRequestedRef.current = false;
         void syncOfflineQueues();
+      } else {
+        try {
+          const remH = JSON.parse(localStorage.getItem('rpm_offline_handover_queue') || '[]').some(it => it && !it.needsCorrection);
+          const remG = JSON.parse(localStorage.getItem('rpm_offline_gate_queue') || '[]').some(it => it && !it.needsCorrection);
+          if ((remH || remG) && isMountedRef.current && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+            scheduleOfflineRetry(false);
+          } else if (!remH && !remG) {
+            offlineRetryAttemptRef.current = 0;
+          }
+        } catch {}
       }
     }
   };
 
   useEffect(() => {
+    let cancelled = false;
+    const loadAdmissions = new Set();
     const loadGateCache = async () => {
       if (terminalMode !== 'gate') return;
       const token = sessionStorage.getItem('rajpol_admin_token');
       if (!token) return;
+      gateAdmissionsDuringLoadRef.current = loadAdmissions;
       try {
         const allEntries = [];
         let afterId = '';
         let hasMore = true;
         while (hasMore) {
+          if (cancelled || gateAdmissionsDuringLoadRef.current !== loadAdmissions) return;
           const res = await fetch(`/api/expo/gate-cache?limit=10000&afterId=${encodeURIComponent(afterId)}`, {
             headers: { 'Authorization': `Bearer ${token}` }
           });
@@ -1780,20 +2059,68 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
           afterId = String(data.nextAfterId || '');
           if (data.entries.length === 0) break;
         }
-        localStorage.setItem('rpm_gate_cache', JSON.stringify(allEntries));
+        if (cancelled || gateAdmissionsDuringLoadRef.current !== loadAdmissions) return;
+        // Merge only pending/in-flight local admissions recorded during download or unsynced locally
+        const admittedBibs = new Set(loadAdmissions);
+        try {
+          const localAdmitted = JSON.parse(localStorage.getItem('rpm_local_gate_admitted') || '{}');
+          for (const b of Object.keys(localAdmitted)) {
+            if (b) admittedBibs.add(String(b).trim().toUpperCase());
+          }
+          const gQueue = JSON.parse(localStorage.getItem('rpm_offline_gate_queue') || '[]');
+          for (const q of gQueue) {
+            if (q && !q.needsCorrection && q.bibNumber) {
+              admittedBibs.add(String(q.bibNumber).trim().toUpperCase());
+            }
+          }
+        } catch {}
+        const seenInSnapshot = new Set();
+        const mergedEntries = allEntries.map(entry => {
+          const b = String(entry?.bib || '').trim().toUpperCase();
+          if (b) seenInSnapshot.add(b);
+          if (b && admittedBibs.has(b) && !entry.gate) {
+            return { ...entry, gate: true };
+          }
+          return entry;
+        });
+        for (const b of admittedBibs) {
+          if (!seenInSnapshot.has(b)) {
+            mergedEntries.push({ bib: b, qr: '', cat: '', gate: true });
+          }
+        }
+        if (cancelled || gateAdmissionsDuringLoadRef.current !== loadAdmissions) return;
+        localStorage.setItem('rpm_gate_cache', JSON.stringify(mergedEntries));
         localStorage.setItem('rpm_gate_cache_complete', 'true');
-        setGateCacheCount(allEntries.length);
+        setGateCacheCount(mergedEntries.length);
         setGateCacheComplete(true);
       } catch {
+        if (cancelled || gateAdmissionsDuringLoadRef.current !== loadAdmissions) return;
         localStorage.setItem('rpm_gate_cache_complete', 'false');
         setGateCacheComplete(false);
+      } finally {
+        if (gateAdmissionsDuringLoadRef.current === loadAdmissions) {
+          gateAdmissionsDuringLoadRef.current = null;
+        }
       }
     };
     loadGateCache();
     syncOfflineQueues();
-    const onOnline = () => { void syncOfflineQueues(); };
+    const onOnline = () => {
+      offlineRetryAttemptRef.current = 0;
+      void syncOfflineQueues();
+    };
     window.addEventListener('online', onOnline);
-    return () => window.removeEventListener('online', onOnline);
+    return () => {
+      cancelled = true;
+      if (gateAdmissionsDuringLoadRef.current === loadAdmissions) {
+        gateAdmissionsDuringLoadRef.current = null;
+      }
+      window.removeEventListener('online', onOnline);
+      if (offlineRetryTimerRef.current) {
+        clearTimeout(offlineRetryTimerRef.current);
+        offlineRetryTimerRef.current = null;
+      }
+    };
   }, [terminalMode]);
 
   // Reset to Ready State
@@ -3164,7 +3491,13 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
             <div style={{
               background: '#ffffff',
               borderRadius: '10px',
-              border: `3px solid ${scanStatus === 'GATE_APPROVED' ? '#16a34a' : '#f59e0b'}`,
+              border: `3px solid ${
+                scanStatus === 'GATE_APPROVED' ? '#16a34a'
+                : scanStatus === 'INVALID' ? '#dc2626'
+                : scanStatus === 'GATE_ALREADY_ENTERED' ? '#f59e0b'
+                : scanStatus === 'GATE_UNKNOWN' ? '#d97706'
+                : '#64748b'
+              }`,
               padding: '32px 24px',
               textAlign: 'center',
               boxShadow: '0 8px 30px rgba(0,0,0,0.1)'
@@ -3173,13 +3506,23 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
                 display: 'inline-flex',
                 padding: '6px 16px',
                 borderRadius: '20px',
-                background: scanStatus === 'GATE_APPROVED' ? '#16a34a' : '#d97706',
+                background:
+                  scanStatus === 'GATE_APPROVED' ? '#16a34a'
+                  : scanStatus === 'INVALID' ? '#dc2626'
+                  : scanStatus === 'GATE_ALREADY_ENTERED' ? '#d97706'
+                  : scanStatus === 'GATE_UNKNOWN' ? '#b45309'
+                  : '#475569',
                 color: '#ffffff',
                 fontSize: '0.95rem',
                 fontWeight: 900,
                 marginBottom: '14px'
               }}>
-                {scanStatus === 'GATE_APPROVED' ? '✓ GATE ENTRY GRANTED' : '⚠️ PREVIOUSLY ENTERED'}
+                {scanStatus === 'GATE_APPROVED' ? '✓ GATE ENTRY GRANTED'
+                  : scanStatus === 'GATE_ALREADY_ENTERED' ? '⚠️ PREVIOUSLY ENTERED'
+                  : scanStatus === 'INVALID' ? '⛔ GATE ENTRY DENIED'
+                  : scanStatus === 'GATE_UNKNOWN' ? '⚠️ OFFLINE STATUS UNKNOWN'
+                  : (scanStatus === 'GATE_PENDING' || isSearching) ? '⏳ VERIFYING GATE ENTRY...'
+                  : '⏸️ GATE CHECK READY'}
               </div>
 
               <h1 style={{ fontSize: '2.4rem', fontWeight: 900, color: '#0a1c3d', margin: '0 0 6px 0' }}>

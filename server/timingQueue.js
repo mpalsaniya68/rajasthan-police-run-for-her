@@ -439,10 +439,10 @@ function parseScanInstantMs(scanTimeStr, referenceMs) {
 
 async function resolveCategoryForBib(bibNumber) {
   const upperBib = String(bibNumber || "").trim().toUpperCase();
-  if (!upperBib) return "";
-  if (bibToCategoryMap.has(upperBib)) return bibToCategoryMap.get(upperBib);
+  if (!upperBib) return { ok: true, category: "" };
+  if (bibToCategoryMap.has(upperBib)) return { ok: true, category: bibToCategoryMap.get(upperBib) };
   const m = upperBib.match(/-(21K|10K|0?5K|0?2K)-/i);
-  if (m) return m[1].toLowerCase().replace(/^0/, "");
+  if (m) return { ok: true, category: m[1].toLowerCase().replace(/^0/, "") };
   try {
     const res = await db.execute({
       sql: "SELECT category_id FROM t_participants WHERE UPPER(bib_number) = ? LIMIT 1",
@@ -451,10 +451,12 @@ async function resolveCategoryForBib(bibNumber) {
     const cat = String(res.rows?.[0]?.category_id || "").trim().toLowerCase();
     if (cat) {
       bibToCategoryMap.set(upperBib, cat);
-      return cat;
     }
-  } catch {}
-  return "";
+    return { ok: true, category: cat };
+  } catch (err) {
+    console.warn("[TimingQueue] Category lookup error:", err?.message);
+    return { ok: false, category: "" };
+  }
 }
 
 export function getRaceFlagOffState() {
@@ -519,16 +521,6 @@ export async function enqueueTimingScan({
     }
     return { status: "deduplicated", bibNumber: resolvedBib };
   }
-  let recordedTentativeScanId = false;
-  if (cleanScanId) {
-    recentClientScanIds.set(cleanScanId, nowMs);
-    recordedTentativeScanId = true;
-    if (recentClientScanIds.size > 50000) {
-      const oldestKey = recentClientScanIds.keys().next().value;
-      if (oldestKey !== undefined) recentClientScanIds.delete(oldestKey);
-    }
-  }
-
   const hasValidElapsed =
     elapsedSeconds !== undefined &&
     elapsedSeconds !== null &&
@@ -540,19 +532,44 @@ export async function enqueueTimingScan({
 
   if (!hasValidElapsed) {
     const clockLoaded = await ensureFlagOffLoaded();
-    if (!clockLoaded && raceFlagOffMap.size === 0) {
-      if (recordedTentativeScanId) {
-        recentClientScanIds.delete(cleanScanId);
-      }
+    const catRes = await resolveCategoryForBib(resolvedBib);
+    if (!catRes.ok) {
       return { status: "retryable_error", bibNumber: resolvedBib };
     }
-    const catKey = await resolveCategoryForBib(resolvedBib);
-    const flagEntry = (catKey && raceFlagOffMap.get(catKey)) || raceFlagOffMap.get("all");
+    const flagEntry = (catRes.category && raceFlagOffMap.get(catRes.category)) || raceFlagOffMap.get("all");
+    if (!clockLoaded && !flagEntry) {
+      return { status: "retryable_error", bibNumber: resolvedBib };
+    }
     if (flagEntry && flagEntry.gunStartAtMs > 0) {
       const scanInstantMs = parseScanInstantMs(cleanScanTime, flagEntry.gunStartAtMs);
       if (scanInstantMs !== null && scanInstantMs >= flagEntry.gunStartAtMs) {
         parsedElapsed = Math.floor((scanInstantMs - flagEntry.gunStartAtMs) / 1000);
       }
+    }
+  }
+
+  const commitNowMs = Date.now();
+  if (cleanScanId) {
+    const prevTsAfterPrep = recentClientScanIds.get(cleanScanId);
+    if (prevTsAfterPrep && commitNowMs - prevTsAfterPrep < 3600_000) {
+      return { status: "deduplicated", bibNumber: resolvedBib };
+    }
+  }
+  const recentEntryAfterPrep = recentScanMap.get(dedupKey);
+  if (recentEntryAfterPrep && commitNowMs - recentEntryAfterPrep.ts < DEDUP_WINDOW_MS) {
+    if (cleanScanId) {
+      recentClientScanIds.set(cleanScanId, commitNowMs);
+      if (recentEntryAfterPrep.record && recentEntryAfterPrep.record.dedupScanIds) {
+        recentEntryAfterPrep.record.dedupScanIds.set(cleanScanId, commitNowMs);
+      }
+    }
+    return { status: "deduplicated", bibNumber: resolvedBib };
+  }
+  if (cleanScanId) {
+    recentClientScanIds.set(cleanScanId, commitNowMs);
+    if (recentClientScanIds.size > 50000) {
+      const oldestKey = recentClientScanIds.keys().next().value;
+      if (oldestKey !== undefined) recentClientScanIds.delete(oldestKey);
     }
   }
 
@@ -571,7 +588,7 @@ export async function enqueueTimingScan({
 
   const dedupScanIds = new Map();
   if (cleanScanId) {
-    dedupScanIds.set(cleanScanId, nowMs);
+    dedupScanIds.set(cleanScanId, commitNowMs);
   }
 
   const record = {

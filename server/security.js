@@ -444,7 +444,9 @@ export function createAdminToken(user) {
     username: user.username,
     fullName: user.fullName || user.username,
     role: user.role, // "PHQ" or "DISTRICT" or "EXPO_VOLUNTEER"
-    districtId: user.districtId || "ALL",
+    districtId: (user.districtId !== undefined && user.districtId !== null)
+      ? user.districtId
+      : ((user.role === "PHQ" || user.role === "SUPER_ADMIN") ? "ALL" : ""),
     counterId: user.counterId || "",
     counterName: user.counterName || "",
     exp: Date.now() + 24 * 60 * 60 * 1000 // 24 hours

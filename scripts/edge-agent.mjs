@@ -236,6 +236,7 @@ async function flushPending() {
   if (!spoolLoaded || storagePaused || uploading || pendingQueue.length === 0 || Date.now() < nextUploadAt) return;
   uploading = true;
   const batch = pendingQueue.slice(0, UPLOAD_BATCH_SIZE);
+  let batchRemovedFromQueue = false;
   try {
     const res = await fetch(`${SERVER_URL}/api/tracking/batch`, {
       method: "POST",
@@ -258,6 +259,7 @@ async function flushPending() {
     }
 
     const failedSet = new Set(Array.isArray(data.failedIndices) ? data.failedIndices : []);
+    const retryableSet = new Set(Array.isArray(data.retryableIndices) ? data.retryableIndices : []);
     if (failedSet.size > 0) {
       const rejectedScans = batch.filter((_, idx) => failedSet.has(idx));
       if (!appendToFailedSpool(rejectedScans, "Rejected by /api/tracking/batch")) {
@@ -266,14 +268,40 @@ async function flushPending() {
       stats.rejected += rejectedScans.length;
     }
 
-    const ackedCount = batch.length - failedSet.size;
+    const retainedRetryable = retryableSet.size > 0 ? batch.filter((_, idx) => retryableSet.has(idx)) : [];
+    const ackedCount = batch.length - failedSet.size - retainedRetryable.length;
+    const nextQueue = pendingQueue.slice(batch.length);
+    if (retainedRetryable.length > 0) {
+      nextQueue.push(...retainedRetryable);
+    }
+    writeSpoolList(nextQueue);
     pendingQueue.splice(0, batch.length);
-    rewriteSpool();
+    if (retainedRetryable.length > 0) {
+      pendingQueue.push(...retainedRetryable);
+    }
+    batchRemovedFromQueue = true;
     stats.uploaded += ackedCount;
-    backoffMs = UPLOAD_INTERVAL_MS;
-    nextUploadAt = 0;
+    if (retainedRetryable.length > 0 && pendingQueue.length === retainedRetryable.length) {
+      backoffMs = Math.min(30000, backoffMs * 2);
+      nextUploadAt = Date.now() + backoffMs;
+    } else {
+      backoffMs = UPLOAD_INTERVAL_MS;
+      nextUploadAt = 0;
+    }
   } catch (err) {
     stats.failedBatches += 1;
+    if (!batchRemovedFromQueue && pendingQueue.length > batch.length) {
+      const rotatedQueue = pendingQueue.slice(batch.length);
+      rotatedQueue.push(...batch);
+      try {
+        writeSpoolList(rotatedQueue);
+        pendingQueue.splice(0, batch.length);
+        pendingQueue.push(...batch);
+        batchRemovedFromQueue = true;
+      } catch (spoolErr) {
+        console.warn(`[EdgeAgent] Spool rotation failed (${spoolErr.message}), keeping batch order`);
+      }
+    }
     backoffMs = Math.min(30000, backoffMs * 2);
     nextUploadAt = Date.now() + backoffMs;
     console.warn(`[EdgeAgent] Upload failed (${err.message}), retained ${pendingQueue.length} scans locally. Retry in ${backoffMs}ms`);

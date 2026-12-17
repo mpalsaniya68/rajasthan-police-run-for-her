@@ -1915,6 +1915,7 @@ export async function handleApiRequest(req, res) {
       let deduplicated = 0;
       let rejected = 0;
       const failedIndices = [];
+      const retryableIndices = [];
 
       for (let i = 0; i < scans.length; i++) {
         const s = scans[i];
@@ -1939,7 +1940,9 @@ export async function handleApiRequest(req, res) {
           });
           if (resScan.status === "queued") queued++;
           else if (resScan.status === "deduplicated") deduplicated++;
-          else {
+          else if (resScan.status === "retryable_error") {
+            retryableIndices.push(i);
+          } else {
             rejected++;
             failedIndices.push(i);
           }
@@ -1948,6 +1951,10 @@ export async function handleApiRequest(req, res) {
           rejected++;
           failedIndices.push(i);
         }
+      }
+
+      if (queued === 0 && deduplicated === 0 && retryableIndices.length > 0 && failedIndices.length === 0) {
+        return error("आधिकारिक रेस क्लॉक लोड करने में अस्थायी त्रुटि हुई। कृपया पुनः प्रयास करें।", 503);
       }
 
       const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
@@ -1964,7 +1971,8 @@ export async function handleApiRequest(req, res) {
         queued,
         deduplicated,
         rejected,
-        ...(failedIndices.length > 0 ? { failedIndices } : {})
+        ...(failedIndices.length > 0 ? { failedIndices } : {}),
+        ...(retryableIndices.length > 0 ? { retryableIndices } : {})
       });
     }
 
@@ -2352,8 +2360,8 @@ export async function handleApiRequest(req, res) {
           id: u.id,
           username: u.username,
           role: isPhq ? "PHQ" : "DISTRICT",
-          districtId: isPhq ? "ALL" : (u.district_id || "jaipur_comm"),
-          districtName: isPhq ? "समस्त राजस्थान (PHQ)" : (u.district_name || "राजस्थान पुलिस"),
+          districtId: isPhq ? "ALL" : (u.district_id || ""),
+          districtName: isPhq ? "समस्त राजस्थान (PHQ)" : (u.district_name || ""),
           fullName: u.full_name,
           mobile: u.mobile || process.env.ADMIN_BOOTSTRAP_MOBILE || "7023233248"
         };
@@ -3748,6 +3756,9 @@ export async function handleApiRequest(req, res) {
       // RBAC Enforcement: District SP can strictly ONLY query their assigned district
       if (adminUser.role === "DISTRICT") {
         district = sanitizeDistrictParam(adminUser.districtId || adminUser.districtName);
+        if (!district || district === "all") {
+          return error("अनधिकृत पहुंच (403 Forbidden)। जिला असाइनमेंट अनुपस्थित है।", 403);
+        }
       }
       const limitCheck = parseBoundedIntParam(parsedUrl.searchParams.get("limit"), { defaultValue: 50, min: 1, max: 500, name: "limit" });
       if (!limitCheck.valid) return error(limitCheck.error, 400);
@@ -3810,6 +3821,9 @@ export async function handleApiRequest(req, res) {
       // RBAC Enforcement: District SP can strictly ONLY export their assigned district
       if (adminUser.role === "DISTRICT") {
         district = sanitizeDistrictParam(adminUser.districtId || adminUser.districtName);
+        if (!district || district === "all") {
+          return error("अनधिकृत पहुंच (403 Forbidden)। जिला असाइनमेंट अनुपस्थित है।", 403);
+        }
       }
       const { whereClause, args } = buildParticipantFilterWhere({
         q: (parsedUrl.searchParams.get("q") || "").trim().slice(0, 100),
@@ -3950,6 +3964,9 @@ export async function handleApiRequest(req, res) {
       let district = sanitizeDistrictParam(parsedUrl.searchParams.get("district"));
       if (adminUser.role === "DISTRICT") {
         district = sanitizeDistrictParam(adminUser.districtId || adminUser.districtName);
+        if (!district || district === "all") {
+          return error("अनधिकृत पहुंच (403 Forbidden)। जिला असाइनमेंट अनुपस्थित है।", 403);
+        }
       }
       const category = String(parsedUrl.searchParams.get("category") || "").trim();
       const { whereClause, args } = buildParticipantFilterWhere({ category, district });
@@ -4055,6 +4072,9 @@ export async function handleApiRequest(req, res) {
       // RBAC Enforcement
       if (adminUser.role === "DISTRICT") {
         district = sanitizeDistrictParam(adminUser.districtId || adminUser.districtName);
+        if (!district || district === "all") {
+          return error("अनधिकृत पहुंच (403 Forbidden)। जिला असाइनमेंट अनुपस्थित है।", 403);
+        }
       }
       const statsCacheKey = district || "all";
       const cachedStatsEntry = adminStatsCache.get(statsCacheKey);
@@ -4445,7 +4465,7 @@ export async function handleApiRequest(req, res) {
         return `${h}:${m}:${r}`;
       };
 
-      const parseScanTimeMs = (scanTimeStr) => {
+      const parseScanTimeMs = (scanTimeStr, referenceDayIso = "2027-01-24") => {
         const raw = String(scanTimeStr || "").trim();
         if (!raw) return null;
         if (/^\d{13}$/.test(raw)) return Number(raw);
@@ -4454,6 +4474,20 @@ export async function handleApiRequest(req, res) {
           const hasTz = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(normalized);
           const parsed = Date.parse(hasTz ? normalized : `${normalized}+05:30`);
           if (Number.isFinite(parsed)) return parsed;
+        }
+        const timeMatch = raw.match(/^(\d{1,2}):(\d{2}):(\d{2})(?:\s*(AM|PM))?$/i);
+        if (timeMatch) {
+          let hh = Number(timeMatch[1]);
+          const mm = Number(timeMatch[2]);
+          const ss = Number(timeMatch[3]);
+          const ampm = timeMatch[4] ? timeMatch[4].toUpperCase() : "";
+          const validHour = ampm ? (hh >= 1 && hh <= 12) : (hh >= 0 && hh <= 23);
+          if (ampm === "PM" && hh < 12) hh += 12;
+          if (ampm === "AM" && hh === 12) hh = 0;
+          if (validHour && mm >= 0 && mm <= 59 && ss >= 0 && ss <= 59) {
+            const parsed = Date.parse(`${referenceDayIso}T${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}+05:30`);
+            if (Number.isFinite(parsed)) return parsed;
+          }
         }
         return null;
       };
@@ -4465,20 +4499,24 @@ export async function handleApiRequest(req, res) {
         const startScan = bibScans.find(s => /^start$/i.test(String(s.checkpoint_id || "").trim()));
         const finishScan = bibScans.find(s => /^finish$/i.test(String(s.checkpoint_id || "").trim()));
         let chipTime = null;
-        let finishElapsed = finishScan ? Number(finishScan.elapsed_seconds || 0) : 0;
+        let finishElapsed = 0;
+        const hasKnownFinishElapsed = Boolean(finishScan && Number.isFinite(Number(finishScan.elapsed_seconds)) && Number(finishScan.elapsed_seconds) > 0);
+        const hasKnownStartElapsed = Boolean(startScan && Number.isFinite(Number(startScan.elapsed_seconds)) && Number(startScan.elapsed_seconds) > 0);
+
         if (startScan && finishScan) {
           const startMs = parseScanTimeMs(startScan.scan_time);
           const finishMs = parseScanTimeMs(finishScan.scan_time);
           if (startMs !== null && finishMs !== null && finishMs > startMs) {
             finishElapsed = Math.floor((finishMs - startMs) / 1000);
             chipTime = formatHms(finishElapsed);
-          } else if (Number(finishScan.elapsed_seconds) > Number(startScan.elapsed_seconds)) {
+          } else if (hasKnownStartElapsed && hasKnownFinishElapsed && Number(finishScan.elapsed_seconds) > Number(startScan.elapsed_seconds)) {
             finishElapsed = Number(finishScan.elapsed_seconds) - Number(startScan.elapsed_seconds);
             chipTime = formatHms(finishElapsed);
           }
         }
-        if (!chipTime && finishScan && Number(finishScan.elapsed_seconds) > 0) {
-          chipTime = formatHms(finishScan.elapsed_seconds);
+        if (!chipTime && hasKnownFinishElapsed) {
+          finishElapsed = Number(finishScan.elapsed_seconds);
+          chipTime = formatHms(finishElapsed);
         }
         if (!chipTime) {
           chipTime = row.finish_time || null;
@@ -4531,6 +4569,9 @@ export async function handleApiRequest(req, res) {
       let district = sanitizeDistrictParam(parsedUrl.searchParams.get("district"));
       if (adminUser.role === "DISTRICT") {
         district = sanitizeDistrictParam(adminUser.districtId || adminUser.districtName);
+        if (!district || district === "all") {
+          return error("अनधिकृत पहुंच (403 Forbidden)। जिला असाइनमेंट अनुपस्थित है।", 403);
+        }
       }
 
       const whereClause = "";
@@ -4585,14 +4626,17 @@ export async function handleApiRequest(req, res) {
       // RBAC Enforcement: District SP is locked to their district
       if (adminUser.role === "DISTRICT") {
         districtId = sanitizeDistrictParam(adminUser.districtId || adminUser.districtName);
+        if (!districtId || districtId === "all") {
+          return error("अनधिकृत पहुंच (403 Forbidden)। जिला असाइनमेंट अनुपस्थित है।", 403);
+        }
       }
 
       let whereClause = "WHERE 1=1";
       const args = [];
 
       if (districtId) {
-        whereClause += " AND (district_id = ? OR district_id LIKE ? OR district_name LIKE ?)";
-        args.push(districtId, `%${districtId}%`, `%${districtId}%`);
+        whereClause += " AND (LOWER(TRIM(district_id)) = LOWER(?) OR LOWER(TRIM(district_name)) = LOWER(?))";
+        args.push(districtId, districtId);
       }
 
       if (eligibilityMode === "GATE_SCANNED_ONLY") {
