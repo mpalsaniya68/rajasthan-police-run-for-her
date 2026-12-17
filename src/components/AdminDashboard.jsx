@@ -16,6 +16,7 @@ import { PoliceEmblem, OfficialGoldSeal, RunForHerBadge } from './Emblems';
 import { VolunteerRosterManager } from './VolunteerRosterManager';
 import { BroadcastCommandCenter } from './BroadcastCommandCenter';
 import { AnalyticsTab } from './admin/AnalyticsTab';
+import { RaceClockBar } from './admin/RaceClockBar';
 
 import { RAJASTHAN_POLICE_DISTRICTS } from '../data/mockData';
 import { useLanguage } from '../context/LanguageContext';
@@ -266,17 +267,47 @@ export function AdminDashboard({
   const leaderboardInFlightRef = useRef(false);
   const leaderboardPendingRefreshRef = useRef(false);
   const clockMutationGenRef = useRef(0);
+  const clockReadReqIdRef = useRef(0);
   const [raceClocks, setRaceClocks] = useState({});
+  const [clockLoadStatus, setClockLoadStatus] = useState('loading'); // 'loading' | 'loaded' | 'error'
   const [startingClockCat, setStartingClockCat] = useState('');
   const [clockError, setClockError] = useState('');
   const [sseLiveConnected, setSseLiveConnected] = useState(false);
 
+  const fetchRaceClocks = async () => {
+    const token = sessionStorage.getItem('rajpol_admin_token');
+    if (!token) return;
+    const readReqId = ++clockReadReqIdRef.current;
+    const clockReadGen = clockMutationGenRef.current;
+    setClockLoadStatus('loading');
+    setClockError('');
+    try {
+      const r = await fetch('/api/admin/race-clock', { headers: { 'Authorization': `Bearer ${token}` } });
+      const d = await r.json().catch(() => ({}));
+      if (readReqId !== clockReadReqIdRef.current || clockReadGen !== clockMutationGenRef.current) return;
+      if (r.ok && d?.success && d.clocks) {
+        setRaceClocks(d.clocks);
+        setClockLoadStatus('loaded');
+      } else {
+        setClockLoadStatus('error');
+        setClockError(d?.error || (isHindi ? 'रेस टाइम लोड नहीं हो सका।' : 'Failed to load race clock state.'));
+      }
+    } catch {
+      if (readReqId !== clockReadReqIdRef.current || clockReadGen !== clockMutationGenRef.current) return;
+      setClockLoadStatus('error');
+      setClockError(isHindi ? 'नेटवर्क त्रुटि: रेस टाइम लोड नहीं हो सका।' : 'Network error loading race clock state.');
+    }
+  };
+
   const handleStartRaceClock = async (categoryId = 'all') => {
     const token = sessionStorage.getItem('rajpol_admin_token');
-    if (!token || startingClockCat) return;
-    if (raceClocks[categoryId]?.gunStartIso) {
+    if (!token || startingClockCat || clockLoadStatus !== 'loaded') return;
+    if ((raceClocks[categoryId] || raceClocks.all)?.gunStartIso) {
       const catLabel = categoryId === 'all' ? 'All' : categoryId.toUpperCase();
-      if (!window.confirm(`${catLabel} का Flag-Off Clock पहले से शुरू हो चुका है। क्या आप इसे अभी के समय पर रीसेट करना चाहते हैं?`)) {
+      const confirmMsg = isHindi
+        ? `${catLabel} का रेस टाइम पहले से शुरू है। क्या आप इसे अभी के समय पर रीसेट करना चाहते हैं?`
+        : `${catLabel} Race Clock has already started. Reset it to the current time?`;
+      if (!window.confirm(confirmMsg)) {
         return;
       }
     }
@@ -291,12 +322,15 @@ export function AdminDashboard({
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data && data.success && data.clocks) {
+        clockMutationGenRef.current += 1;
+        clockReadReqIdRef.current += 1;
         setRaceClocks(data.clocks);
+        setClockLoadStatus('loaded');
       } else {
-        setClockError(data?.error || (isHindi ? 'फ्लैग-ऑफ क्लॉक सहेजने में त्रुटि हुई। कृपया पुनः प्रयास करें।' : 'Failed to start race clock. Please retry.'));
+        setClockError(data?.error || (isHindi ? 'रेस टाइम सेव नहीं हो सका। कृपया फिर कोशिश करें।' : 'Failed to start race clock. Please retry.'));
       }
     } catch {
-      setClockError(isHindi ? 'नेटवर्क त्रुटि: फ्लैग-ऑफ क्लॉक अपडेट नहीं हो सका।' : 'Network error while starting race clock.');
+      setClockError(isHindi ? 'नेटवर्क त्रुटि: रेस टाइम अपडेट नहीं हो सका।' : 'Network error while starting race clock.');
     } finally {
       setStartingClockCat('');
     }
@@ -310,15 +344,7 @@ export function AdminDashboard({
     const token = sessionStorage.getItem('rajpol_admin_token');
     if (!token) return;
 
-    const clockReadGen = clockMutationGenRef.current;
-    fetch('/api/admin/race-clock', { headers: { 'Authorization': `Bearer ${token}` } })
-      .then(r => r.json())
-      .then(d => {
-        if (clockReadGen === clockMutationGenRef.current && d?.success && d.clocks) {
-          setRaceClocks(d.clocks);
-        }
-      })
-      .catch(() => {});
+    void fetchRaceClocks();
 
     let es = null;
     let refreshTimer = null;
@@ -3588,7 +3614,7 @@ export function AdminDashboard({
 
                 { id: '5k', label: '5 KM Community Run' },
 
-                { id: '3k', label: '3 KM Walk' }
+                { id: '2k', label: '2 KM Family/Senior' }
 
               ].map(cat => (
 
@@ -3694,84 +3720,18 @@ export function AdminDashboard({
 
           </div>
 
-          {/* Official Per-Category Flag-Off Clocks & Live SSE Status Bar */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', padding: '12px 14px', marginBottom: '12px', background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '8px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
-              <span style={{ fontWeight: 800, fontSize: '0.82rem', color: 'var(--police-navy-900)' }}>
-                {isHindi ? 'आधिकारिक श्रेणी-वार फ्लैग-ऑफ क्लॉक (Category Gun Start):' : 'Official Category-Wise Flag-Off Clocks (Gun Start):'}
-              </span>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                {clockError && (
-                  <span style={{ color: '#b91c1c', fontSize: '0.76rem', fontWeight: 700 }}>
-                    {clockError}
-                  </span>
-                )}
-                <span style={{ fontSize: '0.72rem', fontWeight: 700, padding: '3px 8px', borderRadius: '12px', background: sseLiveConnected ? '#dcfce7' : '#f1f5f9', color: sseLiveConnected ? '#15803d' : '#64748b', border: '1px solid #cbd5e1' }}>
-                  {sseLiveConnected ? '● LIVE SSE' : '○ SSE Offline'}
-                </span>
-              </div>
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '8px' }}>
-              {[
-                { id: '21k', label: '21 KM Half Marathon' },
-                { id: '10k', label: '10 KM Speed' },
-                { id: '5k', label: '5 KM Community' },
-                { id: '2k', label: '2 KM Family/Senior' }
-              ].map((catClock) => {
-                const entry = raceClocks[catClock.id];
-                const isStarted = Boolean(entry?.gunStartIso);
-                const isBusy = startingClockCat === catClock.id;
-                return (
-                  <div
-                    key={catClock.id}
-                    style={{
-                      background: '#ffffff',
-                      border: `1px solid ${isStarted ? '#a7f3d0' : '#e2e8f0'}`,
-                      borderRadius: '6px',
-                      padding: '8px 10px',
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      gap: '8px'
-                    }}
-                  >
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                      <span style={{ fontSize: '0.74rem', fontWeight: 800, color: '#0f172a' }}>{catClock.label}</span>
-                      {isStarted ? (
-                        <span style={{ fontFamily: 'monospace', fontSize: '0.76rem', fontWeight: 700, color: '#047857' }}>
-                          {new Date(entry.gunStartIso).toLocaleTimeString('en-IN', { hour12: false, timeZone: 'Asia/Kolkata' })} IST
-                        </span>
-                      ) : (
-                        <span style={{ fontSize: '0.72rem', fontWeight: 600, color: '#64748b' }}>
-                          {isHindi ? 'प्रारंभ प्रतीक्षित' : 'Not Started'}
-                        </span>
-                      )}
-                    </div>
-                    {(adminUser?.role === 'PHQ' || adminUser?.role === 'SUPER_ADMIN') && (
-                      <button
-                        type="button"
-                        onClick={() => handleStartRaceClock(catClock.id)}
-                        disabled={Boolean(startingClockCat)}
-                        style={{
-                          background: isStarted ? '#047857' : '#0a1c3d',
-                          color: '#ffffff',
-                          border: 'none',
-                          padding: '5px 10px',
-                          borderRadius: '5px',
-                          fontSize: '0.72rem',
-                          fontWeight: 700,
-                          cursor: startingClockCat ? 'not-allowed' : 'pointer',
-                          whiteSpace: 'nowrap'
-                        }}
-                      >
-                        {isBusy ? '...' : (isStarted ? (isHindi ? 'रीसेट' : 'Reset') : (isHindi ? 'शुरू करें' : 'Start'))}
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+          {/* Per-Category Race Clocks & Live SSE Status Bar */}
+          <RaceClockBar
+            isHindi={isHindi}
+            raceClocks={raceClocks}
+            clockLoadStatus={clockLoadStatus}
+            clockError={clockError}
+            startingClockCat={startingClockCat}
+            sseLiveConnected={sseLiveConnected}
+            canManageClock={adminUser?.role === 'PHQ' || adminUser?.role === 'SUPER_ADMIN'}
+            onRetryLoad={() => void fetchRaceClocks()}
+            onStartClock={handleStartRaceClock}
+          />
 
           {/* Standings Table */}
           <div className="admin-scroll-hint">

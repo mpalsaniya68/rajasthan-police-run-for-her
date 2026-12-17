@@ -92,7 +92,7 @@ export function LanguageProvider({ children }) {
         const saved = localStorage.getItem('rpm_lang');
         if (saved === 'en' || saved === 'hi') return saved;
       }
-    } catch (e) {}
+    } catch {}
     return 'hi';
   });
 
@@ -102,7 +102,7 @@ export function LanguageProvider({ children }) {
       if (typeof document !== 'undefined') {
         document.documentElement.lang = language;
       }
-    } catch (e) {}
+    } catch {}
   }, [language]);
 
   const toggleLanguage = () => {

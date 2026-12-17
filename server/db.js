@@ -862,29 +862,37 @@ export async function initDatabase(force = false) {
       }
     }
 
-    // Ensure idx_t_participants_rfid exists even when schema probe passes
-    try {
-      const idxCheck = await db.execute({
-        sql: `SELECT COUNT(*) AS cnt
-              FROM information_schema.statistics
-              WHERE table_schema = DATABASE()
-                AND table_name = 't_participants'
-                AND index_name = 'idx_t_participants_rfid';`,
-        args: []
-      });
-      if (Number(idxCheck.rows[0]?.cnt) === 0) {
-        await db.execute("CREATE INDEX idx_t_participants_rfid ON t_participants (rfid_tag_id);");
-      }
-    } catch (idxErr) {
-      if (
-        idxErr.errno === 1142 ||
-        idxErr.code === "ER_TABLEACCESS_DENIED_ERROR" ||
-        idxErr.errno === 1044 ||
-        idxErr.code === "ER_DBACCESS_DENIED_ERROR"
-      ) {
-        console.warn(`[DB DDL Notice] Index creation skipped for restricted user: ${idxErr.message}`);
-      } else if (idxErr.errno !== 1061 && idxErr.code !== "ER_DUP_KEYNAME") {
-        throw idxErr;
+    // Ensure performance indexes exist even when schema probe passes (safe no-op for restricted DB users)
+    const desiredIndexes = [
+      { table: "t_participants", name: "idx_t_participants_rfid", cols: "rfid_tag_id" },
+      { table: "t_participants", name: "idx_t_participants_created_at", cols: "created_at" },
+      { table: "t_audit_logs", name: "idx_t_audit_action", cols: "action" },
+      { table: "t_timing_scans", name: "idx_t_timing_scans_bib_cp", cols: "bib_number, checkpoint_id" }
+    ];
+    for (const idx of desiredIndexes) {
+      try {
+        const idxCheck = await db.execute({
+          sql: `SELECT COUNT(*) AS cnt
+                FROM information_schema.statistics
+                WHERE table_schema = DATABASE()
+                  AND table_name = ?
+                  AND index_name = ?;`,
+          args: [idx.table, idx.name]
+        });
+        if (Number(idxCheck.rows[0]?.cnt) === 0) {
+          await db.execute(`CREATE INDEX ${idx.name} ON ${idx.table} (${idx.cols});`);
+        }
+      } catch (idxErr) {
+        if (
+          idxErr.errno === 1142 ||
+          idxErr.code === "ER_TABLEACCESS_DENIED_ERROR" ||
+          idxErr.errno === 1044 ||
+          idxErr.code === "ER_DBACCESS_DENIED_ERROR"
+        ) {
+          console.warn(`[DB DDL Notice] Index ${idx.name} skipped for restricted user: ${idxErr.message}`);
+        } else if (idxErr.errno !== 1061 && idxErr.code !== "ER_DUP_KEYNAME") {
+          throw idxErr;
+        }
       }
     }
 

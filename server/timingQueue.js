@@ -898,6 +898,7 @@ export async function subscribeTimingLive(req, res) {
   try {
     await ensureSharedPollBaseline();
   } catch (err) {
+    console.warn("[TimingQueue] Live stream baseline error:", err?.message);
     if (!res.headersSent && !res.writableEnded && !res.destroyed) {
       res.writeHead(503, { "Content-Type": "application/json; charset=utf-8" });
       res.end(JSON.stringify({ success: false, error: "Live stream baseline unavailable" }));
