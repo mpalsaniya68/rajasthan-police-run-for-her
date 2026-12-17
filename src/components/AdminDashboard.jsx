@@ -336,6 +336,40 @@ export function AdminDashboard({
     }
   };
 
+  const handleClearRaceClock = async (categoryId = 'all') => {
+    const token = sessionStorage.getItem('rajpol_admin_token');
+    if (!token || startingClockCat || clockLoadStatus !== 'loaded') return;
+    const targetCat = raceClocks[categoryId] ? categoryId : 'all';
+    const catLabel = categoryId === 'all' ? 'All' : categoryId.toUpperCase();
+    const confirmMsg = isHindi
+      ? `${catLabel} का रेस टाइम हटाकर फिर से 'शुरू नहीं हुआ' करना चाहते हैं?`
+      : `Clear ${catLabel} Race Clock back to Not Started?`;
+    if (!window.confirm(confirmMsg)) return;
+    clockMutationGenRef.current += 1;
+    setStartingClockCat(categoryId);
+    setClockError('');
+    try {
+      const res = await fetch('/api/admin/race-clock', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+        body: JSON.stringify({ categoryId: targetCat, action: 'clear' })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data && data.success && data.clocks) {
+        clockMutationGenRef.current += 1;
+        clockReadReqIdRef.current += 1;
+        setRaceClocks(data.clocks);
+        setClockLoadStatus('loaded');
+      } else {
+        setClockError(data?.error || (isHindi ? 'रेस टाइम हटाया नहीं जा सका।' : 'Failed to clear race clock.'));
+      }
+    } catch {
+      setClockError(isHindi ? 'नेटवर्क त्रुटि: रेस टाइम हटाया नहीं जा सका।' : 'Network error while clearing race clock.');
+    } finally {
+      setStartingClockCat('');
+    }
+  };
+
   useEffect(() => {
     if (!isOpen || adminTab !== 'leaderboard') {
       setSseLiveConnected(false);
@@ -3731,6 +3765,7 @@ export function AdminDashboard({
             canManageClock={adminUser?.role === 'PHQ' || adminUser?.role === 'SUPER_ADMIN'}
             onRetryLoad={() => void fetchRaceClocks()}
             onStartClock={handleStartRaceClock}
+            onClearClock={handleClearRaceClock}
           />
 
           {/* Standings Table */}

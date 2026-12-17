@@ -1,8 +1,8 @@
 import crypto from "crypto";
 import zlib from "zlib";
 import { db, isProductionTurso, isProductionMysql, getDbStatus, getIstMysqlDatetime } from "./db.js";
-import { enqueueTimingScan, flushTimingQueue, registerRfidMapping, ensureRfidMapLoaded, subscribeTimingLive, setRaceFlagOff, getRaceFlagOffState, ensureFlagOffLoaded } from "./timingQueue.js";
-import { processSmsOutbox } from "./smsOutbox.js";
+import { enqueueTimingScan, flushTimingQueue, registerRfidMapping, ensureRfidMapLoaded, subscribeTimingLive, setRaceFlagOff, clearRaceFlagOff, getRaceFlagOffState, ensureFlagOffLoaded } from "./timingQueue.js";
+import { processSmsOutbox, getSmsOutboxMemoryCount } from "./smsOutbox.js";
 import {
   registrationSchema,
   bulkRegistrationSchema,
@@ -3705,8 +3705,20 @@ export async function handleApiRequest(req, res) {
       }
       const body = await parseJsonBody(req);
       const categoryId = String(body?.categoryId || "all").toLowerCase();
-      const gunStartAtMs = Number(body?.gunStartAtMs) || Date.now();
       const actor = adminUser.fullName || adminUser.username || "phq_admin";
+      if (body?.action === "clear") {
+        try {
+          await db.execute({
+            sql: "INSERT INTO audit_logs (actor, action, details, ip, created_at) VALUES (?, 'RACE_FLAG_OFF', ?, ?, ?)",
+            args: [actor, JSON.stringify({ categoryId, cleared: true, clearedBy: actor }), clientIp, getIstMysqlDatetime()]
+          });
+        } catch {
+          return error("रेस टाइम हटाने में त्रुटि हुई। कृपया पुनः प्रयास करें।", 500);
+        }
+        clearRaceFlagOff(categoryId);
+        return json({ success: true, categoryId, cleared: true, clocks: getRaceFlagOffState() });
+      }
+      const gunStartAtMs = Number(body?.gunStartAtMs) || Date.now();
       const pendingEntry = {
         gunStartAtMs,
         gunStartIso: new Date(gunStartAtMs).toISOString(),
@@ -4312,6 +4324,128 @@ export async function handleApiRequest(req, res) {
           dailyTrend
         }
       };
+
+      // Senior-Dev Analytics: Event Funnel, Race-Day Checkpoint Flow, and SMS Outbox Health
+      try {
+        const funnelRes = await db.execute({
+          sql: `SELECT
+                  category_id,
+                  category_name,
+                  COUNT(*) AS registered,
+                  SUM(CASE WHEN kit_collected = 1 THEN 1 ELSE 0 END) AS kit_collected,
+                  SUM(CASE WHEN gate_entered = 1 THEN 1 ELSE 0 END) AS gate_entered,
+                  SUM(CASE WHEN UPPER(TRIM(COALESCE(status, ''))) IN ('FINISHED', 'COMPLETED') OR COALESCE(finish_time, '') != '' THEN 1 ELSE 0 END) AS finished
+                FROM participants
+                ${whereClause}
+                GROUP BY category_id, category_name;`,
+          args
+        });
+        const startedByCat = new Map();
+        try {
+          const startedRes = await db.execute({
+            sql: `SELECT p.category_id, COUNT(DISTINCT s.bib_number) AS started_cnt
+                  FROM t_timing_scans s
+                  INNER JOIN participants p ON p.bib_number = s.bib_number
+                  GROUP BY p.category_id;`,
+            args: []
+          });
+          for (const row of (startedRes.rows || [])) {
+            const key = String(row.category_id || "").trim().toLowerCase();
+            if (key) startedByCat.set(key, (startedByCat.get(key) || 0) + (Number(row.started_cnt) || 0));
+          }
+        } catch {
+          // t_timing_scans may not exist yet in restricted environments
+        }
+        const funnelRowsMap = new Map();
+        for (const row of (funnelRes.rows || [])) {
+          const catId = String(row.category_id || "").trim().toLowerCase() || "other";
+          const existing = funnelRowsMap.get(catId) || {
+            categoryId: catId,
+            categoryName: row.category_name || catId.toUpperCase(),
+            registered: 0,
+            kitCollected: 0,
+            gateEntered: 0,
+            started: startedByCat.get(catId) || 0,
+            finished: 0
+          };
+          existing.registered += Number(row.registered) || 0;
+          existing.kitCollected += Number(row.kit_collected) || 0;
+          existing.gateEntered += Number(row.gate_entered) || 0;
+          existing.finished += Number(row.finished) || 0;
+          funnelRowsMap.set(catId, existing);
+        }
+        const categories = Array.from(funnelRowsMap.values()).sort((a, b) => b.registered - a.registered);
+        const totals = categories.reduce((acc, item) => ({
+          registered: acc.registered + item.registered,
+          kitCollected: acc.kitCollected + item.kitCollected,
+          gateEntered: acc.gateEntered + item.gateEntered,
+          started: acc.started + item.started,
+          finished: acc.finished + item.finished
+        }), { registered: 0, kitCollected: 0, gateEntered: 0, started: 0, finished: 0 });
+        statsPayload.stats.eventFunnel = { categories, totals };
+      } catch {
+        statsPayload.stats.eventFunnel = {
+          categories: [],
+          totals: { registered: total, kitCollected: kitsDistributed, gateEntered: 0, started: 0, finished: 0 }
+        };
+      }
+
+      try {
+        const cpRes = await db.execute({
+          sql: `SELECT LOWER(TRIM(checkpoint_id)) AS cp, COUNT(DISTINCT bib_number) AS cnt
+                FROM t_timing_scans
+                GROUP BY LOWER(TRIM(checkpoint_id));`,
+          args: []
+        });
+        let start = 0;
+        let cp5k = 0;
+        let cp10k = 0;
+        let finish = 0;
+        for (const row of (cpRes.rows || [])) {
+          const cp = String(row.cp || "");
+          const cnt = Number(row.cnt) || 0;
+          if (cp === "start" || cp === "start_line" || cp === "0k" || cp === "0km") start += cnt;
+          else if (cp === "cp_5k" || cp === "5k" || cp === "5km" || cp === "cp5k") cp5k += cnt;
+          else if (cp === "cp_10k" || cp === "10k" || cp === "10km" || cp === "cp10k") cp10k += cnt;
+          else if (cp === "finish" || cp === "finish_line" || cp === "end") finish += cnt;
+        }
+        const totalStarted = statsPayload.stats.eventFunnel?.totals?.started || start;
+        const totalFinished = Math.max(finish, statsPayload.stats.eventFunnel?.totals?.finished || 0);
+        statsPayload.stats.checkpointFlow = {
+          start,
+          cp5k,
+          cp10k,
+          finish,
+          onTrack: Math.max(0, totalStarted - totalFinished)
+        };
+      } catch {
+        statsPayload.stats.checkpointFlow = { start: 0, cp5k: 0, cp10k: 0, finish: 0, onTrack: 0 };
+      }
+
+      try {
+        const outboxRes = await db.execute({
+          sql: `SELECT
+                  SUM(CASE WHEN status IN ('PENDING', 'PROCESSING') THEN 1 ELSE 0 END) AS pending,
+                  SUM(CASE WHEN status = 'EXHAUSTED' THEN 1 ELSE 0 END) AS exhausted,
+                  SUM(CASE WHEN status = 'SENT' AND DATE(updated_at) = CURDATE() THEN 1 ELSE 0 END) AS sent_today
+                FROM t_sms_outbox;`,
+          args: []
+        });
+        const row = outboxRes.rows?.[0] || {};
+        statsPayload.stats.smsOutboxHealth = {
+          pending: Number(row.pending) || 0,
+          exhausted: Number(row.exhausted) || 0,
+          sentToday: Number(row.sent_today) || 0,
+          memoryQueued: getSmsOutboxMemoryCount()
+        };
+      } catch {
+        statsPayload.stats.smsOutboxHealth = {
+          pending: 0,
+          exhausted: 0,
+          sentToday: 0,
+          memoryQueued: getSmsOutboxMemoryCount()
+        };
+      }
       if (statsGen === adminStatsCacheGeneration) {
         if (!adminStatsCache.has(statsCacheKey) && adminStatsCache.size >= ADMIN_STATS_CACHE_MAX) {
           const oldestKey = adminStatsCache.keys().next().value;

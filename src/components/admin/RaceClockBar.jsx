@@ -16,7 +16,8 @@ export function RaceClockBar({
   sseLiveConnected,
   canManageClock,
   onRetryLoad,
-  onStartClock
+  onStartClock,
+  onClearClock
 }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', padding: '12px 14px', marginBottom: '12px', background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '8px' }}>
@@ -84,25 +85,48 @@ export function RaceClockBar({
                 )}
               </div>
               {canManageClock && (
-                <button
-                  type="button"
-                  onClick={() => onStartClock(catClock.id)}
-                  disabled={Boolean(startingClockCat) || clockLoadStatus !== 'loaded'}
-                  style={{
-                    background: (Boolean(startingClockCat) || clockLoadStatus !== 'loaded') ? '#94a3b8' : (isStarted ? '#047857' : '#0a1c3d'),
-                    color: '#ffffff',
-                    border: 'none',
-                    padding: '6px 12px',
-                    lineHeight: 1.2,
-                    borderRadius: '5px',
-                    fontSize: '0.72rem',
-                    fontWeight: 700,
-                    cursor: (Boolean(startingClockCat) || clockLoadStatus !== 'loaded') ? 'not-allowed' : 'pointer',
-                    whiteSpace: 'nowrap'
-                  }}
-                >
-                  {isBusy ? '...' : (isStarted ? (isHindi ? 'रीसेट' : 'Reset') : (isHindi ? 'शुरू करें' : 'Start'))}
-                </button>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                  <button
+                    type="button"
+                    onClick={() => onStartClock(catClock.id)}
+                    disabled={Boolean(startingClockCat) || clockLoadStatus !== 'loaded'}
+                    style={{
+                      background: (Boolean(startingClockCat) || clockLoadStatus !== 'loaded') ? '#94a3b8' : (isStarted ? '#047857' : '#0a1c3d'),
+                      color: '#ffffff',
+                      border: 'none',
+                      padding: '6px 10px',
+                      lineHeight: 1.2,
+                      borderRadius: '5px',
+                      fontSize: '0.72rem',
+                      fontWeight: 700,
+                      cursor: (Boolean(startingClockCat) || clockLoadStatus !== 'loaded') ? 'not-allowed' : 'pointer',
+                      whiteSpace: 'nowrap'
+                    }}
+                  >
+                    {isBusy ? '...' : (isStarted ? (isHindi ? 'रीसेट' : 'Reset') : (isHindi ? 'शुरू करें' : 'Start'))}
+                  </button>
+                  {isStarted && onClearClock && (
+                    <button
+                      type="button"
+                      onClick={() => onClearClock(catClock.id)}
+                      disabled={Boolean(startingClockCat) || clockLoadStatus !== 'loaded'}
+                      style={{
+                        background: '#ffffff',
+                        color: '#b91c1c',
+                        border: '1px solid #fecaca',
+                        padding: '5px 8px',
+                        lineHeight: 1.2,
+                        borderRadius: '5px',
+                        fontSize: '0.72rem',
+                        fontWeight: 700,
+                        cursor: (Boolean(startingClockCat) || clockLoadStatus !== 'loaded') ? 'not-allowed' : 'pointer',
+                        whiteSpace: 'nowrap'
+                      }}
+                    >
+                      {isHindi ? 'हटाएं' : 'Clear'}
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           );

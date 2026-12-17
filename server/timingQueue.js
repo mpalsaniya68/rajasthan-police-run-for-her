@@ -368,7 +368,10 @@ export async function ensureFlagOffLoaded(force = false) {
         try {
           const parsed = JSON.parse(row.details || "{}");
           const cat = String(parsed.categoryId || "all").toLowerCase();
-          if (parsed.gunStartAtMs && !nextMap.has(cat)) {
+          if (nextMap.has(cat)) continue;
+          if (parsed.cleared) {
+            nextMap.set(cat, null);
+          } else if (parsed.gunStartAtMs) {
             nextMap.set(cat, {
               gunStartAtMs: Number(parsed.gunStartAtMs),
               gunStartIso: parsed.gunStartIso || new Date(Number(parsed.gunStartAtMs)).toISOString(),
@@ -380,7 +383,7 @@ export async function ensureFlagOffLoaded(force = false) {
       if (startGen !== flagOffMutationGen) return true;
       raceFlagOffMap.clear();
       for (const [k, v] of nextMap.entries()) {
-        raceFlagOffMap.set(k, v);
+        if (v) raceFlagOffMap.set(k, v);
       }
       flagOffLastLoadedAt = Date.now();
       return true;
@@ -407,6 +410,13 @@ export function setRaceFlagOff(categoryId = "all", gunStartAtMs = Date.now(), st
   raceFlagOffMap.set(cat, entry);
   flagOffLastLoadedAt = Date.now();
   return entry;
+}
+
+export function clearRaceFlagOff(categoryId = "all") {
+  flagOffMutationGen += 1;
+  const cat = String(categoryId || "all").toLowerCase();
+  raceFlagOffMap.delete(cat);
+  flagOffLastLoadedAt = Date.now();
 }
 
 function parseScanInstantMs(scanTimeStr, referenceMs) {

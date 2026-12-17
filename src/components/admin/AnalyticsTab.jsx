@@ -1,5 +1,5 @@
 import React from 'react';
-import { BarChart3, RefreshCw, Download } from 'lucide-react';
+import { BarChart3, RefreshCw, Download, Printer } from 'lucide-react';
 import { apiGetExportUrl } from '../../services/api';
 import { formatLocalizedCategory, formatLocalizedGender } from '../../utils/localization';
 
@@ -21,7 +21,131 @@ export function AnalyticsTab({
   resolveDistParam
 }) {
   if ((isLoadingStats || statsStatus === 'loading' || statsStatus === 'idle') && !liveStats) {
-    return (
+    const escapeHtml = (val) => String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+  const handlePrintExecutiveSummary = () => {
+    const printWin = window.open('', '_blank', 'width=960,height=720');
+    if (!printWin) {
+      window.alert(isHindi ? 'कृपया प्रिंट सारांश देखने के लिए पॉप-अप अनुमति दें।' : 'Please allow pop-ups to open the printable executive summary.');
+      return;
+    }
+
+    const funnelTotals = liveStats?.eventFunnel?.totals || {
+      registered: totalReg,
+      kitCollected: kitsDist,
+      gateEntered: 0,
+      started: 0,
+      finished: 0
+    };
+    const deep = liveStats?.deepSummary || { servingPolice: 0, retiredPolice: 0, nonPolice: 0, previousMarathon: 0 };
+    const genderRows = Array.isArray(liveStats?.byGender) ? liveStats.byGender : [];
+    const catRows = Array.isArray(liveStats?.eventFunnel?.categories) && liveStats.eventFunnel.categories.length > 0
+      ? liveStats.eventFunnel.categories
+      : (Array.isArray(liveStats?.byCategory) ? liveStats.byCategory.map((c) => ({
+          categoryId: c.category_id,
+          categoryName: c.category_name,
+          registered: Number(c.count) || 0,
+          kitCollected: 0,
+          gateEntered: 0,
+          started: 0,
+          finished: 0
+        })) : []);
+    const distRows = (Array.isArray(liveStats?.byDistrict) ? liveStats.byDistrict : [])
+      .slice()
+      .sort((a, b) => (Number(b.count) || 0) - (Number(a.count) || 0))
+      .slice(0, 10);
+
+    const catTableRows = catRows.map((c) => `
+      <tr>
+        <td>${escapeHtml(c.categoryName || c.categoryId)}</td>
+        <td style="text-align:right;font-weight:700">${Number(c.registered || 0).toLocaleString()}</td>
+        <td style="text-align:right">${Number(c.kitCollected || 0).toLocaleString()}</td>
+        <td style="text-align:right">${Number(c.gateEntered || 0).toLocaleString()}</td>
+        <td style="text-align:right">${Number(c.started || 0).toLocaleString()}</td>
+        <td style="text-align:right;font-weight:700">${Number(c.finished || 0).toLocaleString()}</td>
+      </tr>
+    `).join('');
+
+    const genderSummary = genderRows.map((g) => `${escapeHtml(g.gender || 'N/A')}: ${Number(g.count || 0).toLocaleString()}`).join(' | ') || '—';
+    const distSummary = distRows.map((d) => `<li><strong>${escapeHtml(d.district_name || 'N/A')}</strong>: ${Number(d.count || 0).toLocaleString()}</li>`).join('') || '<li>—</li>';
+    const gatePct = totalReg > 0 ? Math.round((Number(funnelTotals.gateEntered || 0) / totalReg) * 100) : 0;
+
+    const html = `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Rajasthan Police Run 2027 - Executive Summary</title>
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; color: #0f172a; margin: 28px; }
+    h1 { margin: 0 0 4px 0; font-size: 20px; color: #0f172a; }
+    .sub { color: #475569; font-size: 12px; margin-bottom: 18px; }
+    .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 18px; }
+    .kpi { border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px 12px; background: #f8fafc; }
+    .kpi .lbl { font-size: 11px; color: #475569; font-weight: 700; text-transform: uppercase; }
+    .kpi .val { font-size: 20px; font-weight: 900; color: #1e3a8a; margin-top: 4px; }
+    h2 { font-size: 14px; margin: 18px 0 8px 0; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { border: 1px solid #e2e8f0; padding: 7px 9px; text-align: left; }
+    th { background: #f1f5f9; font-weight: 800; }
+    ul { margin: 6px 0; padding-left: 18px; columns: 2; font-size: 12px; }
+    .meta { font-size: 12px; color: #334155; line-height: 1.6; }
+    @media print { body { margin: 14px; } }
+  </style>
+</head>
+<body>
+  <h1>Rajasthan Police Run 2027 — Executive Briefing</h1>
+  <div class="sub">Generated: ${escapeHtml(new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }))} IST</div>
+
+  <div class="grid">
+    <div class="kpi"><div class="lbl">Total Registered</div><div class="val">${Number(totalReg).toLocaleString()}</div></div>
+    <div class="kpi"><div class="lbl">Kit Distributed</div><div class="val">${Number(kitsDist).toLocaleString()} (${kitPct}%)</div></div>
+    <div class="kpi"><div class="lbl">Gate Turnout</div><div class="val">${Number(funnelTotals.gateEntered || 0).toLocaleString()} (${gatePct}%)</div></div>
+    <div class="kpi"><div class="lbl">Finished</div><div class="val">${Number(funnelTotals.finished || 0).toLocaleString()}</div></div>
+  </div>
+
+  <h2>1. Force vs Citizen &amp; Gender Split</h2>
+  <div class="meta">
+    <strong>Serving Police:</strong> ${Number(deep.servingPolice || 0).toLocaleString()} &nbsp;|&nbsp;
+    <strong>Retired Police:</strong> ${Number(deep.retiredPolice || 0).toLocaleString()} &nbsp;|&nbsp;
+    <strong>General Citizen:</strong> ${Number(deep.nonPolice || 0).toLocaleString()}<br/>
+    <strong>Gender Split:</strong> ${genderSummary}
+  </div>
+
+  <h2>2. Category-Wise Funnel</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Category</th>
+        <th style="text-align:right">Registered</th>
+        <th style="text-align:right">Kit Collected</th>
+        <th style="text-align:right">Gate Entered</th>
+        <th style="text-align:right">Started</th>
+        <th style="text-align:right">Finished</th>
+      </tr>
+    </thead>
+    <tbody>${catTableRows}</tbody>
+  </table>
+
+  <h2>3. Top 10 Districts</h2>
+  <ul>${distSummary}</ul>
+</body>
+</html>`;
+
+    printWin.document.open();
+    printWin.document.write(html);
+    printWin.document.close();
+    printWin.focus();
+    setTimeout(() => {
+      try { printWin.print(); } catch { /* ignore */ }
+    }, 250);
+  };
+
+  return (
       <div className="gov-card" style={{ padding: '40px 20px', textAlign: 'center', color: '#475569', fontWeight: 700 }}>
         <RefreshCw size={22} className="animate-spin" style={{ margin: '0 auto 10px auto', display: 'block', color: '#7c3aed' }} />
         <span>{isHindi ? 'लाइव डेटा विश्लेषण लोड हो रहा है...' : 'Loading live registration analytics...'}</span>
@@ -30,7 +154,131 @@ export function AnalyticsTab({
   }
 
   if (statsStatus === 'error' && !liveStats) {
-    return (
+    const escapeHtml = (val) => String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+  const handlePrintExecutiveSummary = () => {
+    const printWin = window.open('', '_blank', 'width=960,height=720');
+    if (!printWin) {
+      window.alert(isHindi ? 'कृपया प्रिंट सारांश देखने के लिए पॉप-अप अनुमति दें।' : 'Please allow pop-ups to open the printable executive summary.');
+      return;
+    }
+
+    const funnelTotals = liveStats?.eventFunnel?.totals || {
+      registered: totalReg,
+      kitCollected: kitsDist,
+      gateEntered: 0,
+      started: 0,
+      finished: 0
+    };
+    const deep = liveStats?.deepSummary || { servingPolice: 0, retiredPolice: 0, nonPolice: 0, previousMarathon: 0 };
+    const genderRows = Array.isArray(liveStats?.byGender) ? liveStats.byGender : [];
+    const catRows = Array.isArray(liveStats?.eventFunnel?.categories) && liveStats.eventFunnel.categories.length > 0
+      ? liveStats.eventFunnel.categories
+      : (Array.isArray(liveStats?.byCategory) ? liveStats.byCategory.map((c) => ({
+          categoryId: c.category_id,
+          categoryName: c.category_name,
+          registered: Number(c.count) || 0,
+          kitCollected: 0,
+          gateEntered: 0,
+          started: 0,
+          finished: 0
+        })) : []);
+    const distRows = (Array.isArray(liveStats?.byDistrict) ? liveStats.byDistrict : [])
+      .slice()
+      .sort((a, b) => (Number(b.count) || 0) - (Number(a.count) || 0))
+      .slice(0, 10);
+
+    const catTableRows = catRows.map((c) => `
+      <tr>
+        <td>${escapeHtml(c.categoryName || c.categoryId)}</td>
+        <td style="text-align:right;font-weight:700">${Number(c.registered || 0).toLocaleString()}</td>
+        <td style="text-align:right">${Number(c.kitCollected || 0).toLocaleString()}</td>
+        <td style="text-align:right">${Number(c.gateEntered || 0).toLocaleString()}</td>
+        <td style="text-align:right">${Number(c.started || 0).toLocaleString()}</td>
+        <td style="text-align:right;font-weight:700">${Number(c.finished || 0).toLocaleString()}</td>
+      </tr>
+    `).join('');
+
+    const genderSummary = genderRows.map((g) => `${escapeHtml(g.gender || 'N/A')}: ${Number(g.count || 0).toLocaleString()}`).join(' | ') || '—';
+    const distSummary = distRows.map((d) => `<li><strong>${escapeHtml(d.district_name || 'N/A')}</strong>: ${Number(d.count || 0).toLocaleString()}</li>`).join('') || '<li>—</li>';
+    const gatePct = totalReg > 0 ? Math.round((Number(funnelTotals.gateEntered || 0) / totalReg) * 100) : 0;
+
+    const html = `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Rajasthan Police Run 2027 - Executive Summary</title>
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; color: #0f172a; margin: 28px; }
+    h1 { margin: 0 0 4px 0; font-size: 20px; color: #0f172a; }
+    .sub { color: #475569; font-size: 12px; margin-bottom: 18px; }
+    .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 18px; }
+    .kpi { border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px 12px; background: #f8fafc; }
+    .kpi .lbl { font-size: 11px; color: #475569; font-weight: 700; text-transform: uppercase; }
+    .kpi .val { font-size: 20px; font-weight: 900; color: #1e3a8a; margin-top: 4px; }
+    h2 { font-size: 14px; margin: 18px 0 8px 0; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { border: 1px solid #e2e8f0; padding: 7px 9px; text-align: left; }
+    th { background: #f1f5f9; font-weight: 800; }
+    ul { margin: 6px 0; padding-left: 18px; columns: 2; font-size: 12px; }
+    .meta { font-size: 12px; color: #334155; line-height: 1.6; }
+    @media print { body { margin: 14px; } }
+  </style>
+</head>
+<body>
+  <h1>Rajasthan Police Run 2027 — Executive Briefing</h1>
+  <div class="sub">Generated: ${escapeHtml(new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }))} IST</div>
+
+  <div class="grid">
+    <div class="kpi"><div class="lbl">Total Registered</div><div class="val">${Number(totalReg).toLocaleString()}</div></div>
+    <div class="kpi"><div class="lbl">Kit Distributed</div><div class="val">${Number(kitsDist).toLocaleString()} (${kitPct}%)</div></div>
+    <div class="kpi"><div class="lbl">Gate Turnout</div><div class="val">${Number(funnelTotals.gateEntered || 0).toLocaleString()} (${gatePct}%)</div></div>
+    <div class="kpi"><div class="lbl">Finished</div><div class="val">${Number(funnelTotals.finished || 0).toLocaleString()}</div></div>
+  </div>
+
+  <h2>1. Force vs Citizen &amp; Gender Split</h2>
+  <div class="meta">
+    <strong>Serving Police:</strong> ${Number(deep.servingPolice || 0).toLocaleString()} &nbsp;|&nbsp;
+    <strong>Retired Police:</strong> ${Number(deep.retiredPolice || 0).toLocaleString()} &nbsp;|&nbsp;
+    <strong>General Citizen:</strong> ${Number(deep.nonPolice || 0).toLocaleString()}<br/>
+    <strong>Gender Split:</strong> ${genderSummary}
+  </div>
+
+  <h2>2. Category-Wise Funnel</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Category</th>
+        <th style="text-align:right">Registered</th>
+        <th style="text-align:right">Kit Collected</th>
+        <th style="text-align:right">Gate Entered</th>
+        <th style="text-align:right">Started</th>
+        <th style="text-align:right">Finished</th>
+      </tr>
+    </thead>
+    <tbody>${catTableRows}</tbody>
+  </table>
+
+  <h2>3. Top 10 Districts</h2>
+  <ul>${distSummary}</ul>
+</body>
+</html>`;
+
+    printWin.document.open();
+    printWin.document.write(html);
+    printWin.document.close();
+    printWin.focus();
+    setTimeout(() => {
+      try { printWin.print(); } catch { /* ignore */ }
+    }, 250);
+  };
+
+  return (
       <div className="gov-card" style={{ padding: '36px 20px', textAlign: 'center' }}>
         <div style={{ color: '#b91c1c', fontWeight: 800, marginBottom: '12px' }}>
           {statsError || (isHindi ? 'विश्लेषण डेटा लोड करने में त्रुटि हुई।' : 'Failed to load analytics data.')}
@@ -94,13 +342,261 @@ export function AnalyticsTab({
 
   const renderBarList = (rows, barColor = '#1d4ed8', onItemClick = null) => {
     if (!rows.length || totalReg === 0) {
-      return (
+      const escapeHtml = (val) => String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+  const handlePrintExecutiveSummary = () => {
+    const printWin = window.open('', '_blank', 'width=960,height=720');
+    if (!printWin) {
+      window.alert(isHindi ? 'कृपया प्रिंट सारांश देखने के लिए पॉप-अप अनुमति दें।' : 'Please allow pop-ups to open the printable executive summary.');
+      return;
+    }
+
+    const funnelTotals = liveStats?.eventFunnel?.totals || {
+      registered: totalReg,
+      kitCollected: kitsDist,
+      gateEntered: 0,
+      started: 0,
+      finished: 0
+    };
+    const deep = liveStats?.deepSummary || { servingPolice: 0, retiredPolice: 0, nonPolice: 0, previousMarathon: 0 };
+    const genderRows = Array.isArray(liveStats?.byGender) ? liveStats.byGender : [];
+    const catRows = Array.isArray(liveStats?.eventFunnel?.categories) && liveStats.eventFunnel.categories.length > 0
+      ? liveStats.eventFunnel.categories
+      : (Array.isArray(liveStats?.byCategory) ? liveStats.byCategory.map((c) => ({
+          categoryId: c.category_id,
+          categoryName: c.category_name,
+          registered: Number(c.count) || 0,
+          kitCollected: 0,
+          gateEntered: 0,
+          started: 0,
+          finished: 0
+        })) : []);
+    const distRows = (Array.isArray(liveStats?.byDistrict) ? liveStats.byDistrict : [])
+      .slice()
+      .sort((a, b) => (Number(b.count) || 0) - (Number(a.count) || 0))
+      .slice(0, 10);
+
+    const catTableRows = catRows.map((c) => `
+      <tr>
+        <td>${escapeHtml(c.categoryName || c.categoryId)}</td>
+        <td style="text-align:right;font-weight:700">${Number(c.registered || 0).toLocaleString()}</td>
+        <td style="text-align:right">${Number(c.kitCollected || 0).toLocaleString()}</td>
+        <td style="text-align:right">${Number(c.gateEntered || 0).toLocaleString()}</td>
+        <td style="text-align:right">${Number(c.started || 0).toLocaleString()}</td>
+        <td style="text-align:right;font-weight:700">${Number(c.finished || 0).toLocaleString()}</td>
+      </tr>
+    `).join('');
+
+    const genderSummary = genderRows.map((g) => `${escapeHtml(g.gender || 'N/A')}: ${Number(g.count || 0).toLocaleString()}`).join(' | ') || '—';
+    const distSummary = distRows.map((d) => `<li><strong>${escapeHtml(d.district_name || 'N/A')}</strong>: ${Number(d.count || 0).toLocaleString()}</li>`).join('') || '<li>—</li>';
+    const gatePct = totalReg > 0 ? Math.round((Number(funnelTotals.gateEntered || 0) / totalReg) * 100) : 0;
+
+    const html = `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Rajasthan Police Run 2027 - Executive Summary</title>
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; color: #0f172a; margin: 28px; }
+    h1 { margin: 0 0 4px 0; font-size: 20px; color: #0f172a; }
+    .sub { color: #475569; font-size: 12px; margin-bottom: 18px; }
+    .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 18px; }
+    .kpi { border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px 12px; background: #f8fafc; }
+    .kpi .lbl { font-size: 11px; color: #475569; font-weight: 700; text-transform: uppercase; }
+    .kpi .val { font-size: 20px; font-weight: 900; color: #1e3a8a; margin-top: 4px; }
+    h2 { font-size: 14px; margin: 18px 0 8px 0; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { border: 1px solid #e2e8f0; padding: 7px 9px; text-align: left; }
+    th { background: #f1f5f9; font-weight: 800; }
+    ul { margin: 6px 0; padding-left: 18px; columns: 2; font-size: 12px; }
+    .meta { font-size: 12px; color: #334155; line-height: 1.6; }
+    @media print { body { margin: 14px; } }
+  </style>
+</head>
+<body>
+  <h1>Rajasthan Police Run 2027 — Executive Briefing</h1>
+  <div class="sub">Generated: ${escapeHtml(new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }))} IST</div>
+
+  <div class="grid">
+    <div class="kpi"><div class="lbl">Total Registered</div><div class="val">${Number(totalReg).toLocaleString()}</div></div>
+    <div class="kpi"><div class="lbl">Kit Distributed</div><div class="val">${Number(kitsDist).toLocaleString()} (${kitPct}%)</div></div>
+    <div class="kpi"><div class="lbl">Gate Turnout</div><div class="val">${Number(funnelTotals.gateEntered || 0).toLocaleString()} (${gatePct}%)</div></div>
+    <div class="kpi"><div class="lbl">Finished</div><div class="val">${Number(funnelTotals.finished || 0).toLocaleString()}</div></div>
+  </div>
+
+  <h2>1. Force vs Citizen &amp; Gender Split</h2>
+  <div class="meta">
+    <strong>Serving Police:</strong> ${Number(deep.servingPolice || 0).toLocaleString()} &nbsp;|&nbsp;
+    <strong>Retired Police:</strong> ${Number(deep.retiredPolice || 0).toLocaleString()} &nbsp;|&nbsp;
+    <strong>General Citizen:</strong> ${Number(deep.nonPolice || 0).toLocaleString()}<br/>
+    <strong>Gender Split:</strong> ${genderSummary}
+  </div>
+
+  <h2>2. Category-Wise Funnel</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Category</th>
+        <th style="text-align:right">Registered</th>
+        <th style="text-align:right">Kit Collected</th>
+        <th style="text-align:right">Gate Entered</th>
+        <th style="text-align:right">Started</th>
+        <th style="text-align:right">Finished</th>
+      </tr>
+    </thead>
+    <tbody>${catTableRows}</tbody>
+  </table>
+
+  <h2>3. Top 10 Districts</h2>
+  <ul>${distSummary}</ul>
+</body>
+</html>`;
+
+    printWin.document.open();
+    printWin.document.write(html);
+    printWin.document.close();
+    printWin.focus();
+    setTimeout(() => {
+      try { printWin.print(); } catch { /* ignore */ }
+    }, 250);
+  };
+
+  return (
         <div style={{ padding: '20px 0', textAlign: 'center', color: '#64748b', fontSize: '0.84rem' }}>
           {isHindi ? 'कोई डेटा उपलब्ध नहीं है।' : 'No data available yet.'}
         </div>
       );
     }
-    return (
+    const escapeHtml = (val) => String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+  const handlePrintExecutiveSummary = () => {
+    const printWin = window.open('', '_blank', 'width=960,height=720');
+    if (!printWin) {
+      window.alert(isHindi ? 'कृपया प्रिंट सारांश देखने के लिए पॉप-अप अनुमति दें।' : 'Please allow pop-ups to open the printable executive summary.');
+      return;
+    }
+
+    const funnelTotals = liveStats?.eventFunnel?.totals || {
+      registered: totalReg,
+      kitCollected: kitsDist,
+      gateEntered: 0,
+      started: 0,
+      finished: 0
+    };
+    const deep = liveStats?.deepSummary || { servingPolice: 0, retiredPolice: 0, nonPolice: 0, previousMarathon: 0 };
+    const genderRows = Array.isArray(liveStats?.byGender) ? liveStats.byGender : [];
+    const catRows = Array.isArray(liveStats?.eventFunnel?.categories) && liveStats.eventFunnel.categories.length > 0
+      ? liveStats.eventFunnel.categories
+      : (Array.isArray(liveStats?.byCategory) ? liveStats.byCategory.map((c) => ({
+          categoryId: c.category_id,
+          categoryName: c.category_name,
+          registered: Number(c.count) || 0,
+          kitCollected: 0,
+          gateEntered: 0,
+          started: 0,
+          finished: 0
+        })) : []);
+    const distRows = (Array.isArray(liveStats?.byDistrict) ? liveStats.byDistrict : [])
+      .slice()
+      .sort((a, b) => (Number(b.count) || 0) - (Number(a.count) || 0))
+      .slice(0, 10);
+
+    const catTableRows = catRows.map((c) => `
+      <tr>
+        <td>${escapeHtml(c.categoryName || c.categoryId)}</td>
+        <td style="text-align:right;font-weight:700">${Number(c.registered || 0).toLocaleString()}</td>
+        <td style="text-align:right">${Number(c.kitCollected || 0).toLocaleString()}</td>
+        <td style="text-align:right">${Number(c.gateEntered || 0).toLocaleString()}</td>
+        <td style="text-align:right">${Number(c.started || 0).toLocaleString()}</td>
+        <td style="text-align:right;font-weight:700">${Number(c.finished || 0).toLocaleString()}</td>
+      </tr>
+    `).join('');
+
+    const genderSummary = genderRows.map((g) => `${escapeHtml(g.gender || 'N/A')}: ${Number(g.count || 0).toLocaleString()}`).join(' | ') || '—';
+    const distSummary = distRows.map((d) => `<li><strong>${escapeHtml(d.district_name || 'N/A')}</strong>: ${Number(d.count || 0).toLocaleString()}</li>`).join('') || '<li>—</li>';
+    const gatePct = totalReg > 0 ? Math.round((Number(funnelTotals.gateEntered || 0) / totalReg) * 100) : 0;
+
+    const html = `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Rajasthan Police Run 2027 - Executive Summary</title>
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; color: #0f172a; margin: 28px; }
+    h1 { margin: 0 0 4px 0; font-size: 20px; color: #0f172a; }
+    .sub { color: #475569; font-size: 12px; margin-bottom: 18px; }
+    .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 18px; }
+    .kpi { border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px 12px; background: #f8fafc; }
+    .kpi .lbl { font-size: 11px; color: #475569; font-weight: 700; text-transform: uppercase; }
+    .kpi .val { font-size: 20px; font-weight: 900; color: #1e3a8a; margin-top: 4px; }
+    h2 { font-size: 14px; margin: 18px 0 8px 0; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { border: 1px solid #e2e8f0; padding: 7px 9px; text-align: left; }
+    th { background: #f1f5f9; font-weight: 800; }
+    ul { margin: 6px 0; padding-left: 18px; columns: 2; font-size: 12px; }
+    .meta { font-size: 12px; color: #334155; line-height: 1.6; }
+    @media print { body { margin: 14px; } }
+  </style>
+</head>
+<body>
+  <h1>Rajasthan Police Run 2027 — Executive Briefing</h1>
+  <div class="sub">Generated: ${escapeHtml(new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }))} IST</div>
+
+  <div class="grid">
+    <div class="kpi"><div class="lbl">Total Registered</div><div class="val">${Number(totalReg).toLocaleString()}</div></div>
+    <div class="kpi"><div class="lbl">Kit Distributed</div><div class="val">${Number(kitsDist).toLocaleString()} (${kitPct}%)</div></div>
+    <div class="kpi"><div class="lbl">Gate Turnout</div><div class="val">${Number(funnelTotals.gateEntered || 0).toLocaleString()} (${gatePct}%)</div></div>
+    <div class="kpi"><div class="lbl">Finished</div><div class="val">${Number(funnelTotals.finished || 0).toLocaleString()}</div></div>
+  </div>
+
+  <h2>1. Force vs Citizen &amp; Gender Split</h2>
+  <div class="meta">
+    <strong>Serving Police:</strong> ${Number(deep.servingPolice || 0).toLocaleString()} &nbsp;|&nbsp;
+    <strong>Retired Police:</strong> ${Number(deep.retiredPolice || 0).toLocaleString()} &nbsp;|&nbsp;
+    <strong>General Citizen:</strong> ${Number(deep.nonPolice || 0).toLocaleString()}<br/>
+    <strong>Gender Split:</strong> ${genderSummary}
+  </div>
+
+  <h2>2. Category-Wise Funnel</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Category</th>
+        <th style="text-align:right">Registered</th>
+        <th style="text-align:right">Kit Collected</th>
+        <th style="text-align:right">Gate Entered</th>
+        <th style="text-align:right">Started</th>
+        <th style="text-align:right">Finished</th>
+      </tr>
+    </thead>
+    <tbody>${catTableRows}</tbody>
+  </table>
+
+  <h2>3. Top 10 Districts</h2>
+  <ul>${distSummary}</ul>
+</body>
+</html>`;
+
+    printWin.document.open();
+    printWin.document.write(html);
+    printWin.document.close();
+    printWin.focus();
+    setTimeout(() => {
+      try { printWin.print(); } catch { /* ignore */ }
+    }, 250);
+  };
+
+  return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
         {rows.map((item) => {
           const pctOfTotal = totalReg > 0 ? ((item.count / totalReg) * 100).toFixed(1) : '0.0';
@@ -159,6 +655,130 @@ export function AnalyticsTab({
     );
   };
 
+  const escapeHtml = (val) => String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+  const handlePrintExecutiveSummary = () => {
+    const printWin = window.open('', '_blank', 'width=960,height=720');
+    if (!printWin) {
+      window.alert(isHindi ? 'कृपया प्रिंट सारांश देखने के लिए पॉप-अप अनुमति दें।' : 'Please allow pop-ups to open the printable executive summary.');
+      return;
+    }
+
+    const funnelTotals = liveStats?.eventFunnel?.totals || {
+      registered: totalReg,
+      kitCollected: kitsDist,
+      gateEntered: 0,
+      started: 0,
+      finished: 0
+    };
+    const deep = liveStats?.deepSummary || { servingPolice: 0, retiredPolice: 0, nonPolice: 0, previousMarathon: 0 };
+    const genderRows = Array.isArray(liveStats?.byGender) ? liveStats.byGender : [];
+    const catRows = Array.isArray(liveStats?.eventFunnel?.categories) && liveStats.eventFunnel.categories.length > 0
+      ? liveStats.eventFunnel.categories
+      : (Array.isArray(liveStats?.byCategory) ? liveStats.byCategory.map((c) => ({
+          categoryId: c.category_id,
+          categoryName: c.category_name,
+          registered: Number(c.count) || 0,
+          kitCollected: 0,
+          gateEntered: 0,
+          started: 0,
+          finished: 0
+        })) : []);
+    const distRows = (Array.isArray(liveStats?.byDistrict) ? liveStats.byDistrict : [])
+      .slice()
+      .sort((a, b) => (Number(b.count) || 0) - (Number(a.count) || 0))
+      .slice(0, 10);
+
+    const catTableRows = catRows.map((c) => `
+      <tr>
+        <td>${escapeHtml(c.categoryName || c.categoryId)}</td>
+        <td style="text-align:right;font-weight:700">${Number(c.registered || 0).toLocaleString()}</td>
+        <td style="text-align:right">${Number(c.kitCollected || 0).toLocaleString()}</td>
+        <td style="text-align:right">${Number(c.gateEntered || 0).toLocaleString()}</td>
+        <td style="text-align:right">${Number(c.started || 0).toLocaleString()}</td>
+        <td style="text-align:right;font-weight:700">${Number(c.finished || 0).toLocaleString()}</td>
+      </tr>
+    `).join('');
+
+    const genderSummary = genderRows.map((g) => `${escapeHtml(g.gender || 'N/A')}: ${Number(g.count || 0).toLocaleString()}`).join(' | ') || '—';
+    const distSummary = distRows.map((d) => `<li><strong>${escapeHtml(d.district_name || 'N/A')}</strong>: ${Number(d.count || 0).toLocaleString()}</li>`).join('') || '<li>—</li>';
+    const gatePct = totalReg > 0 ? Math.round((Number(funnelTotals.gateEntered || 0) / totalReg) * 100) : 0;
+
+    const html = `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Rajasthan Police Run 2027 - Executive Summary</title>
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; color: #0f172a; margin: 28px; }
+    h1 { margin: 0 0 4px 0; font-size: 20px; color: #0f172a; }
+    .sub { color: #475569; font-size: 12px; margin-bottom: 18px; }
+    .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 18px; }
+    .kpi { border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px 12px; background: #f8fafc; }
+    .kpi .lbl { font-size: 11px; color: #475569; font-weight: 700; text-transform: uppercase; }
+    .kpi .val { font-size: 20px; font-weight: 900; color: #1e3a8a; margin-top: 4px; }
+    h2 { font-size: 14px; margin: 18px 0 8px 0; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { border: 1px solid #e2e8f0; padding: 7px 9px; text-align: left; }
+    th { background: #f1f5f9; font-weight: 800; }
+    ul { margin: 6px 0; padding-left: 18px; columns: 2; font-size: 12px; }
+    .meta { font-size: 12px; color: #334155; line-height: 1.6; }
+    @media print { body { margin: 14px; } }
+  </style>
+</head>
+<body>
+  <h1>Rajasthan Police Run 2027 — Executive Briefing</h1>
+  <div class="sub">Generated: ${escapeHtml(new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }))} IST</div>
+
+  <div class="grid">
+    <div class="kpi"><div class="lbl">Total Registered</div><div class="val">${Number(totalReg).toLocaleString()}</div></div>
+    <div class="kpi"><div class="lbl">Kit Distributed</div><div class="val">${Number(kitsDist).toLocaleString()} (${kitPct}%)</div></div>
+    <div class="kpi"><div class="lbl">Gate Turnout</div><div class="val">${Number(funnelTotals.gateEntered || 0).toLocaleString()} (${gatePct}%)</div></div>
+    <div class="kpi"><div class="lbl">Finished</div><div class="val">${Number(funnelTotals.finished || 0).toLocaleString()}</div></div>
+  </div>
+
+  <h2>1. Force vs Citizen &amp; Gender Split</h2>
+  <div class="meta">
+    <strong>Serving Police:</strong> ${Number(deep.servingPolice || 0).toLocaleString()} &nbsp;|&nbsp;
+    <strong>Retired Police:</strong> ${Number(deep.retiredPolice || 0).toLocaleString()} &nbsp;|&nbsp;
+    <strong>General Citizen:</strong> ${Number(deep.nonPolice || 0).toLocaleString()}<br/>
+    <strong>Gender Split:</strong> ${genderSummary}
+  </div>
+
+  <h2>2. Category-Wise Funnel</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Category</th>
+        <th style="text-align:right">Registered</th>
+        <th style="text-align:right">Kit Collected</th>
+        <th style="text-align:right">Gate Entered</th>
+        <th style="text-align:right">Started</th>
+        <th style="text-align:right">Finished</th>
+      </tr>
+    </thead>
+    <tbody>${catTableRows}</tbody>
+  </table>
+
+  <h2>3. Top 10 Districts</h2>
+  <ul>${distSummary}</ul>
+</body>
+</html>`;
+
+    printWin.document.open();
+    printWin.document.write(html);
+    printWin.document.close();
+    printWin.focus();
+    setTimeout(() => {
+      try { printWin.print(); } catch { /* ignore */ }
+    }, 250);
+  };
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
       {isStaleStats && (
@@ -182,16 +802,27 @@ export function AnalyticsTab({
             <span>{isHindi ? 'लाइव पंजीकरण डेटा विश्लेषण (Live Analytics)' : 'Live Registration Data Analytics'}</span>
           </h2>
         </div>
-        <button
-          type="button"
-          onClick={() => loadLiveStatsOnly()}
-          disabled={isLoadingStats}
-          className="btn-secondary"
-          style={{ padding: '8px 14px', fontSize: '0.82rem', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-        >
-          <RefreshCw size={14} className={isLoadingStats ? 'animate-spin' : ''} />
-          <span>{isHindi ? 'विश्लेषण ताज़ा करें' : 'Refresh Analytics'}</span>
-        </button>
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={handlePrintExecutiveSummary}
+            className="btn-secondary"
+            style={{ padding: '8px 14px', fontSize: '0.82rem', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+          >
+            <Printer size={14} />
+            <span>{isHindi ? 'प्रिंट सारांश (Print Summary)' : 'Print Executive Summary'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => loadLiveStatsOnly()}
+            disabled={isLoadingStats}
+            className="btn-secondary"
+            style={{ padding: '8px 14px', fontSize: '0.82rem', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+          >
+            <RefreshCw size={14} className={isLoadingStats ? 'animate-spin' : ''} />
+            <span>{isHindi ? 'विश्लेषण ताज़ा करें' : 'Refresh Analytics'}</span>
+          </button>
+        </div>
       </div>
 
       {/* Quick Snapshot Strip */}
@@ -446,7 +1077,131 @@ export function AnalyticsTab({
                         return age >= 0 ? age : '';
                       })();
                       const prevNoteMatch = /\[पूर्व मैराथन अनुभव:\s*([^\]]+)\]/i.exec(String(r.medical_notes || ''));
-                      return (
+                      const escapeHtml = (val) => String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+  const handlePrintExecutiveSummary = () => {
+    const printWin = window.open('', '_blank', 'width=960,height=720');
+    if (!printWin) {
+      window.alert(isHindi ? 'कृपया प्रिंट सारांश देखने के लिए पॉप-अप अनुमति दें।' : 'Please allow pop-ups to open the printable executive summary.');
+      return;
+    }
+
+    const funnelTotals = liveStats?.eventFunnel?.totals || {
+      registered: totalReg,
+      kitCollected: kitsDist,
+      gateEntered: 0,
+      started: 0,
+      finished: 0
+    };
+    const deep = liveStats?.deepSummary || { servingPolice: 0, retiredPolice: 0, nonPolice: 0, previousMarathon: 0 };
+    const genderRows = Array.isArray(liveStats?.byGender) ? liveStats.byGender : [];
+    const catRows = Array.isArray(liveStats?.eventFunnel?.categories) && liveStats.eventFunnel.categories.length > 0
+      ? liveStats.eventFunnel.categories
+      : (Array.isArray(liveStats?.byCategory) ? liveStats.byCategory.map((c) => ({
+          categoryId: c.category_id,
+          categoryName: c.category_name,
+          registered: Number(c.count) || 0,
+          kitCollected: 0,
+          gateEntered: 0,
+          started: 0,
+          finished: 0
+        })) : []);
+    const distRows = (Array.isArray(liveStats?.byDistrict) ? liveStats.byDistrict : [])
+      .slice()
+      .sort((a, b) => (Number(b.count) || 0) - (Number(a.count) || 0))
+      .slice(0, 10);
+
+    const catTableRows = catRows.map((c) => `
+      <tr>
+        <td>${escapeHtml(c.categoryName || c.categoryId)}</td>
+        <td style="text-align:right;font-weight:700">${Number(c.registered || 0).toLocaleString()}</td>
+        <td style="text-align:right">${Number(c.kitCollected || 0).toLocaleString()}</td>
+        <td style="text-align:right">${Number(c.gateEntered || 0).toLocaleString()}</td>
+        <td style="text-align:right">${Number(c.started || 0).toLocaleString()}</td>
+        <td style="text-align:right;font-weight:700">${Number(c.finished || 0).toLocaleString()}</td>
+      </tr>
+    `).join('');
+
+    const genderSummary = genderRows.map((g) => `${escapeHtml(g.gender || 'N/A')}: ${Number(g.count || 0).toLocaleString()}`).join(' | ') || '—';
+    const distSummary = distRows.map((d) => `<li><strong>${escapeHtml(d.district_name || 'N/A')}</strong>: ${Number(d.count || 0).toLocaleString()}</li>`).join('') || '<li>—</li>';
+    const gatePct = totalReg > 0 ? Math.round((Number(funnelTotals.gateEntered || 0) / totalReg) * 100) : 0;
+
+    const html = `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Rajasthan Police Run 2027 - Executive Summary</title>
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; color: #0f172a; margin: 28px; }
+    h1 { margin: 0 0 4px 0; font-size: 20px; color: #0f172a; }
+    .sub { color: #475569; font-size: 12px; margin-bottom: 18px; }
+    .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 18px; }
+    .kpi { border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px 12px; background: #f8fafc; }
+    .kpi .lbl { font-size: 11px; color: #475569; font-weight: 700; text-transform: uppercase; }
+    .kpi .val { font-size: 20px; font-weight: 900; color: #1e3a8a; margin-top: 4px; }
+    h2 { font-size: 14px; margin: 18px 0 8px 0; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { border: 1px solid #e2e8f0; padding: 7px 9px; text-align: left; }
+    th { background: #f1f5f9; font-weight: 800; }
+    ul { margin: 6px 0; padding-left: 18px; columns: 2; font-size: 12px; }
+    .meta { font-size: 12px; color: #334155; line-height: 1.6; }
+    @media print { body { margin: 14px; } }
+  </style>
+</head>
+<body>
+  <h1>Rajasthan Police Run 2027 — Executive Briefing</h1>
+  <div class="sub">Generated: ${escapeHtml(new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }))} IST</div>
+
+  <div class="grid">
+    <div class="kpi"><div class="lbl">Total Registered</div><div class="val">${Number(totalReg).toLocaleString()}</div></div>
+    <div class="kpi"><div class="lbl">Kit Distributed</div><div class="val">${Number(kitsDist).toLocaleString()} (${kitPct}%)</div></div>
+    <div class="kpi"><div class="lbl">Gate Turnout</div><div class="val">${Number(funnelTotals.gateEntered || 0).toLocaleString()} (${gatePct}%)</div></div>
+    <div class="kpi"><div class="lbl">Finished</div><div class="val">${Number(funnelTotals.finished || 0).toLocaleString()}</div></div>
+  </div>
+
+  <h2>1. Force vs Citizen &amp; Gender Split</h2>
+  <div class="meta">
+    <strong>Serving Police:</strong> ${Number(deep.servingPolice || 0).toLocaleString()} &nbsp;|&nbsp;
+    <strong>Retired Police:</strong> ${Number(deep.retiredPolice || 0).toLocaleString()} &nbsp;|&nbsp;
+    <strong>General Citizen:</strong> ${Number(deep.nonPolice || 0).toLocaleString()}<br/>
+    <strong>Gender Split:</strong> ${genderSummary}
+  </div>
+
+  <h2>2. Category-Wise Funnel</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Category</th>
+        <th style="text-align:right">Registered</th>
+        <th style="text-align:right">Kit Collected</th>
+        <th style="text-align:right">Gate Entered</th>
+        <th style="text-align:right">Started</th>
+        <th style="text-align:right">Finished</th>
+      </tr>
+    </thead>
+    <tbody>${catTableRows}</tbody>
+  </table>
+
+  <h2>3. Top 10 Districts</h2>
+  <ul>${distSummary}</ul>
+</body>
+</html>`;
+
+    printWin.document.open();
+    printWin.document.write(html);
+    printWin.document.close();
+    printWin.focus();
+    setTimeout(() => {
+      try { printWin.print(); } catch { /* ignore */ }
+    }, 250);
+  };
+
+  return (
                         <tr key={r.id || i} style={{ borderBottom: '1px solid #e2e8f0', background: i % 2 === 0 ? '#ffffff' : '#f8fafc' }}>
                           <td style={{ padding: '9px 12px', fontFamily: 'monospace', fontWeight: 800, color: '#b91c1c' }}>{r.bib_number}</td>
                           <td style={{ padding: '9px 12px' }}>
@@ -518,7 +1273,131 @@ export function AnalyticsTab({
             {trendRows.map((d) => {
               const cnt = Number(d.count) || 0;
               const barHeight = Math.max(cnt > 0 ? 12 : 4, Math.round((cnt / maxTrendCount) * 115));
-              return (
+              const escapeHtml = (val) => String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+  const handlePrintExecutiveSummary = () => {
+    const printWin = window.open('', '_blank', 'width=960,height=720');
+    if (!printWin) {
+      window.alert(isHindi ? 'कृपया प्रिंट सारांश देखने के लिए पॉप-अप अनुमति दें।' : 'Please allow pop-ups to open the printable executive summary.');
+      return;
+    }
+
+    const funnelTotals = liveStats?.eventFunnel?.totals || {
+      registered: totalReg,
+      kitCollected: kitsDist,
+      gateEntered: 0,
+      started: 0,
+      finished: 0
+    };
+    const deep = liveStats?.deepSummary || { servingPolice: 0, retiredPolice: 0, nonPolice: 0, previousMarathon: 0 };
+    const genderRows = Array.isArray(liveStats?.byGender) ? liveStats.byGender : [];
+    const catRows = Array.isArray(liveStats?.eventFunnel?.categories) && liveStats.eventFunnel.categories.length > 0
+      ? liveStats.eventFunnel.categories
+      : (Array.isArray(liveStats?.byCategory) ? liveStats.byCategory.map((c) => ({
+          categoryId: c.category_id,
+          categoryName: c.category_name,
+          registered: Number(c.count) || 0,
+          kitCollected: 0,
+          gateEntered: 0,
+          started: 0,
+          finished: 0
+        })) : []);
+    const distRows = (Array.isArray(liveStats?.byDistrict) ? liveStats.byDistrict : [])
+      .slice()
+      .sort((a, b) => (Number(b.count) || 0) - (Number(a.count) || 0))
+      .slice(0, 10);
+
+    const catTableRows = catRows.map((c) => `
+      <tr>
+        <td>${escapeHtml(c.categoryName || c.categoryId)}</td>
+        <td style="text-align:right;font-weight:700">${Number(c.registered || 0).toLocaleString()}</td>
+        <td style="text-align:right">${Number(c.kitCollected || 0).toLocaleString()}</td>
+        <td style="text-align:right">${Number(c.gateEntered || 0).toLocaleString()}</td>
+        <td style="text-align:right">${Number(c.started || 0).toLocaleString()}</td>
+        <td style="text-align:right;font-weight:700">${Number(c.finished || 0).toLocaleString()}</td>
+      </tr>
+    `).join('');
+
+    const genderSummary = genderRows.map((g) => `${escapeHtml(g.gender || 'N/A')}: ${Number(g.count || 0).toLocaleString()}`).join(' | ') || '—';
+    const distSummary = distRows.map((d) => `<li><strong>${escapeHtml(d.district_name || 'N/A')}</strong>: ${Number(d.count || 0).toLocaleString()}</li>`).join('') || '<li>—</li>';
+    const gatePct = totalReg > 0 ? Math.round((Number(funnelTotals.gateEntered || 0) / totalReg) * 100) : 0;
+
+    const html = `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Rajasthan Police Run 2027 - Executive Summary</title>
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; color: #0f172a; margin: 28px; }
+    h1 { margin: 0 0 4px 0; font-size: 20px; color: #0f172a; }
+    .sub { color: #475569; font-size: 12px; margin-bottom: 18px; }
+    .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 18px; }
+    .kpi { border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px 12px; background: #f8fafc; }
+    .kpi .lbl { font-size: 11px; color: #475569; font-weight: 700; text-transform: uppercase; }
+    .kpi .val { font-size: 20px; font-weight: 900; color: #1e3a8a; margin-top: 4px; }
+    h2 { font-size: 14px; margin: 18px 0 8px 0; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { border: 1px solid #e2e8f0; padding: 7px 9px; text-align: left; }
+    th { background: #f1f5f9; font-weight: 800; }
+    ul { margin: 6px 0; padding-left: 18px; columns: 2; font-size: 12px; }
+    .meta { font-size: 12px; color: #334155; line-height: 1.6; }
+    @media print { body { margin: 14px; } }
+  </style>
+</head>
+<body>
+  <h1>Rajasthan Police Run 2027 — Executive Briefing</h1>
+  <div class="sub">Generated: ${escapeHtml(new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }))} IST</div>
+
+  <div class="grid">
+    <div class="kpi"><div class="lbl">Total Registered</div><div class="val">${Number(totalReg).toLocaleString()}</div></div>
+    <div class="kpi"><div class="lbl">Kit Distributed</div><div class="val">${Number(kitsDist).toLocaleString()} (${kitPct}%)</div></div>
+    <div class="kpi"><div class="lbl">Gate Turnout</div><div class="val">${Number(funnelTotals.gateEntered || 0).toLocaleString()} (${gatePct}%)</div></div>
+    <div class="kpi"><div class="lbl">Finished</div><div class="val">${Number(funnelTotals.finished || 0).toLocaleString()}</div></div>
+  </div>
+
+  <h2>1. Force vs Citizen &amp; Gender Split</h2>
+  <div class="meta">
+    <strong>Serving Police:</strong> ${Number(deep.servingPolice || 0).toLocaleString()} &nbsp;|&nbsp;
+    <strong>Retired Police:</strong> ${Number(deep.retiredPolice || 0).toLocaleString()} &nbsp;|&nbsp;
+    <strong>General Citizen:</strong> ${Number(deep.nonPolice || 0).toLocaleString()}<br/>
+    <strong>Gender Split:</strong> ${genderSummary}
+  </div>
+
+  <h2>2. Category-Wise Funnel</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Category</th>
+        <th style="text-align:right">Registered</th>
+        <th style="text-align:right">Kit Collected</th>
+        <th style="text-align:right">Gate Entered</th>
+        <th style="text-align:right">Started</th>
+        <th style="text-align:right">Finished</th>
+      </tr>
+    </thead>
+    <tbody>${catTableRows}</tbody>
+  </table>
+
+  <h2>3. Top 10 Districts</h2>
+  <ul>${distSummary}</ul>
+</body>
+</html>`;
+
+    printWin.document.open();
+    printWin.document.write(html);
+    printWin.document.close();
+    printWin.focus();
+    setTimeout(() => {
+      try { printWin.print(); } catch { /* ignore */ }
+    }, 250);
+  };
+
+  return (
                 <div key={d.date} style={{ flex: '1 0 54px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-end', height: '100%' }}>
                   <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#0f172a', marginBottom: '4px' }}>{cnt}</div>
                   <div
@@ -623,6 +1502,119 @@ export function AnalyticsTab({
           </div>
         </div>
       </div>
+
+      {/* 11. Event Conversion Funnel */}
+      {(() => {
+        const funnel = liveStats?.eventFunnel || { categories: [], totals: { registered: totalReg, kitCollected: kitsDist, gateEntered: 0, started: 0, finished: 0 } };
+        const t = funnel.totals || {};
+        const regBase = Math.max(1, Number(t.registered) || 0);
+        const stages = [
+          { label: isHindi ? 'पंजीकृत' : 'Registered', count: Number(t.registered) || 0, color: '#1d4ed8', bg: '#eff6ff' },
+          { label: isHindi ? 'किट वितरित' : 'Kit Collected', count: Number(t.kitCollected) || 0, color: '#0f766e', bg: '#f0fdfa' },
+          { label: isHindi ? 'गेट प्रवेश' : 'Gate Entered', count: Number(t.gateEntered) || 0, color: '#7c3aed', bg: '#f5f3ff' },
+          { label: isHindi ? 'रेस शुरू' : 'Started', count: Number(t.started) || 0, color: '#d97706', bg: '#fffbeb' },
+          { label: isHindi ? 'फिनिश' : 'Finished', count: Number(t.finished) || 0, color: '#059669', bg: '#ecfdf5' }
+        ];
+        return (
+          <div className="gov-card" style={{ padding: '18px 20px' }}>
+            <h3 style={{ margin: '0 0 14px 0', fontSize: '0.98rem', fontWeight: 800, color: '#0f172a' }}>
+              {isHindi ? 'इवेंट कन्वर्ज़न फ़नल (Event Conversion Funnel)' : 'Event Conversion Funnel'}
+            </h3>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '10px', marginBottom: '16px' }}>
+              {stages.map((st) => {
+                const pct = Math.round((st.count / regBase) * 100);
+                return (
+                  <div key={st.label} style={{ background: st.bg, border: `1px solid ${st.color}30`, borderRadius: '8px', padding: '10px 12px' }}>
+                    <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#475569' }}>{st.label}</div>
+                    <div style={{ fontSize: '1.25rem', fontWeight: 900, color: st.color, marginTop: '2px' }}>
+                      {st.count.toLocaleString()} <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748b' }}>({pct}%)</span>
+                    </div>
+                    <div style={{ height: '5px', background: '#e2e8f0', borderRadius: '999px', marginTop: '6px', overflow: 'hidden' }}>
+                      <div style={{ width: `${Math.min(100, pct)}%`, height: '100%', background: st.color }} />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            {(funnel.categories || []).length > 0 && (
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem' }}>
+                  <thead>
+                    <tr style={{ background: '#f8fafc', borderBottom: '2px solid #e2e8f0', color: '#475569' }}>
+                      <th style={{ padding: '7px 10px', textAlign: 'left' }}>{isHindi ? 'श्रेणी' : 'Category'}</th>
+                      <th style={{ padding: '7px 10px', textAlign: 'right' }}>{isHindi ? 'पंजीकृत' : 'Registered'}</th>
+                      <th style={{ padding: '7px 10px', textAlign: 'right' }}>{isHindi ? 'किट' : 'Kit'}</th>
+                      <th style={{ padding: '7px 10px', textAlign: 'right' }}>{isHindi ? 'गेट' : 'Gate'}</th>
+                      <th style={{ padding: '7px 10px', textAlign: 'right' }}>{isHindi ? 'शुरू' : 'Started'}</th>
+                      <th style={{ padding: '7px 10px', textAlign: 'right' }}>{isHindi ? 'फिनिश' : 'Finished'}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {funnel.categories.map((cat) => (
+                      <tr key={cat.categoryId} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                        <td style={{ padding: '7px 10px', fontWeight: 700, color: '#0f172a' }}>{formatLocalizedCategory(cat.categoryName || cat.categoryId, isHindi)}</td>
+                        <td style={{ padding: '7px 10px', textAlign: 'right', fontWeight: 700 }}>{Number(cat.registered || 0).toLocaleString()}</td>
+                        <td style={{ padding: '7px 10px', textAlign: 'right' }}>{Number(cat.kitCollected || 0).toLocaleString()}</td>
+                        <td style={{ padding: '7px 10px', textAlign: 'right' }}>{Number(cat.gateEntered || 0).toLocaleString()}</td>
+                        <td style={{ padding: '7px 10px', textAlign: 'right' }}>{Number(cat.started || 0).toLocaleString()}</td>
+                        <td style={{ padding: '7px 10px', textAlign: 'right', fontWeight: 800, color: '#059669' }}>{Number(cat.finished || 0).toLocaleString()}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
+      {/* 12. Race-Day Checkpoint Flow & SMS Outbox Health */}
+      {(() => {
+        const cp = liveStats?.checkpointFlow || { start: 0, cp5k: 0, cp10k: 0, finish: 0, onTrack: 0 };
+        const sms = liveStats?.smsOutboxHealth || { pending: 0, exhausted: 0, sentToday: 0, memoryQueued: 0 };
+        return (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '16px' }}>
+            <div className="gov-card" style={{ padding: '18px 20px' }}>
+              <h3 style={{ margin: '0 0 12px 0', fontSize: '0.96rem', fontWeight: 800, color: '#0f172a' }}>
+                {isHindi ? 'रेस-डे चेकपॉइंट फ्लो (Checkpoint Flow)' : 'Race-Day Checkpoint Flow'}
+              </h3>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '8px' }}>
+                {[
+                  { label: isHindi ? 'स्टार्ट' : 'Start', value: cp.start, color: '#1d4ed8' },
+                  { label: '5 KM', value: cp.cp5k, color: '#7c3aed' },
+                  { label: '10 KM', value: cp.cp10k, color: '#0f766e' },
+                  { label: isHindi ? 'फिनिश' : 'Finish', value: cp.finish, color: '#059669' },
+                  { label: isHindi ? 'ट्रैक पर' : 'On Track', value: cp.onTrack, color: '#d97706' }
+                ].map((item) => (
+                  <div key={item.label} style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '10px 8px', textAlign: 'center' }}>
+                    <div style={{ fontSize: '0.7rem', fontWeight: 800, color: '#475569' }}>{item.label}</div>
+                    <div style={{ fontSize: '1.15rem', fontWeight: 900, color: item.color, marginTop: '4px' }}>{Number(item.value || 0).toLocaleString()}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="gov-card" style={{ padding: '18px 20px' }}>
+              <h3 style={{ margin: '0 0 12px 0', fontSize: '0.96rem', fontWeight: 800, color: '#0f172a' }}>
+                {isHindi ? 'SMS आउटबॉक्स स्थिति (SMS Outbox Health)' : 'SMS Outbox Health'}
+              </h3>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '8px' }}>
+                {[
+                  { label: isHindi ? 'लंबित' : 'Pending', value: sms.pending, color: '#d97706' },
+                  { label: isHindi ? 'आज भेजे' : 'Sent Today', value: sms.sentToday, color: '#059669' },
+                  { label: isHindi ? 'विफल' : 'Exhausted', value: sms.exhausted, color: Number(sms.exhausted) > 0 ? '#dc2626' : '#64748b' },
+                  { label: isHindi ? 'मेमोरी कतार' : 'Mem Queue', value: sms.memoryQueued, color: '#1d4ed8' }
+                ].map((item) => (
+                  <div key={item.label} style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '10px 8px', textAlign: 'center' }}>
+                    <div style={{ fontSize: '0.7rem', fontWeight: 800, color: '#475569' }}>{item.label}</div>
+                    <div style={{ fontSize: '1.15rem', fontWeight: 900, color: item.color, marginTop: '4px' }}>{Number(item.value || 0).toLocaleString()}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }
