@@ -11,6 +11,7 @@ import { PoliceEmblem } from './Emblems';
 import { isJaipurDistrict } from '../data/mockData';
 import { formatCleanDistrictName, formatLocalizedDistrict } from '../utils/localization';
 import { useLanguage } from '../context/LanguageContext';
+import { secureRandomToken } from '../utils/secureRandom';
 import SvgCaptcha from './SvgCaptcha';
 
 // Single-Window Marathon Security Guard: All verified runners valid at Albert Hall, Jaipur
@@ -219,7 +220,7 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
   const createQueueId = () => (
     (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
       ? crypto.randomUUID()
-      : `q_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
+      : `q_${Date.now()}_${secureRandomToken(8).toLowerCase()}`
   );
 
   const getLocalGateAdmitted = (bibOrQuery) => {

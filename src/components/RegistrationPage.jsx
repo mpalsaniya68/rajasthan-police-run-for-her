@@ -24,6 +24,7 @@ import { PoliceEmblem, StateEmblemOfIndia } from './Emblems';
 import confetti from 'canvas-confetti';
 import QRCode from 'qrcode';
 import { apiRegister, apiSendOtp, apiVerifyOtp, apiSearchPass, apiSendPassOtp, apiVerifyPassOtp } from '../services/api';
+import { secureRandomToken } from '../utils/secureRandom';
 import SvgCaptcha from './SvgCaptcha';
 import {
   ALBERT_HALL_MAPS_URL,
@@ -853,7 +854,7 @@ export function RegistrationPage({
       botTrap: payload.botTrap || "",
       feeAmount: 0,
       orderId: `FREE-${Date.now().toString().slice(-6)}`,
-      transactionId: `TXN-FREE-RAJPOL-${Math.random().toString(36).substring(2, 8).toUpperCase()}`,
+      transactionId: `TXN-FREE-RAJPOL-${secureRandomToken(6)}`,
       paymentMethod: "FREE_ENTRY",
       paymentStatus: "FREE"
     };

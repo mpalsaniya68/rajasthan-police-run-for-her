@@ -22,6 +22,7 @@ import { PrizePodiumSection } from './components/PrizePodiumSection';
 import { FAQSection } from './components/FAQSection';
 import { useLanguage } from './context/LanguageContext';
 import { apiGetPublicAnnouncement } from './services/api';
+import { sanitizeRegistrationForStorage } from './utils/secureRandom';
 
 const REGISTRATION_DEADLINE_MS = Date.parse('2027-01-24T07:00:00+05:30');
 
@@ -299,7 +300,8 @@ export default function App() {
 
     try {
 
-      localStorage.setItem('rpm_registrations', JSON.stringify(registrations));
+      const safeRegistrations = Array.isArray(registrations) ? registrations.map(sanitizeRegistrationForStorage) : [];
+      localStorage.setItem('rpm_registrations', JSON.stringify(safeRegistrations));
 
     } catch (e) {
 

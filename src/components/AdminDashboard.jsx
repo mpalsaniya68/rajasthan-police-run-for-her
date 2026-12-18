@@ -20,6 +20,7 @@ import { RaceClockBar } from './admin/RaceClockBar';
 
 import { RAJASTHAN_POLICE_DISTRICTS } from '../data/mockData';
 import { useLanguage } from '../context/LanguageContext';
+import { secureRandomSixDigit } from '../utils/secureRandom';
 import { 
   formatLocalizedName, 
   toTitleCase,
@@ -901,7 +902,7 @@ export function AdminDashboard({
 
       setScannedRunner(normalized);
 
-      setRfidTagInput(normalized.rfidTagId || `RF-${Math.floor(100000 + Math.random() * 900000)}`);
+      setRfidTagInput(normalized.rfidTagId || `RF-${secureRandomSixDigit()}`);
 
       setPhysicalBibInput(normalized.physicalBibNumber || '');
 
