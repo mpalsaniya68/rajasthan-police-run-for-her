@@ -781,14 +781,6 @@ export class SlidingRateLimiter {
   }
 }
 
-export function isOtpSimulationEnabled() {
-  const raw = String(process.env.ENABLE_OTP_SIMULATION ?? "").trim().toLowerCase();
-  if (raw === "false" || raw === "0" || raw === "no") return false;
-  if (raw === "true" || raw === "1" || raw === "yes") return true;
-  // Safe default: never expose OTPs in HTTP responses in production unless explicitly enabled
-  return process.env.NODE_ENV !== "production";
-}
-
 export const registrationLimiter = new SlidingRateLimiter(20, 60000); // 20 regs/min per IP
 export const bulkRegistrationLimiter = new SlidingRateLimiter(5, 60000); // 5 bulk uploads/min per IP
 export const adminLoginLimiter = new SlidingRateLimiter(5, 60000); // 5 login attempts/min per IP

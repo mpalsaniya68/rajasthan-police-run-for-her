@@ -327,26 +327,13 @@ export function RegistrationPage({
       if (res && res.success) {
         setPassOtpSent(true);
         setPassOtpTimer(45);
-        const passCode = res.code || res.simulatedOtp;
-        if (passCode) {
-          setPassOtpToast({ mobile: res.maskedMobile || targetPass.maskedMobile, otp: passCode });
-          setTimeout(() => setPassOtpToast(null), 12000);
-        }
       } else {
         bumpCardCaptcha();
         setPassOtpError(res?.error || (isHindi ? "OTP भेजने में त्रुटि हुई।" : "Error sending OTP."));
       }
     } catch (err) {
       bumpCardCaptcha();
-      if (targetPass._localData) {
-        const mockOtp = "123456";
-        setPassOtpSent(true);
-        setPassOtpTimer(45);
-        setPassOtpToast({ mobile: targetPass.maskedMobile, otp: mockOtp });
-        setTimeout(() => setPassOtpToast(null), 12000);
-      } else {
-        setPassOtpError(isHindi ? "OTP सर्वर से कनेक्ट नहीं हो सका।" : "Could not connect to OTP server.");
-      }
+      setPassOtpError(isHindi ? "OTP सर्वर से कनेक्ट नहीं हो सका।" : "Could not connect to OTP server.");
     } finally {
       setIsSendingPassOtp(false);
     }
@@ -580,16 +567,6 @@ export function RegistrationPage({
 
     try {
       const res = await apiSendOtp(clean, regCaptchaToken, regCaptchaText.trim());
-      const otpCode = res?.code || res?.simulatedOtp;
-      if (otpCode) {
-        setServerOtp(String(otpCode));
-        setEnteredOtp('');
-        setOtpToast({
-          mobile: clean,
-          otp: String(otpCode)
-        });
-      }
-
       if (res && res.success) {
         // Success
       } else {

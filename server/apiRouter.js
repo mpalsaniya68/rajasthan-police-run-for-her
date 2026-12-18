@@ -46,8 +46,7 @@ import {
   createSvgCaptcha,
   verifySvgCaptcha,
   sanitizeCsvCell,
-  selectResponseEncoding,
-  isOtpSimulationEnabled
+  selectResponseEncoding
 } from "./security.js";
 import {
   sendRegistrationNotification,
@@ -630,13 +629,11 @@ export async function handleApiRequest(req, res) {
         });
       }
 
-      const shouldSimulate = isOtpSimulationEnabled();
       return json({
         success: true,
         resetToken,
         username: u.username,
         maskedMobile: maskMobile(targetMobile),
-        simulatedOtp: shouldSimulate ? otpCode : undefined,
         message: `${maskMobile(targetMobile)} पर OTP भेज दिया गया है।`
       });
     }
@@ -1058,8 +1055,7 @@ export async function handleApiRequest(req, res) {
               success: true,
               message: "सुरक्षा OTP पहले ही भेजा जा चुका है।",
               expiresIn: Math.ceil((Number(r.expires_at) - now) / 1000),
-              alreadyActive: true,
-              simulated: isOtpSimulationEnabled()
+              alreadyActive: true
             });
           }
         }
@@ -1083,20 +1079,12 @@ export async function handleApiRequest(req, res) {
         console.warn("[OTP] Distributed save note:", e?.message);
       }
 
-      const notifRes = await sendRegistrationOtpNotification({ mobile, otp: result.code });
-      const shouldProvideCode = isOtpSimulationEnabled();
+      await sendRegistrationOtpNotification({ mobile, otp: result.code });
 
       return json({
         success: true,
-        message: notifRes.simulated
-          ? "सुरक्षा OTP सफलतापूर्वक भेजा गया (सैंडबॉक्स सिमुलेशन मोड)।"
-          : "सुरक्षा OTP आपके पंजीकृत मोबाइल नंबर पर SMS द्वारा भेजा गया।",
-        expiresIn: result.expiresIn,
-        simulated: notifRes.simulated,
-        ...(shouldProvideCode && {
-          code: result.code,
-          simulatedOtp: result.code
-        })
+        message: "सुरक्षा OTP आपके पंजीकृत मोबाइल नंबर पर SMS द्वारा भेजा गया।",
+        expiresIn: result.expiresIn
       });
     }
 
@@ -1446,25 +1434,17 @@ export async function handleApiRequest(req, res) {
         console.warn("[Pass OTP] Distributed save note:", e?.message);
       }
 
-      const notifRes = await sendPassOtpNotification({
+      await sendPassOtpNotification({
         mobile: r.mobile,
         otp: result.code,
         fullName: r.full_name || r.fullName
       });
-      const shouldProvideCode = isOtpSimulationEnabled();
 
       return json({
         success: true,
-        message: notifRes.simulated
-          ? `सुरक्षा OTP सैंडबॉक्स मोड में भेजा गया (${maskMobile(r.mobile)})।`
-          : `सुरक्षा OTP पंजीकृत मोबाइल ${maskMobile(r.mobile)} पर भेजा गया।`,
+        message: `सुरक्षा OTP पंजीकृत मोबाइल ${maskMobile(r.mobile)} पर भेजा गया।`,
         maskedMobile: maskMobile(r.mobile),
-        expiresIn: result.expiresIn,
-        simulated: notifRes.simulated,
-        ...(shouldProvideCode && {
-          code: result.code,
-          simulatedOtp: result.code
-        })
+        expiresIn: result.expiresIn
       });
     }
 
@@ -2490,14 +2470,11 @@ export async function handleApiRequest(req, res) {
           console.error("[Admin OTP Dispatch Error]:", err.message);
         });
       }
-      const shouldProvideAdminCode = isOtpSimulationEnabled();
-
       return json({
         success: true,
         requireOtp: true,
         tempToken,
-        maskedMobile: maskMobile(targetMobile),
-        simulatedOtp: shouldProvideAdminCode ? generatedOtp : undefined
+        maskedMobile: maskMobile(targetMobile)
       });
     }
 
@@ -2591,20 +2568,18 @@ export async function handleApiRequest(req, res) {
         expiresAt: Date.now() + 5 * 60 * 1000
       });
 
-      const notifRes = await sendAdminOtpNotification({
+      await sendAdminOtpNotification({
         mobile: targetMobile,
         otp: newOtp,
         username: user.username,
         role: user.role
       });
-      const shouldProvideAdminCode = isOtpSimulationEnabled();
 
       return json({
         success: true,
         message: "नया OTP अधिकृत मोबाइल नंबर पर भेज दिया गया है।",
         tempToken: newTempToken,
-        maskedMobile: maskMobile(targetMobile),
-        simulatedOtp: shouldProvideAdminCode ? newOtp : undefined
+        maskedMobile: maskMobile(targetMobile)
       });
     }
 
@@ -2727,8 +2702,7 @@ export async function handleApiRequest(req, res) {
           success: true,
           requireOtp: true,
           tempToken,
-          maskedMobile: maskMobile(targetMobile),
-          simulatedOtp: isOtpSimulationEnabled() ? generatedOtp : undefined
+          maskedMobile: maskMobile(targetMobile)
         });
       }
 
@@ -2769,7 +2743,7 @@ export async function handleApiRequest(req, res) {
         expiresAt: Date.now() + 5 * 60 * 1000
       });
 
-      const notifRes = await sendAdminOtpNotification({
+      await sendAdminOtpNotification({
         mobile: targetMobile,
         otp: generatedOtp,
         username: user.username,
@@ -2780,8 +2754,7 @@ export async function handleApiRequest(req, res) {
         success: true,
         requireOtp: true,
         tempToken,
-        maskedMobile: maskMobile(targetMobile),
-        simulatedOtp: isOtpSimulationEnabled() ? generatedOtp : undefined
+        maskedMobile: maskMobile(targetMobile)
       });
     }
 
@@ -3195,7 +3168,6 @@ export async function handleApiRequest(req, res) {
         }
       }
 
-      const shouldSimulateOtp = isOtpSimulationEnabled();
       const handoverNotifPayload = {
         mobile: runner.mobile,
         otp: code,
@@ -3215,7 +3187,6 @@ export async function handleApiRequest(req, res) {
         success: true,
         message: `OTP भेजा गया (+91 ${safeMaskedMobile})`,
         maskedMobile: safeMaskedMobile,
-        simulatedOtp: shouldSimulateOtp ? code : undefined,
         expiresInSeconds: 300
       });
     }

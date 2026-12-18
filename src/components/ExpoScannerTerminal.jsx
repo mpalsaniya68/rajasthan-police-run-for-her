@@ -112,7 +112,6 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
   const [handoverOtpCountdown, setHandoverOtpCountdown] = useState(0);
   const [handoverOtpError, setHandoverOtpError] = useState('');
   const [handoverOtpSuccess, setHandoverOtpSuccess] = useState('');
-  const [simulatedHandoverOtp, setSimulatedHandoverOtp] = useState('');
   const [handoverCaptchaToken, setHandoverCaptchaToken] = useState('');
   const [handoverCaptchaText, setHandoverCaptchaText] = useState('');
   const [handoverCaptchaRefresh, setHandoverCaptchaRefresh] = useState(0);
@@ -161,7 +160,6 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
     setHandoverOtpCountdown(0);
     setHandoverOtpError('');
     setHandoverOtpSuccess('');
-    setSimulatedHandoverOtp('');
     setPhysicalBibInput('');
     setPickupBy('');
     setIsSendingHandoverOtp(false);
@@ -1247,9 +1245,6 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
       if (res.ok && data.success) {
         setHandoverOtpSent(true);
         setHandoverOtpCountdown(60);
-        if (data.simulatedOtp) {
-          setSimulatedHandoverOtp(String(data.simulatedOtp));
-        }
         setHandoverOtpSuccess(data.message || `OTP भेजा गया (+91 ${data.maskedMobile || ''})`);
       } else {
         setHandoverCaptchaRefresh((k) => k + 1);
@@ -3161,47 +3156,6 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
                         </div>
                       ) : (
                         <div>
-                          {/* Simulated OTP badge for dev/demo/test mode */}
-                          {simulatedHandoverOtp && (
-                            <div style={{
-                              background: '#eff6ff',
-                              border: '1px solid #bfdbfe',
-                              borderRadius: '6px',
-                              padding: '8px 12px',
-                              marginBottom: '12px',
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'space-between',
-                              flexWrap: 'wrap',
-                              gap: '8px',
-                              fontSize: '0.82rem'
-                            }}>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#1e40af' }}>
-                                <KeyRound size={15} />
-                                <span>डेमो कोड: <strong style={{ letterSpacing: '1px' }}>{simulatedHandoverOtp}</strong></span>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setHandoverOtpInput(simulatedHandoverOtp);
-                                  if (handoverOtpError) setHandoverOtpError('');
-                                }}
-                                style={{
-                                  background: '#2563eb',
-                                  color: '#ffffff',
-                                  border: 'none',
-                                  borderRadius: '4px',
-                                  padding: '4px 10px',
-                                  fontSize: '0.75rem',
-                                  fontWeight: 700,
-                                  cursor: 'pointer'
-                                }}
-                              >
-                                स्वतः भरें (Auto-Fill)
-                              </button>
-                            </div>
-                          )}
-
                           <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
                             <input
                               type="text"

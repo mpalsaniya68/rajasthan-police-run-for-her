@@ -39,7 +39,6 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
   const [tempToken, setTempToken] = useState('');
   const [maskedMobile, setMaskedMobile] = useState('');
   const [enteredOtp, setEnteredOtp] = useState('');
-  const [simulatedOtp, setSimulatedOtp] = useState('');
   const [otpTimer, setOtpTimer] = useState(60);
   const [isVerifyingOtp, setIsVerifyingOtp] = useState(false);
   const [isResendingOtp, setIsResendingOtp] = useState(false);
@@ -49,7 +48,6 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
   const [fpIdentifier, setFpIdentifier] = useState('');
   const [fpResetToken, setFpResetToken] = useState('');
   const [fpMaskedMobile, setFpMaskedMobile] = useState('');
-  const [fpSimulatedOtp, setFpSimulatedOtp] = useState('');
   const [fpOtp, setFpOtp] = useState('');
   const [fpNewPassword, setFpNewPassword] = useState('');
   const [fpConfirmPassword, setFpConfirmPassword] = useState('');
@@ -114,7 +112,6 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
           setStep('otp');
           setTempToken(res.tempToken || '');
           setMaskedMobile(res.maskedMobile || '');
-          setSimulatedOtp(res.simulatedOtp || '');
           setOtpTimer(60);
           setEnteredOtp('');
           setErrorMessage('');
@@ -161,7 +158,6 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
         setStep('otp');
         setTempToken(res.tempToken || '');
         setMaskedMobile(res.maskedMobile || '');
-        setSimulatedOtp(res.simulatedOtp || '');
         setOtpTimer(60);
         setEnteredOtp('');
         setErrorMessage('');
@@ -236,9 +232,6 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
       if (res && res.success) {
         setOtpTimer(60);
         setOtpSuccessMessage("नया OTP अधिकृत मोबाइल पर भेज दिया गया है।");
-        if (res.simulatedOtp) {
-          setSimulatedOtp(res.simulatedOtp);
-        }
       } else {
         setErrorMessage(res?.error || "OTP पुनः भेजने में असमर्थ।");
       }
@@ -262,7 +255,6 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
     setFpIdentifier(accessType === 'expo' ? operatorName : username);
     setFpResetToken('');
     setFpMaskedMobile('');
-    setFpSimulatedOtp('');
     setFpOtp('');
     setFpNewPassword('');
     setFpConfirmPassword('');
@@ -296,7 +288,6 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
       if (res && res.success && res.resetToken) {
         setFpResetToken(res.resetToken);
         setFpMaskedMobile(res.maskedMobile || '');
-        setFpSimulatedOtp(res.simulatedOtp || '');
         setFpOtp('');
         setStep('forgot-reset');
       } else {
@@ -577,41 +568,6 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
                   </p>
                 </div>
 
-                {fpSimulatedOtp && (
-                  <div style={{
-                    background: '#eff6ff',
-                    border: '1px solid #bfdbfe',
-                    borderRadius: '6px',
-                    padding: '8px 12px',
-                    marginBottom: '14px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: '8px',
-                    fontSize: '0.8rem'
-                  }}>
-                    <span style={{ color: '#1e40af' }}>
-                      डेमो कोड: <strong style={{ letterSpacing: '1px' }}>{fpSimulatedOtp}</strong>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setFpOtp(fpSimulatedOtp)}
-                      style={{
-                        background: '#2563eb',
-                        color: '#ffffff',
-                        border: 'none',
-                        borderRadius: '4px',
-                        padding: '4px 8px',
-                        fontSize: '0.75rem',
-                        fontWeight: 700,
-                        cursor: 'pointer'
-                      }}
-                    >
-                      Auto-Fill
-                    </button>
-                  </div>
-                )}
-
                 {errorMessage && (
                   <div style={{
                     background: '#fef2f2',
@@ -738,42 +694,6 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
                     यह OTP 5 मिनट के लिए मान्य है
                   </p>
                 </div>
-
-                {/* Simulated OTP badge for dev/test mode when no live SMS gateway configured */}
-                {simulatedOtp && (
-                  <div style={{
-                    background: '#eff6ff',
-                    border: '1px solid #bfdbfe',
-                    borderRadius: '6px',
-                    padding: '10px 14px',
-                    marginBottom: '18px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    fontSize: '0.82rem'
-                  }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#1e40af' }}>
-                      <KeyRound size={16} />
-                      <span>डेमो कोड: <strong>{simulatedOtp}</strong></span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setEnteredOtp(simulatedOtp)}
-                      style={{
-                        background: '#2563eb',
-                        color: '#ffffff',
-                        border: 'none',
-                        borderRadius: '4px',
-                        padding: '4px 10px',
-                        fontSize: '0.75rem',
-                        fontWeight: 700,
-                        cursor: 'pointer'
-                      }}
-                    >
-                      स्वतः भरें (Auto-Fill)
-                    </button>
-                  </div>
-                )}
 
                 {/* OTP Resend Success Message */}
                 {otpSuccessMessage && (

@@ -8,7 +8,6 @@ import {
   createAdminToken,
   verifyAdminToken,
   getAppSecret,
-  isOtpSimulationEnabled,
   SlidingRateLimiter,
   otpManager
 } from "../server/security.js";
@@ -108,31 +107,6 @@ test("SMS outbox skips OTPs and retries non-OTP messages on recovery", async () 
 
   // stopSmsOutboxWorker resolves immediately when no retry is active
   await stopSmsOutboxWorker();
-});
-
-test("isOtpSimulationEnabled never leaks OTPs in production by default", () => {
-  const prevNodeEnv = process.env.NODE_ENV;
-  const prevSim = process.env.ENABLE_OTP_SIMULATION;
-  try {
-    process.env.NODE_ENV = "production";
-    delete process.env.ENABLE_OTP_SIMULATION;
-    assert.equal(isOtpSimulationEnabled(), false);
-
-    process.env.ENABLE_OTP_SIMULATION = "true";
-    assert.equal(isOtpSimulationEnabled(), true);
-
-    process.env.ENABLE_OTP_SIMULATION = "false";
-    assert.equal(isOtpSimulationEnabled(), false);
-
-    process.env.NODE_ENV = "development";
-    delete process.env.ENABLE_OTP_SIMULATION;
-    assert.equal(isOtpSimulationEnabled(), true);
-  } finally {
-    if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
-    else process.env.NODE_ENV = prevNodeEnv;
-    if (prevSim === undefined) delete process.env.ENABLE_OTP_SIMULATION;
-    else process.env.ENABLE_OTP_SIMULATION = prevSim;
-  }
 });
 
 test("SlidingRateLimiter and OtpManager bound in-memory maps", () => {
