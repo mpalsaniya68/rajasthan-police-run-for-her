@@ -25,6 +25,7 @@ import confetti from 'canvas-confetti';
 import QRCode from 'qrcode';
 import { apiRegister, apiSendOtp, apiVerifyOtp, apiSearchPass, apiSendPassOtp, apiVerifyPassOtp } from '../services/api';
 import { secureRandomToken } from '../utils/secureRandom';
+import { getOfflineJson } from '../utils/offlineStore';
 import SvgCaptcha from './SvgCaptcha';
 import {
   ALBERT_HALL_MAPS_URL,
@@ -197,10 +198,9 @@ export function RegistrationPage({
         // Fallback: Check local storage registrations & initial registrations
         const localList = (() => {
           try {
-            const saved = localStorage.getItem('rpm_registrations');
-            const arr = saved ? JSON.parse(saved) : [];
+            const arr = getOfflineJson('rpm_registrations', []);
             return Array.isArray(arr) ? arr : [];
-          } catch (e) {
+          } catch {
             return [];
           }
         })();

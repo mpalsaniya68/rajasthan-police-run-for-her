@@ -12,6 +12,7 @@ import { isJaipurDistrict } from '../data/mockData';
 import { formatCleanDistrictName, formatLocalizedDistrict } from '../utils/localization';
 import { useLanguage } from '../context/LanguageContext';
 import { secureRandomToken } from '../utils/secureRandom';
+import { getOfflineJson, setOfflineJson, hydrateOfflineStore } from '../utils/offlineStore';
 import SvgCaptcha from './SvgCaptcha';
 
 // Single-Window Marathon Security Guard: All verified runners valid at Albert Hall, Jaipur
@@ -172,7 +173,7 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
     const key = String(bibOrQuery || '').trim().toUpperCase();
     if (!key) return null;
     try {
-      const q = JSON.parse(localStorage.getItem('rpm_offline_handover_queue') || '[]');
+      const q = getOfflineJson('rpm_offline_handover_queue', []);
       return q.find(it => it && !it.needsCorrection && String(it.bibNumber || '').trim().toUpperCase() === key) || null;
     } catch {
       return null;
@@ -183,7 +184,7 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
     const key = String(bibOrQuery || '').trim().toUpperCase();
     if (!key) return false;
     try {
-      const cachedGate = JSON.parse(localStorage.getItem('rpm_gate_cache') || '[]');
+      const cachedGate = getOfflineJson('rpm_gate_cache', []);
       return cachedGate.some(entry => String(entry?.bib || '').trim().toUpperCase() === key && Boolean(entry?.gate));
     } catch {
       return false;
@@ -197,7 +198,7 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
       gateAdmissionsDuringLoadRef.current.add(key);
     }
     try {
-      const cachedGate = JSON.parse(localStorage.getItem('rpm_gate_cache') || '[]');
+      const cachedGate = getOfflineJson('rpm_gate_cache', []);
       let found = false;
       const nextCache = cachedGate.map(entry => {
         if (String(entry?.bib || '').trim().toUpperCase() === key) {
@@ -209,7 +210,7 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
       if (!found) {
         nextCache.push({ bib: key, qr: '', cat: String(cat || ''), gate: true });
       }
-      localStorage.setItem('rpm_gate_cache', JSON.stringify(nextCache));
+      setOfflineJson('rpm_gate_cache', nextCache);
       setGateCacheCount(nextCache.length);
       return true;
     } catch {
@@ -229,7 +230,7 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
     try {
       const map = JSON.parse(localStorage.getItem('rpm_local_gate_admitted') || '{}');
       if (map[key]) return map[key];
-      const q = JSON.parse(localStorage.getItem('rpm_offline_gate_queue') || '[]');
+      const q = getOfflineJson('rpm_offline_gate_queue', []);
       const queued = q.find(item => String(item?.bibNumber || '').trim().toUpperCase() === key);
       if (queued) return { time: queued.queuedAt || 'ऑफलाइन कतार' };
     } catch {}
@@ -297,25 +298,46 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
   const handleVerifyRunnerRef = useRef(null);
   const [handoverConflicts, setHandoverConflicts] = useState(() => {
     try {
-      const q = JSON.parse(localStorage.getItem('rpm_offline_handover_queue') || '[]');
+      const q = getOfflineJson('rpm_offline_handover_queue', []);
       return q.filter(item => item && item.needsCorrection);
     } catch { return []; }
   });
   const [pickupBy, setPickupBy] = useState('');
   const [tshirtStock, setTshirtStock] = useState([]);
   const [offlineHandoverCount, setOfflineHandoverCount] = useState(() => {
-    try { return JSON.parse(localStorage.getItem('rpm_offline_handover_queue') || '[]').length; } catch { return 0; }
+    try { return getOfflineJson('rpm_offline_handover_queue', []).length; } catch { return 0; }
   });
   const [offlineGateCount, setOfflineGateCount] = useState(() => {
-    try { return JSON.parse(localStorage.getItem('rpm_offline_gate_queue') || '[]').length; } catch { return 0; }
+    try { return getOfflineJson('rpm_offline_gate_queue', []).length; } catch { return 0; }
   });
   const [gateCacheCount, setGateCacheCount] = useState(() => {
-    try { return JSON.parse(localStorage.getItem('rpm_gate_cache') || '[]').length; } catch { return 0; }
+    try { return getOfflineJson('rpm_gate_cache', []).length; } catch { return 0; }
   });
 
   useEffect(() => {
     continuousScanRef.current = continuousScan;
   }, [continuousScan]);
+
+  useEffect(() => {
+    let active = true;
+    void hydrateOfflineStore([
+      'rpm_gate_cache',
+      'rpm_offline_handover_queue',
+      'rpm_offline_gate_queue',
+      'rpm_collected_kits',
+      'rpm_registrations'
+    ]).then(() => {
+      if (!active) return;
+      const hq = getOfflineJson('rpm_offline_handover_queue', []);
+      const gq = getOfflineJson('rpm_offline_gate_queue', []);
+      const gc = getOfflineJson('rpm_gate_cache', []);
+      setHandoverConflicts(hq.filter(item => item && item.needsCorrection));
+      setOfflineHandoverCount(hq.length);
+      setOfflineGateCount(gq.length);
+      setGateCacheCount(gc.length);
+    });
+    return () => { active = false; };
+  }, []);
 
   // Volunteer Logged-in Operator Distribution & Scan History
   const [volunteerScans, setVolunteerScans] = useState([]);
@@ -336,8 +358,8 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
 
           // Auto-reconcile client cache with central server authoritative truth
           try {
-            const storedKits = JSON.parse(localStorage.getItem('rpm_collected_kits') || '{}');
-            const pendingQueue = JSON.parse(localStorage.getItem('rpm_offline_handover_queue') || '[]');
+            const storedKits = getOfflineJson('rpm_collected_kits', {});
+            const pendingQueue = getOfflineJson('rpm_offline_handover_queue', []);
             const pendingHandoverBibs = new Set(
               (Array.isArray(pendingQueue) ? pendingQueue : [])
                 .filter(it => it && !it.needsCorrection)
@@ -353,7 +375,7 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
               }
             });
             if (cacheChanged) {
-              localStorage.setItem('rpm_collected_kits', JSON.stringify(storedKits));
+              setOfflineJson('rpm_collected_kits', storedKits);
             }
           } catch (cacheErr) {
             console.warn('Roster cache reconciliation note:', cacheErr);
@@ -875,7 +897,7 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
       };
     } else if (parsedQr && parsedQr.bib) {
       const bibUpper = String(parsedQr.bib).toUpperCase();
-      const collectedKits = JSON.parse(localStorage.getItem('rpm_collected_kits') || '{}');
+      const collectedKits = getOfflineJson('rpm_collected_kits', {});
       const pendingOff = getPendingOfflineHandover(bibUpper);
       const isLocallyCollected = Boolean(collectedKits[bibUpper] || pendingOff);
       const collInfo = collectedKits[bibUpper];
@@ -900,8 +922,8 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
     } else {
       // Check local storage registry for bib / mobile lookup (< 1ms)
       try {
-        const saved = localStorage.getItem('rpm_registrations');
-        const list = saved ? JSON.parse(saved) : [];
+        const savedList = getOfflineJson('rpm_registrations', []);
+        const list = Array.isArray(savedList) ? savedList : [];
 
         const foundLocal = list.find(r => {
           const rMobDigits = (r.mobile || '').replace(/\D/g, '');
@@ -915,7 +937,7 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
         });
 
         if (foundLocal) {
-          const collectedKits = JSON.parse(localStorage.getItem('rpm_collected_kits') || '{}');
+          const collectedKits = getOfflineJson('rpm_collected_kits', {});
           const isCollected = !!(foundLocal.kitCollected || foundLocal.bibCollected || collectedKits[foundLocal.bibNumber?.toUpperCase()]);
           const collInfo = collectedKits[foundLocal.bibNumber?.toUpperCase()];
 
@@ -1006,15 +1028,15 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
           const bibKey = (dbRunner.bibNumber || dbRunner.bib_number || targetBibOrQuery).toUpperCase();
           const pendingOffline = getPendingOfflineHandover(bibKey);
           try {
-            const collectedKits = JSON.parse(localStorage.getItem('rpm_collected_kits') || '{}');
+            const collectedKits = getOfflineJson('rpm_collected_kits', {});
             if (!isCollectedInDb && !pendingOffline) {
               if (collectedKits[bibKey]) {
                 delete collectedKits[bibKey];
-                localStorage.setItem('rpm_collected_kits', JSON.stringify(collectedKits));
+                setOfflineJson('rpm_collected_kits', collectedKits);
               }
             } else if (isCollectedInDb) {
               collectedKits[bibKey] = { time: dbCollectedAt || 'पूर्व में', by: dbCollectedBy || 'काउंटर' };
-              localStorage.setItem('rpm_collected_kits', JSON.stringify(collectedKits));
+              setOfflineJson('rpm_collected_kits', collectedKits);
             }
           } catch (cacheErr) {
             console.warn('Cache reconciliation error:', cacheErr);
@@ -1106,7 +1128,7 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
     // Check Gate Marshal offline cache in gate mode for BOTH JSON QR and plain-bib input
     if (terminalMode === 'gate' && (centralUnavailable || !initialFound)) {
       try {
-        const cachedGate = JSON.parse(localStorage.getItem('rpm_gate_cache') || '[]');
+        const cachedGate = getOfflineJson('rpm_gate_cache', []);
         const resolvedLookupBib = String(initialFound?.bibNumber || targetBibOrQuery).trim().toUpperCase();
         const localMarker = getLocalGateAdmitted(resolvedLookupBib);
         const match = cachedGate.find(item =>
@@ -1348,16 +1370,16 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
 
     const markLocalKitCollected = (details = null) => {
       try {
-        const collectedKits = JSON.parse(localStorage.getItem('rpm_collected_kits') || '{}');
+        const collectedKits = getOfflineJson('rpm_collected_kits', {});
         const existingKit = collectedKits[currentBibUpper] || {};
         const recTime = details ? (details.time ?? existingKit.time ?? handoverTarget.kitCollectedAt ?? null) : nowStr;
         const recBy = details ? (details.by ?? existingKit.by ?? handoverTarget.collectedBy ?? null) : operatorStr;
         const recPhysBib = details ? (details.physicalBibNumber ?? existingKit.physicalBibNumber ?? handoverTarget.physicalBibNumber ?? null) : (assignedPhysicalBib || null);
         collectedKits[currentBibUpper] = { time: recTime, by: recBy, physicalBibNumber: recPhysBib };
-        localStorage.setItem('rpm_collected_kits', JSON.stringify(collectedKits));
+        setOfflineJson('rpm_collected_kits', collectedKits);
 
-        const saved = localStorage.getItem('rpm_registrations');
-        const list = saved ? JSON.parse(saved) : [];
+        const savedList = getOfflineJson('rpm_registrations', []);
+        const list = Array.isArray(savedList) ? savedList : [];
         const updated = list.map(r => {
           if (r.id === handoverTarget.id || (r.bibNumber && r.bibNumber.toUpperCase() === currentBibUpper)) {
             return {
@@ -1372,7 +1394,7 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
           }
           return r;
         });
-        localStorage.setItem('rpm_registrations', JSON.stringify(updated));
+        setOfflineJson('rpm_registrations', updated);
       } catch (e) {
         console.warn('Local handover storage error:', e);
       }
@@ -1429,10 +1451,10 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
             return r;
           }));
           try {
-            const offlineQ = JSON.parse(localStorage.getItem('rpm_offline_handover_queue') || '[]');
+            const offlineQ = getOfflineJson('rpm_offline_handover_queue', []);
             const nextQ = offlineQ.filter(it => String(it?.bibNumber || '').trim().toUpperCase() !== currentBibUpper);
             if (nextQ.length !== offlineQ.length) {
-              localStorage.setItem('rpm_offline_handover_queue', JSON.stringify(nextQ));
+              setOfflineJson('rpm_offline_handover_queue', nextQ);
               setOfflineHandoverCount(nextQ.length);
               setHandoverConflicts(nextQ.filter(it => it && it.needsCorrection));
             }
@@ -1466,10 +1488,10 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
       if (data.success) {
         markLocalKitCollected();
         try {
-          const offlineQ = JSON.parse(localStorage.getItem('rpm_offline_handover_queue') || '[]');
+          const offlineQ = getOfflineJson('rpm_offline_handover_queue', []);
           const nextQ = offlineQ.filter(it => String(it?.bibNumber || '').trim().toUpperCase() !== currentBibUpper);
           if (nextQ.length !== offlineQ.length) {
-            localStorage.setItem('rpm_offline_handover_queue', JSON.stringify(nextQ));
+            setOfflineJson('rpm_offline_handover_queue', nextQ);
             setOfflineHandoverCount(nextQ.length);
             setHandoverConflicts(nextQ.filter(it => it && it.needsCorrection));
           }
@@ -1526,7 +1548,7 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
       }
       let persistedOffline = false;
       try {
-        const offlineQ = JSON.parse(localStorage.getItem('rpm_offline_handover_queue') || '[]');
+        const offlineQ = getOfflineJson('rpm_offline_handover_queue', []);
         const nextItem = {
           queueId: createQueueId(),
           runnerId: handoverTarget.id,
@@ -1545,7 +1567,7 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
         } else {
           offlineQ.push(nextItem);
         }
-        localStorage.setItem('rpm_offline_handover_queue', JSON.stringify(offlineQ));
+        setOfflineJson('rpm_offline_handover_queue', offlineQ);
         setOfflineHandoverCount(offlineQ.length);
         setHandoverConflicts(offlineQ.filter(it => it && it.needsCorrection));
         persistedOffline = true;
@@ -1631,11 +1653,11 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
     if (!isCollected && runner.bibNumber) {
       // Purge any stale optimistic cache for this runner
       try {
-        const stored = JSON.parse(localStorage.getItem('rpm_collected_kits') || '{}');
+        const stored = getOfflineJson('rpm_collected_kits', {});
         const bibKey = runner.bibNumber.toUpperCase();
         if (stored[bibKey]) {
           delete stored[bibKey];
-          localStorage.setItem('rpm_collected_kits', JSON.stringify(stored));
+          setOfflineJson('rpm_collected_kits', stored);
         }
       } catch (cacheErr) {
         console.warn('Cache clear note:', cacheErr);
@@ -1789,7 +1811,7 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
         const queuedAt = new Date().toISOString();
         const queueId = createQueueId();
         try {
-          const offlineGateQ = JSON.parse(localStorage.getItem('rpm_offline_gate_queue') || '[]');
+          const offlineGateQ = getOfflineJson('rpm_offline_gate_queue', []);
           offlineGateQ.push({
             queueId,
             runnerId: target.id,
@@ -1798,7 +1820,7 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
             marshalName: currentUser?.fullName || 'गेट मार्शल',
             queuedAt
           });
-          localStorage.setItem('rpm_offline_gate_queue', JSON.stringify(offlineGateQ));
+          setOfflineJson('rpm_offline_gate_queue', offlineGateQ);
           setOfflineGateCount(offlineGateQ.length);
           persistedGateOffline = true;
         } catch (storageErr) {
@@ -1880,7 +1902,7 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
     isSyncingQueuesRef.current = true;
     try {
       const getItemId = (it) => it?.queueId || `${it?.bibNumber || ''}_${it?.queuedAt || ''}`;
-      const rawHQueue = JSON.parse(localStorage.getItem('rpm_offline_handover_queue') || '[]');
+      const rawHQueue = getOfflineJson('rpm_offline_handover_queue', []);
       if (rawHQueue.length > 0) {
         const ackedIds = new Set();
         const itemMetaUpdates = new Map();
@@ -1923,20 +1945,20 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
             }
           } catch {}
         }
-        const latestHQueue = JSON.parse(localStorage.getItem('rpm_offline_handover_queue') || '[]');
+        const latestHQueue = getOfflineJson('rpm_offline_handover_queue', []);
         const nextHQueue = latestHQueue
           .filter(it => !ackedIds.has(getItemId(it)))
           .map(it => {
             const meta = itemMetaUpdates.get(getItemId(it));
             return meta ? { ...it, ...meta } : it;
           });
-        localStorage.setItem('rpm_offline_handover_queue', JSON.stringify(nextHQueue));
+        setOfflineJson('rpm_offline_handover_queue', nextHQueue);
         setOfflineHandoverCount(nextHQueue.length);
         setHandoverConflicts(nextHQueue.filter(it => it && it.needsCorrection));
         if (ackedIds.size > 0) fetchVolunteerHistory();
       }
 
-      const rawGQueue = JSON.parse(localStorage.getItem('rpm_offline_gate_queue') || '[]');
+      const rawGQueue = getOfflineJson('rpm_offline_gate_queue', []);
       if (rawGQueue.length > 0) {
         const ackedGateIds = new Set();
         const ackedGateBibSet = new Set();
@@ -1974,7 +1996,7 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
             }
           }
           try {
-            const cachedGate = JSON.parse(localStorage.getItem('rpm_gate_cache') || '[]');
+            const cachedGate = getOfflineJson('rpm_gate_cache', []);
             const seenBibs = new Set();
             const nextCache = cachedGate.map(entry => {
               const eBib = String(entry?.bib || '').trim().toUpperCase();
@@ -1989,7 +2011,7 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
                 nextCache.push({ bib: ackBib, qr: '', cat: '', gate: true });
               }
             }
-            localStorage.setItem('rpm_gate_cache', JSON.stringify(nextCache));
+            setOfflineJson('rpm_gate_cache', nextCache);
             setGateCacheCount(nextCache.length);
             cachePersisted = true;
           } catch {
@@ -1997,14 +2019,14 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
           }
         }
         if (cachePersisted && (ackedGateIds.size > 0 || gateMetaUpdates.size > 0)) {
-          const latestGQueue = JSON.parse(localStorage.getItem('rpm_offline_gate_queue') || '[]');
+          const latestGQueue = getOfflineJson('rpm_offline_gate_queue', []);
           const nextGQueue = latestGQueue
             .filter(it => !ackedGateIds.has(getItemId(it)))
             .map(it => {
               const meta = gateMetaUpdates.get(getItemId(it));
               return meta ? { ...it, ...meta } : it;
             });
-          localStorage.setItem('rpm_offline_gate_queue', JSON.stringify(nextGQueue));
+          setOfflineJson('rpm_offline_gate_queue', nextGQueue);
           setOfflineGateCount(nextGQueue.length);
           if (ackedGateBibSet.size > 0) {
             clearLocalGateAdmitted(Array.from(ackedGateBibSet));
@@ -2019,8 +2041,8 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
         void syncOfflineQueues();
       } else {
         try {
-          const remH = JSON.parse(localStorage.getItem('rpm_offline_handover_queue') || '[]').some(it => it && !it.needsCorrection);
-          const remG = JSON.parse(localStorage.getItem('rpm_offline_gate_queue') || '[]').some(it => it && !it.needsCorrection);
+          const remH = getOfflineJson('rpm_offline_handover_queue', []).some(it => it && !it.needsCorrection);
+          const remG = getOfflineJson('rpm_offline_gate_queue', []).some(it => it && !it.needsCorrection);
           if ((remH || remG) && isMountedRef.current && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
             scheduleOfflineRetry(false);
           } else if (!remH && !remG) {
@@ -2068,7 +2090,7 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
           for (const b of Object.keys(localAdmitted)) {
             if (b) admittedBibs.add(String(b).trim().toUpperCase());
           }
-          const gQueue = JSON.parse(localStorage.getItem('rpm_offline_gate_queue') || '[]');
+          const gQueue = getOfflineJson('rpm_offline_gate_queue', []);
           for (const q of gQueue) {
             if (q && !q.needsCorrection && q.bibNumber) {
               admittedBibs.add(String(q.bibNumber).trim().toUpperCase());
@@ -2090,7 +2112,7 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
           }
         }
         if (cancelled || gateAdmissionsDuringLoadRef.current !== loadAdmissions) return;
-        localStorage.setItem('rpm_gate_cache', JSON.stringify(mergedEntries));
+        setOfflineJson('rpm_gate_cache', mergedEntries);
         localStorage.setItem('rpm_gate_cache_complete', 'true');
         setGateCacheCount(mergedEntries.length);
         setGateCacheComplete(true);

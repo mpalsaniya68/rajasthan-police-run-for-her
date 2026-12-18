@@ -23,6 +23,7 @@ import { FAQSection } from './components/FAQSection';
 import { useLanguage } from './context/LanguageContext';
 import { apiGetPublicAnnouncement } from './services/api';
 import { sanitizeRegistrationForStorage } from './utils/secureRandom';
+import { getOfflineJson, setOfflineJson, hydrateOfflineStore } from './utils/offlineStore';
 
 const REGISTRATION_DEADLINE_MS = Date.parse('2027-01-24T07:00:00+05:30');
 
@@ -102,24 +103,36 @@ export default function App() {
     return 'home';
   });
 
-  // Persistent registrations state
+  // Persistent registrations state (hydrated from IndexedDB)
+  const normalizeSavedRegistrations = (parsed) => {
+    if (!Array.isArray(parsed) || parsed.length === 0) return INITIAL_REGISTRATIONS;
+    const madan = parsed.find(r => r.id === 'P-2fdfdd3a' || r.bibNumber === 'RJ-21K-1009');
+    const others = parsed.filter(r => r.id !== 'P-2fdfdd3a' && r.bibNumber !== 'RJ-21K-1009');
+    const madanClean = madan
+      ? { ...madan, fullName: 'Madan Palsaniya' }
+      : INITIAL_REGISTRATIONS[0];
+    return [madanClean, ...others];
+  };
+
   const [registrations, setRegistrations] = useState(() => {
     try {
-      const saved = localStorage.getItem('rpm_registrations');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        const madan = parsed.find(r => r.id === 'P-2fdfdd3a' || r.bibNumber === 'RJ-21K-1009');
-        const others = parsed.filter(r => r.id !== 'P-2fdfdd3a' && r.bibNumber !== 'RJ-21K-1009');
-        const madanClean = madan 
-          ? { ...madan, fullName: 'Madan Palsaniya' } 
-          : INITIAL_REGISTRATIONS[0];
-        return [madanClean, ...others];
-      }
-      return INITIAL_REGISTRATIONS;
-    } catch (e) {
+      const saved = getOfflineJson('rpm_registrations', null);
+      return saved ? normalizeSavedRegistrations(saved) : INITIAL_REGISTRATIONS;
+    } catch {
       return INITIAL_REGISTRATIONS;
     }
   });
+
+  useEffect(() => {
+    let active = true;
+    void hydrateOfflineStore(['rpm_registrations']).then((loaded) => {
+      if (!active) return;
+      if (Array.isArray(loaded.rpm_registrations) && loaded.rpm_registrations.length > 0) {
+        setRegistrations(normalizeSavedRegistrations(loaded.rpm_registrations));
+      }
+    });
+    return () => { active = false; };
+  }, []);
 
   const [selectedCategoryForModal, setSelectedCategoryForModal] = useState("");
   const [selectedDistrictForRegister, setSelectedDistrictForRegister] = useState("JPR-COMM");
@@ -301,7 +314,7 @@ export default function App() {
     try {
 
       const safeRegistrations = Array.isArray(registrations) ? registrations.map(sanitizeRegistrationForStorage) : [];
-      localStorage.setItem('rpm_registrations', JSON.stringify(safeRegistrations));
+      setOfflineJson('rpm_registrations', safeRegistrations);
 
     } catch (e) {
 
