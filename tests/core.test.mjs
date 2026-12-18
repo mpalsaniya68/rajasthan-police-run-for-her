@@ -150,11 +150,25 @@ test("SlidingRateLimiter and OtpManager bound in-memory maps", () => {
   const prevMax = otpManager.maxEntries;
   otpManager.maxEntries = 3;
   try {
-    otpManager.sendOtp("9829000001");
-    otpManager.sendOtp("9829000002");
-    otpManager.sendOtp("9829000003");
-    otpManager.sendOtp("9829000004");
-    assert.ok(otpManager.store.size <= 3);
+    const r1 = otpManager.sendOtp("9829000001");
+    const r2 = otpManager.sendOtp("9829000002");
+    const r3 = otpManager.sendOtp("9829000003");
+    assert.equal(r1.success, true);
+    assert.equal(r2.success, true);
+    assert.equal(r3.success, true);
+
+    // Store is full of live OTPs; a 4th new mobile must be rejected without evicting live OTPs
+    const r4 = otpManager.sendOtp("9829000004");
+    assert.equal(r4.success, false);
+    assert.equal(otpManager.store.size, 3);
+
+    // Existing mobile renewal succeeds even at capacity
+    otpManager.store.get("9829000001").sentAt = Date.now() - 60000;
+    const r1Renew = otpManager.sendOtp("9829000001");
+    assert.equal(r1Renew.success, true);
+
+    // All live OTPs remain verifiable
+    assert.equal(otpManager.verifyOtp("9829000002", r2.code).success, true);
   } finally {
     otpManager.maxEntries = prevMax;
     otpManager.store.clear();
@@ -167,6 +181,8 @@ test("resolveDistrictDisplayName maps Jaipur and non-Jaipur districts accurately
   assert.equal(resolveDistrictDisplayName("udaipur"), "Udaipur");
   assert.equal(resolveDistrictDisplayName("UDR"), "Udaipur");
   assert.equal(resolveDistrictDisplayName("jodhpur"), "Jodhpur");
+  assert.equal(typeof resolveDistrictDisplayName("constructor"), "string");
+  assert.equal(resolveDistrictDisplayName("constructor"), "Constructor");
 });
 
 test("getAppSecret requires strong APP_SECRET in production", () => {

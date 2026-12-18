@@ -660,11 +660,6 @@ class OtpManager {
         this.store.delete(k);
       }
     }
-    while (this.store.size >= this.maxEntries) {
-      const oldestKey = this.store.keys().next().value;
-      if (oldestKey === undefined) break;
-      this.store.delete(oldestKey);
-    }
   }
 
   sendOtp(mobile) {
@@ -682,8 +677,14 @@ class OtpManager {
       };
     }
 
-    if (this.store.size >= this.maxEntries) {
+    if (!existing && this.store.size >= this.maxEntries) {
       this._pruneExpired(now);
+      if (this.store.size >= this.maxEntries) {
+        return {
+          success: false,
+          message: "OTP सेवा अभी व्यस्त है। कृपया थोड़ी देर बाद पुनः प्रयास करें।"
+        };
+      }
     }
 
     // Cryptographically secure 6-digit OTP

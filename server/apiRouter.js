@@ -1054,18 +1054,12 @@ export async function handleApiRequest(req, res) {
         if (existingRow.rows.length > 0) {
           const r = existingRow.rows[0];
           if (now < Number(r.expires_at) && (now - Number(r.sent_at || 0) < 45000)) {
-            const activeCode = String(r.code);
-            const shouldProvideCode = isOtpSimulationEnabled();
             return json({
               success: true,
               message: "सुरक्षा OTP पहले ही भेजा जा चुका है।",
               expiresIn: Math.ceil((Number(r.expires_at) - now) / 1000),
               alreadyActive: true,
-              simulated: true,
-              ...(shouldProvideCode && {
-                code: activeCode,
-                simulatedOtp: activeCode
-              })
+              simulated: isOtpSimulationEnabled()
             });
           }
         }

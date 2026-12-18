@@ -190,7 +190,7 @@ export function resolveDistrictDisplayName(districtId = "") {
   const raw = String(districtId || "").trim();
   if (!raw) return "जयपुर (Jaipur)";
   const norm = raw.toLowerCase().replace(/[-\s]+/g, "_");
-  if (DISTRICT_DISPLAY_NAMES[norm]) {
+  if (Object.prototype.hasOwnProperty.call(DISTRICT_DISPLAY_NAMES, norm)) {
     return DISTRICT_DISPLAY_NAMES[norm];
   }
   return raw
