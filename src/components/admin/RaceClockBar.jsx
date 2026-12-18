@@ -27,7 +27,7 @@ export function RaceClockBar({
         </span>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
           {clockError && (
-            <span style={{ color: '#b91c1c', fontSize: '0.76rem', fontWeight: 700 }}>
+            <span role="alert" style={{ color: '#b91c1c', fontSize: '0.76rem', fontWeight: 700 }}>
               {clockError}
             </span>
           )}
@@ -40,14 +40,34 @@ export function RaceClockBar({
               {isHindi ? 'फिर कोशिश करें' : 'Retry'}
             </button>
           )}
-          <span style={{ fontSize: '0.72rem', fontWeight: 700, padding: '3px 8px', borderRadius: '12px', background: sseLiveConnected ? '#dcfce7' : '#f1f5f9', color: sseLiveConnected ? '#15803d' : '#64748b', border: '1px solid #cbd5e1' }}>
+          {canManageClock && onClearClock && clockLoadStatus === 'loaded' && Boolean(raceClocks?.all?.gunStartIso) && (
+            <button
+              type="button"
+              onClick={() => onClearClock('all')}
+              disabled={Boolean(startingClockCat)}
+              style={{
+                background: '#ffffff',
+                color: '#b91c1c',
+                border: '1px solid #fecaca',
+                padding: '4px 9px',
+                borderRadius: '5px',
+                fontSize: '0.72rem',
+                fontWeight: 700,
+                cursor: startingClockCat ? 'not-allowed' : 'pointer'
+              }}
+            >
+              {isHindi ? 'सभी हटाएं' : 'Clear All'}
+            </button>
+          )}
+          <span aria-live="polite" style={{ fontSize: '0.72rem', fontWeight: 700, padding: '3px 8px', borderRadius: '12px', background: sseLiveConnected ? '#dcfce7' : '#f1f5f9', color: sseLiveConnected ? '#15803d' : '#64748b', border: '1px solid #cbd5e1' }}>
             {sseLiveConnected ? '● LIVE SSE' : '○ SSE Offline'}
           </span>
         </div>
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '8px' }}>
         {RACE_CLOCK_CATEGORIES.map((catClock) => {
-          const entry = raceClocks[catClock.id] || raceClocks.all;
+          const hasOwnClock = Object.prototype.hasOwnProperty.call(raceClocks, catClock.id);
+          const entry = hasOwnClock ? raceClocks[catClock.id] : raceClocks.all;
           const isStarted = Boolean(entry?.gunStartIso);
           const isBusy = startingClockCat === catClock.id;
           return (
@@ -75,7 +95,7 @@ export function RaceClockBar({
                     {isHindi ? 'लोड नहीं हो सका' : 'Unavailable'}
                   </span>
                 ) : isStarted ? (
-                  <span style={{ fontFamily: 'monospace', fontSize: '0.76rem', fontWeight: 700, color: '#047857' }}>
+                  <span style={{ fontFamily: 'monospace', fontVariantNumeric: 'tabular-nums', fontSize: '0.76rem', fontWeight: 700, color: '#047857' }}>
                     {new Date(entry.gunStartIso).toLocaleTimeString('en-IN', { hour12: false, timeZone: 'Asia/Kolkata' })} IST
                   </span>
                 ) : (

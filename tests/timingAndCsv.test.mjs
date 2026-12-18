@@ -4,6 +4,7 @@ import { createAdminToken, verifyAdminToken } from "../server/security.js";
 import { sanitizeDistrictParam, buildParticipantFilterWhere } from "../server/lib/participantFilters.js";
 import {
   setRaceFlagOff,
+  clearRaceFlagOff,
   getRaceFlagOffState,
   enqueueTimingScan
 } from "../server/timingQueue.js";
@@ -39,6 +40,17 @@ test("setRaceFlagOff preserves per-category clocks independently", () => {
   const clocks = getRaceFlagOffState();
   assert.equal(clocks["21k"]?.gunStartAtMs, t21);
   assert.equal(clocks["10k"]?.gunStartAtMs, t10);
+});
+
+test("clearRaceFlagOff preserves explicit cleared state without inheriting all", () => {
+  const tAll = Date.UTC(2027, 0, 24, 0, 30, 0);
+  setRaceFlagOff("all", tAll, "test_admin");
+  clearRaceFlagOff("21k");
+  const clocks = getRaceFlagOffState();
+  assert.equal(clocks.all?.gunStartAtMs, tAll);
+  assert.equal(Object.prototype.hasOwnProperty.call(clocks, "21k"), true);
+  assert.equal(clocks["21k"], null);
+  assert.equal(Object.prototype.hasOwnProperty.call(clocks, "5k"), false);
 });
 
 test("enqueueTimingScan rejects invalid payloads cleanly", async () => {

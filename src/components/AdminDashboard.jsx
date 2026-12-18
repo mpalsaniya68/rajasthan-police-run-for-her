@@ -302,7 +302,9 @@ export function AdminDashboard({
   const handleStartRaceClock = async (categoryId = 'all') => {
     const token = sessionStorage.getItem('rajpol_admin_token');
     if (!token || startingClockCat || clockLoadStatus !== 'loaded') return;
-    if ((raceClocks[categoryId] || raceClocks.all)?.gunStartIso) {
+    const hasOwnClock = Object.prototype.hasOwnProperty.call(raceClocks, categoryId);
+    const currentEntry = hasOwnClock ? raceClocks[categoryId] : raceClocks.all;
+    if (currentEntry?.gunStartIso) {
       const catLabel = categoryId === 'all' ? 'All' : categoryId.toUpperCase();
       const confirmMsg = isHindi
         ? `${catLabel} का रेस टाइम पहले से शुरू है। क्या आप इसे अभी के समय पर रीसेट करना चाहते हैं?`
@@ -339,11 +341,14 @@ export function AdminDashboard({
   const handleClearRaceClock = async (categoryId = 'all') => {
     const token = sessionStorage.getItem('rajpol_admin_token');
     if (!token || startingClockCat || clockLoadStatus !== 'loaded') return;
-    const targetCat = raceClocks[categoryId] ? categoryId : 'all';
-    const catLabel = categoryId === 'all' ? 'All' : categoryId.toUpperCase();
-    const confirmMsg = isHindi
-      ? `${catLabel} का रेस टाइम हटाकर फिर से 'शुरू नहीं हुआ' करना चाहते हैं?`
-      : `Clear ${catLabel} Race Clock back to Not Started?`;
+    const targetCat = String(categoryId || 'all').toLowerCase();
+    const confirmMsg = targetCat === 'all'
+      ? (isHindi
+          ? 'क्या आप सभी श्रेणियों का साझा (All) रेस टाइम हटाकर फिर से \'शुरू नहीं हुआ\' करना चाहते हैं?'
+          : 'Clear the shared All-Categories Race Clock back to Not Started for all categories without an override?')
+      : (isHindi
+          ? `${targetCat.toUpperCase()} का रेस टाइम हटाकर फिर से 'शुरू नहीं हुआ' करना चाहते हैं?`
+          : `Clear ${targetCat.toUpperCase()} Race Clock back to Not Started?`);
     if (!window.confirm(confirmMsg)) return;
     clockMutationGenRef.current += 1;
     setStartingClockCat(categoryId);

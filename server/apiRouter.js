@@ -96,6 +96,13 @@ function invalidateAdminStatsCache() {
   adminStatsCache.clear();
 }
 
+let raceClockMutationChain = Promise.resolve();
+function withRaceClockMutationLock(fn) {
+  const next = raceClockMutationChain.then(fn, fn);
+  raceClockMutationChain = next.catch(() => {});
+  return next;
+}
+
 export function cacheParticipant(p) {
   if (!p) return;
   const runner = { ...p };
@@ -3707,16 +3714,19 @@ export async function handleApiRequest(req, res) {
       const categoryId = String(body?.categoryId || "all").toLowerCase();
       const actor = adminUser.fullName || adminUser.username || "phq_admin";
       if (body?.action === "clear") {
-        try {
-          await db.execute({
-            sql: "INSERT INTO audit_logs (actor, action, details, ip, created_at) VALUES (?, 'RACE_FLAG_OFF', ?, ?, ?)",
-            args: [actor, JSON.stringify({ categoryId, cleared: true, clearedBy: actor }), clientIp, getIstMysqlDatetime()]
-          });
-        } catch {
-          return error("रेस टाइम हटाने में त्रुटि हुई। कृपया पुनः प्रयास करें।", 500);
-        }
-        clearRaceFlagOff(categoryId);
-        return json({ success: true, categoryId, cleared: true, clocks: getRaceFlagOffState() });
+        return await withRaceClockMutationLock(async () => {
+          try {
+            await db.execute({
+              sql: "INSERT INTO audit_logs (actor, action, details, ip, created_at) VALUES (?, 'RACE_FLAG_OFF', ?, ?, ?)",
+              args: [actor, JSON.stringify({ categoryId, cleared: true, clearedBy: actor }), clientIp, getIstMysqlDatetime()]
+            });
+          } catch (err) {
+            console.error("[RaceClock] Clear audit insert failed:", err?.message || err);
+            return error("रेस टाइम हटाने में त्रुटि हुई। कृपया पुनः प्रयास करें।", 500);
+          }
+          clearRaceFlagOff(categoryId);
+          return json({ success: true, categoryId, cleared: true, clocks: getRaceFlagOffState() });
+        });
       }
       const gunStartAtMs = Number(body?.gunStartAtMs) || Date.now();
       const pendingEntry = {
@@ -3724,16 +3734,19 @@ export async function handleApiRequest(req, res) {
         gunStartIso: new Date(gunStartAtMs).toISOString(),
         startedBy: actor
       };
-      try {
-        await db.execute({
-          sql: "INSERT INTO audit_logs (actor, action, details, ip, created_at) VALUES (?, 'RACE_FLAG_OFF', ?, ?, ?)",
-          args: [actor, JSON.stringify({ categoryId, ...pendingEntry }), clientIp, getIstMysqlDatetime()]
-        });
-      } catch (e) {
-        return error("आधिकारिक रेस क्लॉक सहेजने में त्रुटि हुई। कृपया पुनः प्रयास करें।", 500);
-      }
-      const entry = setRaceFlagOff(categoryId, gunStartAtMs, actor);
-      return json({ success: true, categoryId, clock: entry, clocks: getRaceFlagOffState() });
+      return await withRaceClockMutationLock(async () => {
+        try {
+          await db.execute({
+            sql: "INSERT INTO audit_logs (actor, action, details, ip, created_at) VALUES (?, 'RACE_FLAG_OFF', ?, ?, ?)",
+            args: [actor, JSON.stringify({ categoryId, ...pendingEntry }), clientIp, getIstMysqlDatetime()]
+          });
+        } catch (err) {
+          console.error("[RaceClock] Start audit insert failed:", err?.message || err);
+          return error("आधिकारिक रेस क्लॉक सहेजने में त्रुटि हुई। कृपया पुनः प्रयास करें।", 500);
+        }
+        const entry = setRaceFlagOff(categoryId, gunStartAtMs, actor);
+        return json({ success: true, categoryId, clock: entry, clocks: getRaceFlagOffState() });
+      });
     }
 
     // 8. Admin Participants Query (Paginated & Filterable by Role / District)
@@ -4341,6 +4354,7 @@ export async function handleApiRequest(req, res) {
           args
         });
         const startedByCat = new Map();
+        let startedQueryOk = false;
         try {
           const startedRes = await db.execute({
             sql: `SELECT p.category_id, COUNT(DISTINCT s.bib_number) AS started_cnt
@@ -4349,6 +4363,7 @@ export async function handleApiRequest(req, res) {
                   GROUP BY p.category_id;`,
             args: []
           });
+          startedQueryOk = true;
           for (const row of (startedRes.rows || [])) {
             const key = String(row.category_id || "").trim().toLowerCase();
             if (key) startedByCat.set(key, (startedByCat.get(key) || 0) + (Number(row.started_cnt) || 0));
@@ -4365,7 +4380,7 @@ export async function handleApiRequest(req, res) {
             registered: 0,
             kitCollected: 0,
             gateEntered: 0,
-            started: startedByCat.get(catId) || 0,
+            started: startedQueryOk ? (startedByCat.get(catId) || 0) : null,
             finished: 0
           };
           existing.registered += Number(row.registered) || 0;
@@ -4379,57 +4394,60 @@ export async function handleApiRequest(req, res) {
           registered: acc.registered + item.registered,
           kitCollected: acc.kitCollected + item.kitCollected,
           gateEntered: acc.gateEntered + item.gateEntered,
-          started: acc.started + item.started,
+          started: startedQueryOk ? (acc.started + (item.started || 0)) : null,
           finished: acc.finished + item.finished
-        }), { registered: 0, kitCollected: 0, gateEntered: 0, started: 0, finished: 0 });
+        }), { registered: 0, kitCollected: 0, gateEntered: 0, started: startedQueryOk ? 0 : null, finished: 0 });
         statsPayload.stats.eventFunnel = { categories, totals };
       } catch {
         statsPayload.stats.eventFunnel = {
           categories: [],
-          totals: { registered: total, kitCollected: kitsDistributed, gateEntered: 0, started: 0, finished: 0 }
+          totals: { registered: total, kitCollected: kitsDistributed, gateEntered: null, started: null, finished: null }
         };
       }
 
       try {
         const cpRes = await db.execute({
-          sql: `SELECT LOWER(TRIM(checkpoint_id)) AS cp, COUNT(DISTINCT bib_number) AS cnt
-                FROM t_timing_scans
-                GROUP BY LOWER(TRIM(checkpoint_id));`,
+          sql: `SELECT
+                  COALESCE(SUM(has_start), 0) AS start_cnt,
+                  COALESCE(SUM(has_cp5k), 0) AS cp5k_cnt,
+                  COALESCE(SUM(has_cp10k), 0) AS cp10k_cnt,
+                  COALESCE(SUM(has_finish), 0) AS finish_cnt,
+                  COALESCE(SUM(CASE WHEN has_start = 1 AND has_finish = 0 AND is_finished_participant = 0 THEN 1 ELSE 0 END), 0) AS on_track_cnt
+                FROM (
+                  SELECT
+                    s.bib_number,
+                    MAX(CASE WHEN LOWER(TRIM(s.checkpoint_id)) IN ('start', 'start_line', '0k', '0km') THEN 1 ELSE 0 END) AS has_start,
+                    MAX(CASE WHEN LOWER(TRIM(s.checkpoint_id)) IN ('cp_5k', '5k', '5km', 'cp5k') THEN 1 ELSE 0 END) AS has_cp5k,
+                    MAX(CASE WHEN LOWER(TRIM(s.checkpoint_id)) IN ('cp_10k', '10k', '10km', 'cp10k') THEN 1 ELSE 0 END) AS has_cp10k,
+                    MAX(CASE WHEN LOWER(TRIM(s.checkpoint_id)) IN ('finish', 'finish_line', 'end') THEN 1 ELSE 0 END) AS has_finish,
+                    MAX(CASE WHEN UPPER(TRIM(COALESCE(p.status, ''))) IN ('FINISHED', 'COMPLETED') OR COALESCE(p.finish_time, '') != '' THEN 1 ELSE 0 END) AS is_finished_participant
+                  FROM t_timing_scans s
+                  LEFT JOIN participants p ON p.bib_number = s.bib_number
+                  GROUP BY s.bib_number
+                ) per_bib;`,
           args: []
         });
-        let start = 0;
-        let cp5k = 0;
-        let cp10k = 0;
-        let finish = 0;
-        for (const row of (cpRes.rows || [])) {
-          const cp = String(row.cp || "");
-          const cnt = Number(row.cnt) || 0;
-          if (cp === "start" || cp === "start_line" || cp === "0k" || cp === "0km") start += cnt;
-          else if (cp === "cp_5k" || cp === "5k" || cp === "5km" || cp === "cp5k") cp5k += cnt;
-          else if (cp === "cp_10k" || cp === "10k" || cp === "10km" || cp === "cp10k") cp10k += cnt;
-          else if (cp === "finish" || cp === "finish_line" || cp === "end") finish += cnt;
-        }
-        const totalStarted = statsPayload.stats.eventFunnel?.totals?.started || start;
-        const totalFinished = Math.max(finish, statsPayload.stats.eventFunnel?.totals?.finished || 0);
+        const cpRow = cpRes.rows?.[0] || {};
         statsPayload.stats.checkpointFlow = {
-          start,
-          cp5k,
-          cp10k,
-          finish,
-          onTrack: Math.max(0, totalStarted - totalFinished)
+          start: Number(cpRow.start_cnt) || 0,
+          cp5k: Number(cpRow.cp5k_cnt) || 0,
+          cp10k: Number(cpRow.cp10k_cnt) || 0,
+          finish: Number(cpRow.finish_cnt) || 0,
+          onTrack: Number(cpRow.on_track_cnt) || 0
         };
       } catch {
-        statsPayload.stats.checkpointFlow = { start: 0, cp5k: 0, cp10k: 0, finish: 0, onTrack: 0 };
+        statsPayload.stats.checkpointFlow = { start: null, cp5k: null, cp10k: null, finish: null, onTrack: null };
       }
 
       try {
+        const todayIst = getIstMysqlDatetime().slice(0, 10);
         const outboxRes = await db.execute({
           sql: `SELECT
                   SUM(CASE WHEN status IN ('PENDING', 'PROCESSING') THEN 1 ELSE 0 END) AS pending,
                   SUM(CASE WHEN status = 'EXHAUSTED' THEN 1 ELSE 0 END) AS exhausted,
-                  SUM(CASE WHEN status = 'SENT' AND DATE(updated_at) = CURDATE() THEN 1 ELSE 0 END) AS sent_today
+                  SUM(CASE WHEN status = 'SENT' AND DATE(updated_at) = ? THEN 1 ELSE 0 END) AS sent_today
                 FROM t_sms_outbox;`,
-          args: []
+          args: [todayIst]
         });
         const row = outboxRes.rows?.[0] || {};
         statsPayload.stats.smsOutboxHealth = {
@@ -4440,9 +4458,9 @@ export async function handleApiRequest(req, res) {
         };
       } catch {
         statsPayload.stats.smsOutboxHealth = {
-          pending: 0,
-          exhausted: 0,
-          sentToday: 0,
+          pending: null,
+          exhausted: null,
+          sentToday: null,
           memoryQueued: getSmsOutboxMemoryCount()
         };
       }

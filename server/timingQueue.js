@@ -383,7 +383,7 @@ export async function ensureFlagOffLoaded(force = false) {
       if (startGen !== flagOffMutationGen) return true;
       raceFlagOffMap.clear();
       for (const [k, v] of nextMap.entries()) {
-        if (v) raceFlagOffMap.set(k, v);
+        raceFlagOffMap.set(k, v);
       }
       flagOffLastLoadedAt = Date.now();
       return true;
@@ -415,7 +415,7 @@ export function setRaceFlagOff(categoryId = "all", gunStartAtMs = Date.now(), st
 export function clearRaceFlagOff(categoryId = "all") {
   flagOffMutationGen += 1;
   const cat = String(categoryId || "all").toLowerCase();
-  raceFlagOffMap.delete(cat);
+  raceFlagOffMap.set(cat, null);
   flagOffLastLoadedAt = Date.now();
 }
 
@@ -546,7 +546,9 @@ export async function enqueueTimingScan({
     if (!catRes.ok) {
       return { status: "retryable_error", bibNumber: resolvedBib };
     }
-    const flagEntry = (catRes.category && raceFlagOffMap.get(catRes.category)) || raceFlagOffMap.get("all");
+    const flagEntry = (catRes.category && raceFlagOffMap.has(catRes.category))
+      ? raceFlagOffMap.get(catRes.category)
+      : raceFlagOffMap.get("all");
     if (!clockLoaded && !flagEntry) {
       return { status: "retryable_error", bibNumber: resolvedBib };
     }
