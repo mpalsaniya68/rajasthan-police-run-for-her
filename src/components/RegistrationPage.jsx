@@ -172,7 +172,7 @@ export function RegistrationPage({
     if (e) e.preventDefault();
     const q = findQuery.trim();
     if (!q) {
-      alert(isHindi ? "कृपया अपना 10-अंकीय मोबाइल नंबर या पंजीकरण संख्या दर्ज करें।" : "Please enter your 10-digit mobile number or registration number.");
+      alert(isHindi ? "कृपया मोबाइल नंबर या रजिस्ट्रेशन नंबर डालें।" : "Please enter your 10-digit mobile number or registration number.");
       return;
     }
     setIsFinding(true);
@@ -261,7 +261,7 @@ export function RegistrationPage({
           setFindResults([localRunner]);
           setSelectedPassToUnlock(localRunner);
         } else {
-          setFindSearchError(res?.error || (isHindi ? "दर्ज किए गए मोबाइल नंबर या पंजीकरण संख्या से कोई अधिकृत ई-पास रिकॉर्ड नहीं मिला।" : "No authorized E-Pass record found for the entered mobile number or registration ID."));
+          setFindSearchError(res?.error || (isHindi ? "इस मोबाइल या रजिस्ट्रेशन नंबर का कोई ई-पास नहीं मिला।" : "No authorized E-Pass record found for the entered mobile number or registration ID."));
         }
       }
     } catch (err) {
@@ -370,7 +370,7 @@ export function RegistrationPage({
         setRegisteredParticipant(res.participant);
         setIsSuccess(true);
         window.scrollTo({ top: 0, behavior: 'smooth' });
-      } else if (targetPass._localData && (cleanOtp === "123456" || cleanOtp.length >= 4)) {
+      } else if (import.meta.env.DEV && targetPass._localData && (cleanOtp === "123456" || cleanOtp.length >= 4)) {
         const d = targetPass._localData;
         setRegisteredParticipant({
           id: d.id || targetPass.passId,
@@ -399,7 +399,7 @@ export function RegistrationPage({
         setPassOtpError(res?.error || (isHindi ? "गलत OTP। कृपया सही OTP दर्ज करें।" : "Invalid OTP. Please try again."));
       }
     } catch (err) {
-      if (targetPass._localData && (cleanOtp === "123456" || cleanOtp.length >= 4)) {
+      if (import.meta.env.DEV && targetPass._localData && (cleanOtp === "123456" || cleanOtp.length >= 4)) {
         const d = targetPass._localData;
         setRegisteredParticipant({
           id: d.id || targetPass.passId,
@@ -566,7 +566,7 @@ export function RegistrationPage({
   const handleSendOtp = async () => {
     const clean = formData.mobile.replace(/\D/g, "");
     if (!/^[6-9]\d{9}$/.test(clean)) {
-      alert(isHindi ? "कृपया पहले 10-अंकीय वैध भारतीय मोबाइल नंबर दर्ज करें (6, 7, 8 या 9 से शुरू)।" : "Please enter a valid 10-digit Indian mobile number (starting with 6, 7, 8 or 9).");
+      alert(isHindi ? "कृपया सही 10 अंकों का मोबाइल नंबर डालें।" : "Please enter a valid 10-digit Indian mobile number (starting with 6, 7, 8 or 9).");
       return;
     }
     if (!regCaptchaText.trim()) {
@@ -2039,7 +2039,7 @@ export function RegistrationPage({
                   }}>
                     <div style={{ fontSize: '1rem', fontWeight: 900, color: 'var(--police-navy-950)', display: 'flex', alignItems: 'center', gap: '8px' }}>
                       <Shield size={20} color="#047857" />
-                      <span>{isHindi ? 'अधिकृत रिकॉर्ड प्राप्त हुआ (सत्यापन आवश्यक):' : 'Official Record Found (Verification Required):'}</span>
+                      <span>{isHindi ? 'आपका रिकॉर्ड मिल गया — OTP से सत्यापित करें:' : 'Official Record Found (Verification Required):'}</span>
                     </div>
                   </div>
 

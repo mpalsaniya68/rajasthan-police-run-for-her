@@ -1,6 +1,6 @@
 import crypto from "crypto";
 import zlib from "zlib";
-import { db, isProductionTurso, isProductionMysql, getDbStatus, getIstMysqlDatetime } from "./db.js";
+import { db, pool, isProductionTurso, isProductionMysql, getDbStatus, getIstMysqlDatetime } from "./db.js";
 import { enqueueTimingScan, flushTimingQueue, registerRfidMapping, ensureRfidMapLoaded, subscribeTimingLive, setRaceFlagOff, clearRaceFlagOff, getRaceFlagOffState, ensureFlagOffLoaded } from "./timingQueue.js";
 import { processSmsOutbox, getSmsOutboxMemoryCount } from "./smsOutbox.js";
 import {
@@ -46,7 +46,8 @@ import {
   createSvgCaptcha,
   verifySvgCaptcha,
   sanitizeCsvCell,
-  selectResponseEncoding
+  selectResponseEncoding,
+  isOtpSimulationEnabled
 } from "./security.js";
 import {
   sendRegistrationNotification,
@@ -66,7 +67,9 @@ import { buildDltBroadcastSms } from "./lib/dltBroadcast.js";
 import {
   CATEGORY_NAMES,
   sanitizeDistrictParam,
-  buildParticipantFilterWhere
+  buildParticipantFilterWhere,
+  resolveDistrictDisplayName,
+  isJaipurDistrictId
 } from "./lib/participantFilters.js";
 
 export { sanitizeDistrictParam };
@@ -101,6 +104,29 @@ function withRaceClockMutationLock(fn) {
   const next = raceClockMutationChain.then(fn, fn);
   raceClockMutationChain = next.catch(() => {});
   return next;
+}
+
+const registrationIdentityLocks = new Map();
+async function withRegistrationIdentityLock(keys, fn) {
+  const uniqueKeys = Array.from(new Set(keys.filter(Boolean))).sort();
+  if (uniqueKeys.length === 0) return fn();
+  const prevChains = uniqueKeys.map((k) => registrationIdentityLocks.get(k) || Promise.resolve());
+  let release;
+  const currentDone = new Promise((resolve) => { release = resolve; });
+  for (const k of uniqueKeys) {
+    registrationIdentityLocks.set(k, currentDone);
+  }
+  try {
+    await Promise.all(prevChains);
+    return await fn();
+  } finally {
+    for (const k of uniqueKeys) {
+      if (registrationIdentityLocks.get(k) === currentDone) {
+        registrationIdentityLocks.delete(k);
+      }
+    }
+    release();
+  }
 }
 
 export function cacheParticipant(p) {
@@ -145,29 +171,30 @@ export async function warmRunnerCache(force = false) {
     for (const row of res.rows) {
       cacheParticipant(row);
     }
-    // Also explicitly cache core roster participants
-    cacheParticipant({
-      id: "P-2fdfdd3a",
-      bib_number: "RJ-21K-1009",
-      full_name: "Madan Palsaniya",
-      gender: "male",
-      dob: "2000-01-01",
-      mobile: "7023233248",
-      masked_mobile: "XXXXXX3248",
-      emergency_contact: "7627002063",
-      emergency_relation: "अभिभावक (Guardian)",
-      blood_group: "B+",
-      category_id: "21k",
-      category_name: "21 KM Half Marathon",
-      district_id: "jaipur_comm",
-      district_name: "जयपुर (Jaipur)",
-      tshirt_size: "L",
-      certificate_id: "RJ-POL-2027-03ABE3",
-      status: "CERT_ISSUED",
-      certificate_issued: 1,
-      kit_collected: 1,
-      email: "manvi8648@gmail.com"
-    });
+    if (process.env.NODE_ENV !== "production") {
+      cacheParticipant({
+        id: "P-2fdfdd3a",
+        bib_number: "RJ-21K-1009",
+        full_name: "Madan Palsaniya",
+        gender: "male",
+        dob: "2000-01-01",
+        mobile: "7023233248",
+        masked_mobile: "XXXXXX3248",
+        emergency_contact: "7627002063",
+        emergency_relation: "अभिभावक (Guardian)",
+        blood_group: "B+",
+        category_id: "21k",
+        category_name: "21 KM Half Marathon",
+        district_id: "jaipur_comm",
+        district_name: "जयपुर (Jaipur)",
+        tshirt_size: "L",
+        certificate_id: "RJ-POL-2027-03ABE3",
+        status: "CERT_ISSUED",
+        certificate_issued: 1,
+        kit_collected: 1,
+        email: "manvi8648@gmail.com"
+      });
+    }
     runnerCache.isWarmed = true;
     runnerCache.lastWarmTime = Date.now();
   } catch (err) {
@@ -218,6 +245,7 @@ function extractRunnerQuery(rawInput) {
  * In-Memory 2FA OTP Cache for Admin, District & Volunteer Logins (5 min TTL)
  */
 const adminOtpStore = new Map();
+const ADMIN_OTP_STORE_MAX = 10000;
 
 function cleanExpiredAdminOtps() {
   const now = Date.now();
@@ -229,6 +257,18 @@ function cleanExpiredAdminOtps() {
 }
 setInterval(cleanExpiredAdminOtps, 60000).unref();
 
+function setAdminOtpRecord(key, record) {
+  if (!adminOtpStore.has(key) && adminOtpStore.size >= ADMIN_OTP_STORE_MAX) {
+    cleanExpiredAdminOtps();
+    while (adminOtpStore.size >= ADMIN_OTP_STORE_MAX) {
+      const oldestKey = adminOtpStore.keys().next().value;
+      if (oldestKey === undefined) break;
+      adminOtpStore.delete(oldestKey);
+    }
+  }
+  adminOtpStore.set(key, record);
+}
+
 /**
  * Stateless Cryptographic 2FA Session Tokens
  * Allows verification across distributed Vercel Serverless Lambdas without shared memory.
@@ -237,6 +277,7 @@ function createAdmin2faToken(user, targetMobile, generatedOtp) {
   const secret = getAppSecret();
   const otpHash = crypto.createHmac("sha256", secret).update(generatedOtp).digest("hex");
   const payload = {
+    jti: crypto.randomBytes(12).toString("hex"),
     user,
     mobile: targetMobile,
     otpHash,
@@ -253,7 +294,7 @@ function verifyAdmin2faToken(tempToken, enteredOtp) {
     return { valid: false, error: "अमान्य सत्र टोकन।", status: 400 };
   }
 
-  // 1. Check stateless cryptographic token (Preferred for Vercel Serverless)
+  // 1. Check stateless cryptographic token (with per-token attempt & single-use tracking)
   if (tempToken.startsWith("2fa.")) {
     const parts = tempToken.slice(4).split(".");
     if (parts.length !== 2) return { valid: false, error: "अमान्य सत्र टोकन प्रारूप।", status: 400 };
@@ -266,16 +307,32 @@ function verifyAdmin2faToken(tempToken, enteredOtp) {
     let payload;
     try {
       payload = JSON.parse(Buffer.from(b64Payload, "base64url").toString("utf8"));
-    } catch (e) {
+    } catch {
       return { valid: false, error: "अमान्य टोकन डेटा।", status: 400 };
     }
     if (Date.now() > payload.expiresAt) {
       return { valid: false, error: "OTP की समयावधि (5 मिनट) समाप्त हो चुकी है। कृपया पुनः लॉगिन करें।", status: 401 };
     }
+    const jtiKey = payload.jti ? `2fa_jti:${payload.jti}` : `2fa_sig:${sig.slice(0, 24)}`;
+    const jtiState = adminOtpStore.get(jtiKey);
+    if (jtiState?.consumed) {
+      return { valid: false, error: "यह OTP सत्र पहले ही उपयोग या समाप्त हो चुका है। कृपया पुनः लॉगिन करें।", status: 401 };
+    }
+    if ((jtiState?.attempts || 0) >= 3) {
+      setAdminOtpRecord(jtiKey, { consumed: true, attempts: 3, expiresAt: payload.expiresAt });
+      return { valid: false, error: "3 बार गलत OTP दर्ज किया गया। कृपया पुनः लॉगिन करें।", status: 401 };
+    }
     const enteredHash = crypto.createHmac("sha256", secret).update((enteredOtp || "").trim()).digest("hex");
     if (enteredHash.length !== payload.otpHash.length || !crypto.timingSafeEqual(Buffer.from(enteredHash), Buffer.from(payload.otpHash))) {
-      return { valid: false, error: "अमान्य OTP कोड दर्ज किया गया है। कृपया पुनः जांचें।", status: 400 };
+      const nextAttempts = (jtiState?.attempts || 0) + 1;
+      const exhausted = nextAttempts >= 3;
+      setAdminOtpRecord(jtiKey, { consumed: exhausted, attempts: nextAttempts, expiresAt: payload.expiresAt });
+      if (exhausted) {
+        return { valid: false, error: "3 बार गलत OTP दर्ज किया गया। कृपया पुनः लॉगिन करें।", status: 401 };
+      }
+      return { valid: false, error: `अमान्य OTP कोड! (${3 - nextAttempts} प्रयास शेष)`, status: 400 };
     }
+    setAdminOtpRecord(jtiKey, { consumed: true, attempts: jtiState?.attempts || 0, expiresAt: payload.expiresAt });
     return { valid: true, user: payload.user, mobile: payload.mobile };
   }
 
@@ -573,7 +630,7 @@ export async function handleApiRequest(req, res) {
         });
       }
 
-      const shouldSimulate = String(process.env.ENABLE_OTP_SIMULATION ?? "true").trim().toLowerCase() !== "false";
+      const shouldSimulate = isOtpSimulationEnabled();
       return json({
         success: true,
         resetToken,
@@ -998,7 +1055,7 @@ export async function handleApiRequest(req, res) {
           const r = existingRow.rows[0];
           if (now < Number(r.expires_at) && (now - Number(r.sent_at || 0) < 45000)) {
             const activeCode = String(r.code);
-            const shouldProvideCode = process.env.ENABLE_OTP_SIMULATION !== "false";
+            const shouldProvideCode = isOtpSimulationEnabled();
             return json({
               success: true,
               message: "सुरक्षा OTP पहले ही भेजा जा चुका है।",
@@ -1019,18 +1076,21 @@ export async function handleApiRequest(req, res) {
         return error(result.message, 429);
       }
 
-      // Persist to distributed database table (ensures multi-instance serverless sync on Vercel)
+      // Persist to distributed database table (ensures multi-instance serverless sync)
       try {
+        const nowOtpMs = Date.now();
         await db.execute({
           sql: `INSERT INTO otp_codes (mobile, code, expires_at, attempts, sent_at)
                 VALUES (?, ?, ?, 0, ?)
-                ON CONFLICT(mobile) DO UPDATE SET code = excluded.code, expires_at = excluded.expires_at, attempts = 0, sent_at = excluded.sent_at;`,
-          args: [mobile, hashOtpCode(mobile, result.code), Date.now() + 5 * 60 * 1000, Date.now()]
+                ON DUPLICATE KEY UPDATE code = VALUES(code), expires_at = VALUES(expires_at), attempts = 0, sent_at = VALUES(sent_at);`,
+          args: [mobile, hashOtpCode(mobile, result.code), nowOtpMs + 5 * 60 * 1000, nowOtpMs]
         });
-      } catch (e) {}
+      } catch (e) {
+        console.warn("[OTP] Distributed save note:", e?.message);
+      }
 
       const notifRes = await sendRegistrationOtpNotification({ mobile, otp: result.code });
-      const shouldProvideCode = process.env.ENABLE_OTP_SIMULATION !== "false";
+      const shouldProvideCode = isOtpSimulationEnabled();
 
       return json({
         success: true,
@@ -1379,22 +1439,25 @@ export async function handleApiRequest(req, res) {
         return error(result.message, 429);
       }
 
-      // Persist to distributed database table (ensures multi-instance serverless sync on Vercel)
+      // Persist to distributed database table (ensures multi-instance serverless sync)
       try {
+        const nowOtpMs = Date.now();
         await db.execute({
           sql: `INSERT INTO otp_codes (mobile, code, expires_at, attempts, sent_at)
                 VALUES (?, ?, ?, 0, ?)
-                ON CONFLICT(mobile) DO UPDATE SET code = excluded.code, expires_at = excluded.expires_at, attempts = 0, sent_at = excluded.sent_at;`,
-          args: [r.mobile, hashOtpCode(r.mobile, result.code), Date.now() + 5 * 60 * 1000, Date.now()]
+                ON DUPLICATE KEY UPDATE code = VALUES(code), expires_at = VALUES(expires_at), attempts = 0, sent_at = VALUES(sent_at);`,
+          args: [r.mobile, hashOtpCode(r.mobile, result.code), nowOtpMs + 5 * 60 * 1000, nowOtpMs]
         });
-      } catch (e) {}
+      } catch (e) {
+        console.warn("[Pass OTP] Distributed save note:", e?.message);
+      }
 
       const notifRes = await sendPassOtpNotification({
         mobile: r.mobile,
         otp: result.code,
         fullName: r.full_name || r.fullName
       });
-      const shouldProvideCode = process.env.ENABLE_OTP_SIMULATION !== "false";
+      const shouldProvideCode = isOtpSimulationEnabled();
 
       return json({
         success: true,
@@ -1591,56 +1654,20 @@ export async function handleApiRequest(req, res) {
         return error("कृपया पहले मोबाइल OTP सत्यापित करें।", 403);
       }
 
-      // Check mobile registration limit: Max 5 registrations per mobile number
-      const mobileCountRes = await db.execute({
-        sql: "SELECT COUNT(*) as count FROM participants WHERE mobile = ?",
-        args: [data.mobile]
-      });
-      const currentMobileRegs = Number(mobileCountRes.rows[0]?.count || 0);
-      if (currentMobileRegs >= 5) {
-        return error("इस मोबाइल नंबर से अधिकतम 5 पंजीकरण की सीमा पूर्ण हो चुकी है (अधिकतम 5 अनुमत)।", 409);
-      }
-
-      // Check if the same person (full_name) is already registered with this mobile number in ANY category (1 person = 1 category)
-      const existingSameRunner = await db.execute({
-        sql: "SELECT id, bib_number, category_name FROM participants WHERE mobile = ? AND LOWER(TRIM(full_name)) = LOWER(TRIM(?)) LIMIT 1",
-        args: [data.mobile, data.fullName]
-      });
-
-      if (existingSameRunner.rows.length > 0) {
-        return error(`धावक '${data.fullName}' पहले से ${existingSameRunner.rows[0].category_name || 'किसी श्रेणी'} में पंजीकृत हैं (Bib: ${existingSameRunner.rows[0].bib_number})। एक प्रतिभागी केवल एक ही श्रेणी में पंजीकरण कर सकता है।`, 409);
-      }
-
-      // Check if Govt Photo ID (Aadhaar/PAN/Voter) already registered in ANY category (DPDP Compliance)
       const idHash = hashIdNumber(data.idType, data.idNumber);
-      if (idHash && idHash.trim() !== "") {
-        const existingId = await db.execute({
-          sql: "SELECT id, bib_number, category_name FROM participants WHERE id_hash = ? AND id_hash != '' LIMIT 1",
-          args: [idHash]
-        });
-        if (existingId.rows.length > 0) {
-          return error(`यह पहचान पत्र पहले से ${existingId.rows[0].category_name || 'किसी श्रेणी'} में पंजीकृत है (Bib: ${existingId.rows[0].bib_number})। एक प्रतिभागी केवल एक ही श्रेणी में पंजीकरण कर सकता है।`, 409);
-        }
-      }
-
-      // Atomic Bib Generation + Retry-on-Duplicate (Single-Venue Jaipur Event)
       const catName = CATEGORY_NAMES[data.categoryId] || data.categoryId.toUpperCase();
-      const distName = "जयपुर (Jaipur)";
-      const venueType = "jaipur";
+      const distName = resolveDistrictDisplayName(data.districtId);
+      const venueType = isJaipurDistrictId(data.districtId) ? "jaipur" : "district";
       const finalTshirtSize = data.tshirtSize && data.tshirtSize !== "N/A" ? data.tshirtSize : "M";
-
       const maskedId = maskIdNumber(data.idType, data.idNumber);
       const maskedMob = maskMobile(data.mobile);
-
-      // 100% Free Public Participation Initiative (No Payment Required)
       const feeAmount = 0;
-      const orderId = data.orderId || `FREE-${Date.now().toString().slice(-6)}${Math.floor(1000 + Math.random() * 9000)}`;
+      const orderId = data.orderId || `FREE-${Date.now().toString().slice(-6)}${crypto.randomInt(1000, 10000)}`;
       const transactionId = data.transactionId || `FREE-ENTRY-RAJPOL-${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
       const paymentMethod = data.paymentMethod || "FREE_ENTRY";
       const paymentStatus = "FREE";
-
-      const priorRaceNotes = data.hasPreviousParticipation && data.previousParticipationDetails 
-        ? `[पूर्व मैराथन अनुभव: ${data.previousParticipationDetails.trim()}]` 
+      const priorRaceNotes = data.hasPreviousParticipation && data.previousParticipationDetails
+        ? `[पूर्व मैराथन अनुभव: ${data.previousParticipationDetails.trim()}]`
         : "";
       const finalMedicalNotes = [data.medicalNotes || "", priorRaceNotes].filter(Boolean).join(" | ");
 
@@ -1650,72 +1677,136 @@ export async function handleApiRequest(req, res) {
       let participantId = "";
       const now = getIstMysqlDatetime();
 
-      for (let attempt = 0; attempt < 20; attempt++) {
-        bibNumber = generateBibNumber();
-        certificateId = generateCertificateId();
-        qrToken = generateSecureQrToken(bibNumber, certificateId);
-        participantId = `P-${crypto.randomBytes(4).toString("hex")}`;
+      const regLockResult = await withRegistrationIdentityLock(
+        [`mob:${data.mobile}`, idHash ? `id:${idHash}` : null],
+        async () => {
+          let lockConn = null;
+          const dbLockName = `rajpol_reg_mob_${data.mobile}`;
+          const execReg = (sql, args) => (lockConn ? lockConn.execute(sql, args).then(([rows]) => ({ rows })) : db.execute({ sql, args }));
+          try {
+            if (isProductionMysql && pool && typeof pool.getConnection === "function") {
+              lockConn = await pool.getConnection();
+              const [lockRows] = await lockConn.execute("SELECT GET_LOCK(?, 5) AS acquired", [dbLockName]);
+              if (Number(lockRows?.[0]?.acquired) !== 1) {
+                error("इस मोबाइल नंबर से पंजीकरण प्रक्रिया में है। कृपया कुछ सेकंड बाद पुनः प्रयास करें।", 429);
+                return { blocked: true };
+              }
+            }
 
-        try {
-          await db.execute({
-            sql: `INSERT INTO participants (
-              id, bib_number, full_name, gender, dob, mobile, masked_mobile, email, emergency_contact, emergency_relation, blood_group,
-              medical_condition, medical_notes,
-              category_id, category_name, district_id, district_name, venue_type, tshirt_size, id_type, id_last4, id_masked, id_raw, id_hash, certificate_id, qr_token,
-              institution,
-              fee_amount, payment_status, order_id, transaction_id, payment_method, paid_at,
-              status, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'CONFIRMED', ?)`,
-            args: [
-              participantId,
-              bibNumber,
-              data.fullName,
-              data.gender,
-              data.dob,
-              data.mobile,
-              maskedMob,
-              data.email,
-              data.emergencyContact,
-              data.emergencyRelation,
-              data.bloodGroup,
-              data.medicalCondition || "",
-              finalMedicalNotes,
-              data.categoryId,
-              catName,
-              data.districtId,
-              distName,
-              venueType,
-              finalTshirtSize,
-              data.idType || "Aadhaar",
-              data.idNumber ? data.idNumber.slice(-4) : "XXXX",
-              maskedId,
-              idHash,
-              certificateId,
-              qrToken,
-              data.institution || data.runnerType || "",
-              feeAmount,
-              paymentStatus,
-              orderId,
-              transactionId,
-              paymentMethod,
-              now,
-              now
-            ]
-          });
-          break; // Insert succeeded cleanly
-        } catch (insertErr) {
-          const msg = String(insertErr?.code || insertErr?.message || "");
-          const isRetryable =
-            msg.includes("ER_DUP_ENTRY") ||
-            msg.includes("Duplicate entry") ||
-            msg.includes("SQLITE_CONSTRAINT") ||
-            msg.includes("ER_LOCK_DEADLOCK") ||
-            msg.includes("ER_LOCK_WAIT_TIMEOUT");
-          if (isRetryable && attempt < 19) {
-            continue; // Retry with next bib sequence
+            // Check mobile registration limit: Max 5 registrations per mobile number
+            const mobileCountRes = await execReg(
+              "SELECT COUNT(*) as count FROM t_participants WHERE mobile = ?",
+              [data.mobile]
+            );
+            const currentMobileRegs = Number(mobileCountRes.rows[0]?.count || 0);
+            if (currentMobileRegs >= 5) {
+              error("इस मोबाइल नंबर से अधिकतम 5 पंजीकरण की सीमा पूर्ण हो चुकी है (अधिकतम 5 अनुमत)।", 409);
+              return { blocked: true };
+            }
+
+            // Check if the same person (full_name) is already registered with this mobile number in ANY category (1 person = 1 category)
+            const existingSameRunner = await execReg(
+              "SELECT id, bib_number, category_name FROM t_participants WHERE mobile = ? AND LOWER(TRIM(full_name)) = LOWER(TRIM(?)) LIMIT 1",
+              [data.mobile, data.fullName]
+            );
+            if (existingSameRunner.rows.length > 0) {
+              error(`धावक '${data.fullName}' पहले से ${existingSameRunner.rows[0].category_name || 'किसी श्रेणी'} में पंजीकृत हैं (Bib: ${existingSameRunner.rows[0].bib_number})। एक प्रतिभागी केवल एक ही श्रेणी में पंजीकरण कर सकता है।`, 409);
+              return { blocked: true };
+            }
+
+            // Check if Govt Photo ID (Aadhaar/PAN/Voter) already registered in ANY category (DPDP Compliance)
+            if (idHash && idHash.trim() !== "") {
+              const existingId = await execReg(
+                "SELECT id, bib_number, category_name FROM t_participants WHERE id_hash = ? AND id_hash != '' LIMIT 1",
+                [idHash]
+              );
+              if (existingId.rows.length > 0) {
+                error(`यह पहचान पत्र पहले से ${existingId.rows[0].category_name || 'किसी श्रेणी'} में पंजीकृत है (Bib: ${existingId.rows[0].bib_number})। एक प्रतिभागी केवल एक ही श्रेणी में पंजीकरण कर सकता है।`, 409);
+                return { blocked: true };
+              }
+            }
+
+            for (let attempt = 0; attempt < 20; attempt++) {
+              bibNumber = generateBibNumber();
+              certificateId = generateCertificateId();
+              qrToken = generateSecureQrToken(bibNumber, certificateId);
+              participantId = `P-${crypto.randomBytes(4).toString("hex")}`;
+
+              try {
+                await execReg(
+                  `INSERT INTO t_participants (
+                    id, bib_number, full_name, gender, dob, mobile, masked_mobile, email, emergency_contact, emergency_relation, blood_group,
+                    medical_condition, medical_notes,
+                    category_id, category_name, district_id, district_name, venue_type, tshirt_size, id_type, id_last4, id_masked, id_raw, id_hash, certificate_id, qr_token,
+                    institution,
+                    fee_amount, payment_status, order_id, transaction_id, payment_method, paid_at,
+                    status, created_at
+                  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'CONFIRMED', ?)`,
+                  [
+                    participantId,
+                    bibNumber,
+                    data.fullName,
+                    data.gender,
+                    data.dob,
+                    data.mobile,
+                    maskedMob,
+                    data.email,
+                    data.emergencyContact,
+                    data.emergencyRelation,
+                    data.bloodGroup,
+                    data.medicalCondition || "",
+                    finalMedicalNotes,
+                    data.categoryId,
+                    catName,
+                    data.districtId,
+                    distName,
+                    venueType,
+                    finalTshirtSize,
+                    data.idType || "Aadhaar",
+                    data.idNumber ? data.idNumber.slice(-4) : "XXXX",
+                    maskedId,
+                    idHash,
+                    certificateId,
+                    qrToken,
+                    data.institution || data.runnerType || "",
+                    feeAmount,
+                    paymentStatus,
+                    orderId,
+                    transactionId,
+                    paymentMethod,
+                    now,
+                    now
+                  ]
+                );
+                break; // Insert succeeded cleanly
+              } catch (insertErr) {
+                const msg = String(insertErr?.code || insertErr?.message || "");
+                const isRetryable =
+                  msg.includes("ER_DUP_ENTRY") ||
+                  msg.includes("Duplicate entry") ||
+                  msg.includes("SQLITE_CONSTRAINT") ||
+                  msg.includes("ER_LOCK_DEADLOCK") ||
+                  msg.includes("ER_LOCK_WAIT_TIMEOUT");
+                if (isRetryable && attempt < 19) {
+                  continue; // Retry with next bib sequence
+                }
+                throw insertErr;
+              }
+            }
+            return { blocked: false };
+          } finally {
+            if (lockConn) {
+              try {
+                await lockConn.execute("SELECT RELEASE_LOCK(?)", [dbLockName]);
+              } catch {}
+              lockConn.release();
+            }
           }
-          throw insertErr;
         }
+      );
+
+      if (regLockResult?.blocked) {
+        return;
       }
 
       invalidateAdminStatsCache();
@@ -2380,10 +2471,10 @@ export async function handleApiRequest(req, res) {
 
       // Step 2: 2FA OTP Generation
       const targetMobile = authenticatedUser.mobile || process.env.ADMIN_BOOTSTRAP_MOBILE || "7023233248";
-      const generatedOtp = String(Math.floor(100000 + Math.random() * 900000));
+      const generatedOtp = String(crypto.randomInt(100000, 1000000));
       const tempToken = createAdmin2faToken(authenticatedUser, targetMobile, generatedOtp);
 
-      adminOtpStore.set(tempToken, {
+      setAdminOtpRecord(tempToken, {
         user: authenticatedUser,
         mobile: targetMobile,
         otp: generatedOtp,
@@ -2405,7 +2496,7 @@ export async function handleApiRequest(req, res) {
           console.error("[Admin OTP Dispatch Error]:", err.message);
         });
       }
-      const shouldProvideAdminCode = process.env.ENABLE_OTP_SIMULATION !== "false";
+      const shouldProvideAdminCode = isOtpSimulationEnabled();
 
       return json({
         success: true,
@@ -2418,6 +2509,9 @@ export async function handleApiRequest(req, res) {
 
     // 7a. Admin 2FA OTP Verification
     if (pathname === "/admin/verify-otp" && method === "POST") {
+      if (adminLoginLimiter.isRateLimited(clientIp)) {
+        return error("अत्यधिक OTP सत्यापन प्रयास। कृपया 1 मिनट बाद पुनः प्रयास करें।", 429);
+      }
       const body = await parseJsonBody(req);
       const tempToken = (body.tempToken || "").trim();
       const enteredOtp = (body.otp || "").trim();
@@ -2457,6 +2551,9 @@ export async function handleApiRequest(req, res) {
 
     // 7a-2. Resend Admin 2FA OTP
     if (pathname === "/admin/resend-otp" && method === "POST") {
+      if (otpRequestLimiter.isRateLimited(clientIp)) {
+        return error("अत्यधिक OTP अनुरोध। कृपया 1 मिनट बाद पुनः प्रयास करें।", 429);
+      }
       const body = await parseJsonBody(req);
       const tempToken = (body.tempToken || "").trim();
 
@@ -2488,10 +2585,10 @@ export async function handleApiRequest(req, res) {
         return error("सत्र समाप्त हो चुका है। कृपया पुनः लॉगिन करें।", 401);
       }
 
-      const newOtp = String(Math.floor(100000 + Math.random() * 900000));
+      const newOtp = String(crypto.randomInt(100000, 1000000));
       const newTempToken = createAdmin2faToken(user, targetMobile, newOtp);
 
-      adminOtpStore.set(newTempToken, {
+      setAdminOtpRecord(newTempToken, {
         user,
         mobile: targetMobile,
         otp: newOtp,
@@ -2506,7 +2603,7 @@ export async function handleApiRequest(req, res) {
         username: user.username,
         role: user.role
       });
-      const shouldProvideAdminCode = process.env.ENABLE_OTP_SIMULATION !== "false";
+      const shouldProvideAdminCode = isOtpSimulationEnabled();
 
       return json({
         success: true,
@@ -2580,7 +2677,7 @@ export async function handleApiRequest(req, res) {
           return error("⚠️ यह वॉलंटियर खाता वर्तमान में निष्क्रिय (Deactivated) है। कृपया PHQ कंट्रोल रूम से संपर्क करें।", 403);
         }
 
-        const rawMaster = (process.env.EXPO_PASSCODE || "Expo@RajPol#2027").replace(/^["']|["']$/g, "").trim();
+        const rawMaster = (process.env.EXPO_PASSCODE || "").replace(/^["']|["']$/g, "").trim();
         const isMasterMatch = Boolean(rawMaster && inputPasscode === rawMaster);
         const isPassValid = isMasterMatch || (await verifyPasswordAsync(inputPasscode, u.password_hash));
 
@@ -2606,10 +2703,10 @@ export async function handleApiRequest(req, res) {
         };
 
         const targetMobile = authenticatedUser.mobile || process.env.ADMIN_BOOTSTRAP_MOBILE || "7023233248";
-        const generatedOtp = String(Math.floor(100000 + Math.random() * 900000));
+        const generatedOtp = String(crypto.randomInt(100000, 1000000));
         const tempToken = createAdmin2faToken(authenticatedUser, targetMobile, generatedOtp);
 
-        adminOtpStore.set(tempToken, {
+        setAdminOtpRecord(tempToken, {
           user: authenticatedUser,
           mobile: targetMobile,
           otp: generatedOtp,
@@ -2637,12 +2734,12 @@ export async function handleApiRequest(req, res) {
           requireOtp: true,
           tempToken,
           maskedMobile: maskMobile(targetMobile),
-          simulatedOtp: (process.env.ENABLE_OTP_SIMULATION !== "false") ? generatedOtp : undefined
+          simulatedOtp: isOtpSimulationEnabled() ? generatedOtp : undefined
         });
       }
 
       // Step B: Station-Based Generic Login with Master Passcode (Fallback / Supervisor Mode)
-      const rawPasscode = (process.env.EXPO_PASSCODE || "Expo@RajPol#2027").replace(/^["']|["']$/g, "").trim();
+      const rawPasscode = (process.env.EXPO_PASSCODE || "").replace(/^["']|["']$/g, "").trim();
       const isValidMaster = Boolean(rawPasscode && inputPasscode === rawPasscode);
 
       if (!isValidMaster) {
@@ -2666,10 +2763,10 @@ export async function handleApiRequest(req, res) {
       };
 
       const targetMobile = user.mobile;
-      const generatedOtp = String(Math.floor(100000 + Math.random() * 900000));
+      const generatedOtp = String(crypto.randomInt(100000, 1000000));
       const tempToken = createAdmin2faToken(user, targetMobile, generatedOtp);
 
-      adminOtpStore.set(tempToken, {
+      setAdminOtpRecord(tempToken, {
         user,
         mobile: targetMobile,
         otp: generatedOtp,
@@ -2690,7 +2787,7 @@ export async function handleApiRequest(req, res) {
         requireOtp: true,
         tempToken,
         maskedMobile: maskMobile(targetMobile),
-        simulatedOtp: (String(process.env.ENABLE_OTP_SIMULATION ?? "true").trim().toLowerCase() !== "false") ? generatedOtp : undefined
+        simulatedOtp: isOtpSimulationEnabled() ? generatedOtp : undefined
       });
     }
 
@@ -3104,7 +3201,7 @@ export async function handleApiRequest(req, res) {
         }
       }
 
-      const shouldSimulateOtp = String(process.env.ENABLE_OTP_SIMULATION ?? "true").trim().toLowerCase() !== "false";
+      const shouldSimulateOtp = isOtpSimulationEnabled();
       const handoverNotifPayload = {
         mobile: runner.mobile,
         otp: code,
@@ -4117,8 +4214,14 @@ export async function handleApiRequest(req, res) {
         });
       }
       const statsGen = adminStatsCacheGeneration;
-      const whereClause = "";
-      const args = [];
+      const hasDistrictFilter = Boolean(district);
+      const whereClause = hasDistrictFilter
+        ? "WHERE (LOWER(TRIM(COALESCE(district_id, ''))) = LOWER(?) OR LOWER(TRIM(COALESCE(district_name, ''))) = LOWER(?))"
+        : "";
+      const args = hasDistrictFilter ? [district, district] : [];
+      const pDistrictWhere = hasDistrictFilter
+        ? "WHERE (LOWER(TRIM(COALESCE(p.district_id, ''))) = LOWER(?) OR LOWER(TRIM(COALESCE(p.district_name, ''))) = LOWER(?))"
+        : "";
 
       const totalRes = await db.execute({ sql: `SELECT count(*) as count FROM participants ${whereClause};`, args });
       const kitRes = await db.execute({ sql: `SELECT count(*) as count FROM participants ${whereClause ? whereClause + " AND" : "WHERE"} kit_collected = 1;`, args });
@@ -4360,8 +4463,9 @@ export async function handleApiRequest(req, res) {
             sql: `SELECT p.category_id, COUNT(DISTINCT s.bib_number) AS started_cnt
                   FROM t_timing_scans s
                   INNER JOIN participants p ON p.bib_number = s.bib_number
+                  ${pDistrictWhere}
                   GROUP BY p.category_id;`,
-            args: []
+            args
           });
           startedQueryOk = true;
           for (const row of (startedRes.rows || [])) {
@@ -4422,10 +4526,11 @@ export async function handleApiRequest(req, res) {
                     MAX(CASE WHEN LOWER(TRIM(s.checkpoint_id)) IN ('finish', 'finish_line', 'end') THEN 1 ELSE 0 END) AS has_finish,
                     MAX(CASE WHEN UPPER(TRIM(COALESCE(p.status, ''))) IN ('FINISHED', 'COMPLETED') OR COALESCE(p.finish_time, '') != '' THEN 1 ELSE 0 END) AS is_finished_participant
                   FROM t_timing_scans s
-                  LEFT JOIN participants p ON p.bib_number = s.bib_number
+                  ${hasDistrictFilter ? "INNER" : "LEFT"} JOIN participants p ON p.bib_number = s.bib_number
+                  ${pDistrictWhere}
                   GROUP BY s.bib_number
                 ) per_bib;`,
-          args: []
+          args
         });
         const cpRow = cpRes.rows?.[0] || {};
         statsPayload.stats.checkpointFlow = {

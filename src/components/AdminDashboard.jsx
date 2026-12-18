@@ -815,8 +815,8 @@ export function AdminDashboard({
             status: runner.status === 'FINISHED' ? 'FINISHED' : 'CERT_ISSUED'
           });
         }
-        setCertFeedback({ type: 'success', message: res.message || `✅ सूचना SMS/Email सफलतापूर्वक प्रेषित! (${runner.fullName})` });
-        alert(`✅ सूचना SMS/WhatsApp सफलतापूर्वक प्रेषित!\n\nधावक: ${runner.fullName}\nपंजीकरण संख्या: ${runner.bibNumber}\nसर्टिफिकेट ID: ${runner.certificateId || 'RJ-POL-2027-ISSUED'}`);
+        setCertFeedback({ type: 'success', message: res.message || `✅ SMS/Email भेज दिया गया! (${runner.fullName})` });
+        alert(`✅ SMS/WhatsApp भेज दिया गया!\n\nधावक: ${runner.fullName}\nरजिस्ट्रेशन नंबर: ${runner.bibNumber}\nसर्टिफिकेट ID: ${runner.certificateId || 'RJ-POL-2027-ISSUED'}`);
       } else {
         setCertFeedback({ type: 'error', message: res?.error || res?.message || "सूचना प्रेषण विफल।" });
         alert(res?.error || res?.message || "सूचना प्रेषण विफल।");
@@ -912,7 +912,7 @@ export function AdminDashboard({
 
       setScannedRunner(null);
 
-      setKitActionMsg({ type: 'error', text: isHindi ? `धावक "${q}" नहीं मिला। कृपया पंजीकरण संख्या या मोबाइल नंबर दोबारा जांचें।` : `Runner "${q}" not found. Please verify registration number or mobile number.` });
+      setKitActionMsg({ type: 'error', text: isHindi ? `धावक "${q}" नहीं मिला। रजिस्ट्रेशन या मोबाइल नंबर दोबारा देखें।` : `Runner "${q}" not found. Please verify registration number or mobile number.` });
 
     }
 
@@ -928,7 +928,7 @@ export function AdminDashboard({
 
     if (!rfidTagInput.trim()) {
 
-      setKitActionMsg({ type: 'error', text: 'कृपया RFID टैग चिप ID प्रविष्ट या स्कैन करें।' });
+      setKitActionMsg({ type: 'error', text: 'कृपया RFID टैग ID डालें या स्कैन करें।' });
 
       return;
 
@@ -962,7 +962,7 @@ export function AdminDashboard({
           type: 'success', 
 
           text: isHindi 
-            ? `सफलतापूर्वक किट आवंटित! RFID चिप #${rfidTagInput.trim()} धावक ${scannedRunner.fullName} (पंजीकरण सं: ${scannedRunner.bibNumber}) को हैंडओवर की गई।`
+            ? `किट दे दी गई! RFID #${rfidTagInput.trim()} धावक ${scannedRunner.fullName} (रजिस्ट्रेशन: ${scannedRunner.bibNumber}) को जारी।`
             : `Kit allocated successfully! RFID chip #${rfidTagInput.trim()} handed over to runner ${scannedRunner.fullName} (Reg No: ${scannedRunner.bibNumber}).` 
 
         });

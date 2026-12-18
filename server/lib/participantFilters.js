@@ -83,3 +83,117 @@ export function buildParticipantFilterWhere({ q = "", category = "", kit = "", t
 
   return { whereClause, args };
 }
+
+const DISTRICT_DISPLAY_NAMES = {
+  jaipur: "जयपुर (Jaipur)",
+  jaipur_comm: "जयपुर (Jaipur)",
+  jpr_comm: "जयपुर (Jaipur)",
+  jpr: "जयपुर (Jaipur)",
+  jp: "जयपुर (Jaipur)",
+  ajmer: "Ajmer",
+  ajm: "Ajmer",
+  alwar: "Alwar",
+  alw: "Alwar",
+  balotra: "Balotra",
+  blt: "Balotra",
+  banswara: "Banswara",
+  bsw: "Banswara",
+  baran: "Baran",
+  brn: "Baran",
+  barmer: "Barmer",
+  bmr: "Barmer",
+  beawar: "Beawar",
+  bwr: "Beawar",
+  bharatpur: "Bharatpur",
+  btp: "Bharatpur",
+  bhilwara: "Bhilwara",
+  bhl: "Bhilwara",
+  bikaner: "Bikaner",
+  bkn: "Bikaner",
+  bundi: "Bundi",
+  bnd: "Bundi",
+  chittorgarh: "Chittorgarh",
+  cht: "Chittorgarh",
+  churu: "Churu",
+  chu: "Churu",
+  dausa: "Dausa",
+  dsa: "Dausa",
+  deeg: "Deeg",
+  deg: "Deeg",
+  dholpur: "Dholpur",
+  dhp: "Dholpur",
+  didwana: "Didwana-Kuchaman",
+  didwana_kuchaman: "Didwana-Kuchaman",
+  did: "Didwana-Kuchaman",
+  dungarpur: "Dungarpur",
+  dng: "Dungarpur",
+  hanumangarh: "Hanumangarh",
+  hnm: "Hanumangarh",
+  jaisalmer: "Jaisalmer",
+  jsm: "Jaisalmer",
+  jalore: "Jalore",
+  jlr: "Jalore",
+  jhalawar: "Jhalawar",
+  jhl: "Jhalawar",
+  jhunjhunu: "Jhunjhunu",
+  jjn: "Jhunjhunu",
+  jodhpur: "Jodhpur",
+  jodhpur_comm: "Jodhpur",
+  jdh_comm: "Jodhpur",
+  jdh: "Jodhpur",
+  karauli: "Karauli",
+  krl: "Karauli",
+  khairthal: "Khairthal-Tijara",
+  khairthal_tijara: "Khairthal-Tijara",
+  kht: "Khairthal-Tijara",
+  kota: "Kota",
+  kota_city: "Kota",
+  kota_rural: "Kota",
+  kta_city: "Kota",
+  kta: "Kota",
+  kotputli: "Kotputli-Behror",
+  kotputli_behror: "Kotputli-Behror",
+  ktp: "Kotputli-Behror",
+  nagaur: "Nagaur",
+  ngr: "Nagaur",
+  pali: "Pali",
+  pli: "Pali",
+  phalodi: "Phalodi",
+  phl: "Phalodi",
+  pratapgarh: "Pratapgarh",
+  prt: "Pratapgarh",
+  rajsamand: "Rajsamand",
+  rsm: "Rajsamand",
+  salumbar: "Salumbar",
+  salumber: "Salumbar",
+  slm: "Salumbar",
+  sawai_madhopur: "Sawai Madhopur",
+  swm: "Sawai Madhopur",
+  sikar: "Sikar",
+  skr: "Sikar",
+  sirohi: "Sirohi",
+  srh: "Sirohi",
+  sri_ganganagar: "Sri Ganganagar",
+  sgn: "Sri Ganganagar",
+  tonk: "Tonk",
+  tnk: "Tonk",
+  udaipur: "Udaipur",
+  udr: "Udaipur"
+};
+
+export function isJaipurDistrictId(districtId = "") {
+  const norm = String(districtId || "").trim().toLowerCase().replace(/[-\s]+/g, "_");
+  return norm === "jaipur" || norm === "jaipur_comm" || norm === "jpr_comm" || norm === "jpr" || norm === "jp";
+}
+
+export function resolveDistrictDisplayName(districtId = "") {
+  const raw = String(districtId || "").trim();
+  if (!raw) return "जयपुर (Jaipur)";
+  const norm = raw.toLowerCase().replace(/[-\s]+/g, "_");
+  if (DISTRICT_DISPLAY_NAMES[norm]) {
+    return DISTRICT_DISPLAY_NAMES[norm];
+  }
+  return raw
+    .replace(/[_-]+/g, " ")
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}

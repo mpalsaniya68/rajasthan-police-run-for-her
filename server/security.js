@@ -5,7 +5,14 @@ import { z } from "zod";
 const pbkdf2Async = promisify(crypto.pbkdf2);
 
 export function getAppSecret() {
-  return process.env.APP_SECRET || "rajpol_marathon_2026_super_secure_salt_jaipur";
+  const secret = (process.env.APP_SECRET || "").trim();
+  if (secret.length >= 32) {
+    return secret;
+  }
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("[SECURITY FATAL] APP_SECRET environment variable must be set (>= 32 chars) in production.");
+  }
+  return secret || "rajpol_marathon_2026_dev_only_secret_jaipur";
 }
 
 const APP_SECRET = getAppSecret();
@@ -642,8 +649,22 @@ export function verifyHandoverVerificationToken(token, expectedBib) {
  * 8. In-Memory OTP Store & Lifecycle Manager
  */
 class OtpManager {
-  constructor() {
+  constructor(maxEntries = 10000) {
     this.store = new Map(); // mobile -> { code, exp, attempts, sentAt }
+    this.maxEntries = maxEntries;
+  }
+
+  _pruneExpired(now = Date.now()) {
+    for (const [k, v] of this.store.entries()) {
+      if (!v || now > v.exp) {
+        this.store.delete(k);
+      }
+    }
+    while (this.store.size >= this.maxEntries) {
+      const oldestKey = this.store.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.store.delete(oldestKey);
+    }
   }
 
   sendOtp(mobile) {
@@ -659,6 +680,10 @@ class OtpManager {
         expiresIn: Math.ceil((existing.exp - now) / 1000),
         alreadyActive: true
       };
+    }
+
+    if (this.store.size >= this.maxEntries) {
+      this._pruneExpired(now);
     }
 
     // Cryptographically secure 6-digit OTP
@@ -712,19 +737,40 @@ export const otpManager = new OtpManager();
 /**
  * 9. In-Memory Leaky Bucket Rate Limiters
  */
-class SlidingRateLimiter {
-  constructor(limit = 30, windowMs = 60000) {
+export class SlidingRateLimiter {
+  constructor(limit = 30, windowMs = 60000, maxTrackedIps = 10000) {
     this.limit = limit;
     this.windowMs = windowMs;
+    this.maxTrackedIps = maxTrackedIps;
     this.hits = new Map();
+  }
+
+  _pruneStale(now) {
+    for (const [key, list] of this.hits.entries()) {
+      const fresh = list.filter(ts => now - ts < this.windowMs);
+      if (fresh.length === 0) {
+        this.hits.delete(key);
+      } else if (fresh.length !== list.length) {
+        this.hits.set(key, fresh);
+      }
+    }
   }
 
   isRateLimited(ip) {
     const now = Date.now();
+    const isTracked = this.hits.has(ip);
+    if (!isTracked && this.hits.size >= this.maxTrackedIps) {
+      this._pruneStale(now);
+      if (this.hits.size >= this.maxTrackedIps) {
+        return true;
+      }
+    }
+
     const timestamps = this.hits.get(ip) || [];
     const validTimestamps = timestamps.filter(ts => now - ts < this.windowMs);
 
     if (validTimestamps.length >= this.limit) {
+      this.hits.set(ip, validTimestamps);
       return true;
     }
 
@@ -732,6 +778,14 @@ class SlidingRateLimiter {
     this.hits.set(ip, validTimestamps);
     return false;
   }
+}
+
+export function isOtpSimulationEnabled() {
+  const raw = String(process.env.ENABLE_OTP_SIMULATION ?? "").trim().toLowerCase();
+  if (raw === "false" || raw === "0" || raw === "no") return false;
+  if (raw === "true" || raw === "1" || raw === "yes") return true;
+  // Safe default: never expose OTPs in HTTP responses in production unless explicitly enabled
+  return process.env.NODE_ENV !== "production";
 }
 
 export const registrationLimiter = new SlidingRateLimiter(20, 60000); // 20 regs/min per IP

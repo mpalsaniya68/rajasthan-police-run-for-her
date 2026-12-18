@@ -1341,7 +1341,7 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
       return;
     }
     if (!handoverVerification.verified || handoverVerification.runnerBib !== currentBibUpper) {
-      alert("⚠️ किट सुपुर्दगी से पूर्व वर्तमान धावक के पंजीकृत मोबाइल पर OTP सत्यापित करना अनिवार्य है।");
+      alert("⚠️ किट देने से पहले धावक के मोबाइल पर OTP सत्यापित करें।");
       return;
     }
 
@@ -4037,7 +4037,7 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
                     {historySearch ? 'खोज के अनुसार कोई रिकॉर्ड नहीं मिला' : 'इस फिल्टर के अंतर्गत कोई धावक नहीं है'}
                   </div>
                   <p style={{ fontSize: '0.82rem', color: '#64748b', marginTop: '4px', maxWidth: '460px', marginInline: 'auto' }}>
-                    जैसे ही आप धावक का ई-पास अथवा बारकोड स्कैन करेंगे, या ऊपर दिए गए फिल्टर बदलेंगे, रिकॉर्ड प्रदर्शित हो जाएगा।
+                    जैसे ही आप धावक का ई-पास या बारकोड स्कैन करेंगे, या ऊपर से फिल्टर चुनेंगे, रिकॉर्ड यहाँ दिख जाएगा।
                   </p>
                 </div>
               );

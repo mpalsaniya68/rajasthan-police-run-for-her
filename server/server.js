@@ -49,7 +49,8 @@ function serveStaticFile(req, res, pathname) {
   let filePath = path.resolve(distDir, "." + safePath);
 
   // Security: Prevent Path / Directory Traversal attacks outside dist directory
-  if (!filePath.startsWith(distDir)) {
+  const relPath = path.relative(distDir, filePath);
+  if (relPath.startsWith("..") || path.isAbsolute(relPath)) {
     res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
     res.end("403: Forbidden");
     return;

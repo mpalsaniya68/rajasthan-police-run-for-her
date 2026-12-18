@@ -6,10 +6,14 @@ import {
   createOtpVerificationToken,
   verifyOtpVerificationToken,
   createAdminToken,
-  verifyAdminToken
+  verifyAdminToken,
+  getAppSecret,
+  isOtpSimulationEnabled,
+  SlidingRateLimiter,
+  otpManager
 } from "../server/security.js";
 import { resolveMessagePlaceholders } from "../server/notifications.js";
-import { buildParticipantFilterWhere, sanitizeDistrictParam } from "../server/lib/participantFilters.js";
+import { buildParticipantFilterWhere, sanitizeDistrictParam, resolveDistrictDisplayName } from "../server/lib/participantFilters.js";
 import { splitDltBody, buildDltBroadcastSms } from "../server/lib/dltBroadcast.js";
 import { enqueueFailedSms, processSmsOutbox, getSmsOutboxMemoryCount, stopSmsOutboxWorker } from "../server/smsOutbox.js";
 import { pool } from "../server/db.js";
@@ -104,6 +108,86 @@ test("SMS outbox skips OTPs and retries non-OTP messages on recovery", async () 
 
   // stopSmsOutboxWorker resolves immediately when no retry is active
   await stopSmsOutboxWorker();
+});
+
+test("isOtpSimulationEnabled never leaks OTPs in production by default", () => {
+  const prevNodeEnv = process.env.NODE_ENV;
+  const prevSim = process.env.ENABLE_OTP_SIMULATION;
+  try {
+    process.env.NODE_ENV = "production";
+    delete process.env.ENABLE_OTP_SIMULATION;
+    assert.equal(isOtpSimulationEnabled(), false);
+
+    process.env.ENABLE_OTP_SIMULATION = "true";
+    assert.equal(isOtpSimulationEnabled(), true);
+
+    process.env.ENABLE_OTP_SIMULATION = "false";
+    assert.equal(isOtpSimulationEnabled(), false);
+
+    process.env.NODE_ENV = "development";
+    delete process.env.ENABLE_OTP_SIMULATION;
+    assert.equal(isOtpSimulationEnabled(), true);
+  } finally {
+    if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = prevNodeEnv;
+    if (prevSim === undefined) delete process.env.ENABLE_OTP_SIMULATION;
+    else process.env.ENABLE_OTP_SIMULATION = prevSim;
+  }
+});
+
+test("SlidingRateLimiter and OtpManager bound in-memory maps", () => {
+  const limiter = new SlidingRateLimiter(5, 60000, 3);
+  assert.equal(limiter.isRateLimited("10.0.0.1"), false);
+  assert.equal(limiter.isRateLimited("10.0.0.2"), false);
+  assert.equal(limiter.isRateLimited("10.0.0.3"), false);
+  // Active counters are all within window; untracked 4th IP is rejected without evicting active counters
+  assert.equal(limiter.isRateLimited("10.0.0.4"), true);
+  assert.equal(limiter.hits.size, 3);
+  assert.equal(limiter.hits.has("10.0.0.1"), true);
+  assert.equal(limiter.isRateLimited("10.0.0.1"), false);
+
+  otpManager.store.clear();
+  const prevMax = otpManager.maxEntries;
+  otpManager.maxEntries = 3;
+  try {
+    otpManager.sendOtp("9829000001");
+    otpManager.sendOtp("9829000002");
+    otpManager.sendOtp("9829000003");
+    otpManager.sendOtp("9829000004");
+    assert.ok(otpManager.store.size <= 3);
+  } finally {
+    otpManager.maxEntries = prevMax;
+    otpManager.store.clear();
+  }
+});
+
+test("resolveDistrictDisplayName maps Jaipur and non-Jaipur districts accurately", () => {
+  assert.equal(resolveDistrictDisplayName("jaipur_comm"), "जयपुर (Jaipur)");
+  assert.equal(resolveDistrictDisplayName("JPR-COMM"), "जयपुर (Jaipur)");
+  assert.equal(resolveDistrictDisplayName("udaipur"), "Udaipur");
+  assert.equal(resolveDistrictDisplayName("UDR"), "Udaipur");
+  assert.equal(resolveDistrictDisplayName("jodhpur"), "Jodhpur");
+});
+
+test("getAppSecret requires strong APP_SECRET in production", () => {
+  const prevNodeEnv = process.env.NODE_ENV;
+  const prevSecret = process.env.APP_SECRET;
+  try {
+    process.env.NODE_ENV = "production";
+    delete process.env.APP_SECRET;
+    assert.throws(() => getAppSecret(), /APP_SECRET/);
+
+    process.env.APP_SECRET = "short_secret";
+    assert.throws(() => getAppSecret(), /APP_SECRET/);
+
+    process.env.APP_SECRET = "a_very_strong_production_secret_at_least_32_chars";
+    assert.equal(getAppSecret(), "a_very_strong_production_secret_at_least_32_chars");
+  } finally {
+    if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = prevNodeEnv;
+    if (prevSecret === undefined) delete process.env.APP_SECRET;
+    else process.env.APP_SECRET = prevSecret;
+  }
 });
 
 test.after(async () => {

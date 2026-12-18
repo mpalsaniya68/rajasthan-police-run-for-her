@@ -129,7 +129,7 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
           }
         } else {
           setLoginCaptchaRefresh((k) => k + 1);
-          setErrorMessage(res?.error || 'अमान्य एक्सपो सुरक्षा पासकोड! कृपया अधिकृत पिन दर्ज करें।');
+          setErrorMessage(res?.error || 'गलत पासकोड! कृपया सही एक्सपो पिन डालें।');
         }
       } catch (err) {
         setIsLoading(false);
@@ -142,7 +142,7 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
 
     // 2. High Command (PHQ) Login
     if (!username.trim() || !password.trim()) {
-      setErrorMessage('कृपया अधिकृत यूजर आईडी एवं पासवर्ड दोनों दर्ज करें।');
+      setErrorMessage('कृपया यूजर आईडी और पासवर्ड दोनों डालें।');
       return;
     }
     if (!loginCaptchaText.trim() || !loginCaptchaToken) {
@@ -176,7 +176,7 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
         }
       } else {
         setLoginCaptchaRefresh((k) => k + 1);
-        const errMsg = res?.error || 'अमान्य क्रेडेंशियल्स! कृपया सही अधिकृत पुलिस आईडी और पासवर्ड दर्ज करें।';
+        const errMsg = res?.error || 'यूजर आईडी या पासवर्ड गलत है, कृपया दोबारा जांचें।';
         setErrorMessage(errMsg);
       }
     } catch (err) {
@@ -461,7 +461,7 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
             </h1>
             <p style={{ margin: 0, fontSize: '0.82rem', color: '#64748b' }}>
               {step === 'otp'
-                ? (isHindi ? 'अधिकृत मोबाइल पर प्रेषित 6-अंकीय OTP दर्ज करें' : 'Enter the 6-digit OTP sent to your registered mobile')
+                ? (isHindi ? 'मोबाइल पर आया 6 अंकों का OTP डालें' : 'Enter the 6-digit OTP sent to your registered mobile')
                 : (step === 'forgot-request' || step === 'forgot-reset')
                   ? (isHindi ? 'पंजीकृत मोबाइल पर OTP सत्यापन द्वारा नया पासवर्ड सेट करें' : 'Verify OTP on your registered mobile to set a new password')
                   : (accessType === 'expo' 
@@ -495,7 +495,7 @@ export function AdminLoginPage({ onNavigate, onLoginSuccess }) {
                   <div style={{ marginBottom: '16px' }}>
                     <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, color: '#1e293b', marginBottom: '6px' }}>
                       {accessType === 'expo'
-                        ? (isHindi ? 'वॉलंटियर आईडी या पंजीकृत मोबाइल नंबर:' : 'Volunteer ID or Registered Mobile:')
+                        ? (isHindi ? 'वॉलंटियर आईडी या मोबाइल नंबर:' : 'Volunteer ID or Registered Mobile:')
                         : (isHindi ? 'अधिकारी आईडी (Username) या पंजीकृत मोबाइल:' : 'Officer ID (Username) or Registered Mobile:')}
                     </label>
                     <input

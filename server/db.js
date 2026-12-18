@@ -12,6 +12,7 @@ import mysql from "mysql2/promise";
 import fs from "fs";
 import path from "path";
 import { hashPassword } from "./security.js";
+import { resolveDistrictDisplayName } from "./lib/participantFilters.js";
 
 // Auto-load .env or .env.local file if present
 try {
@@ -1063,6 +1064,30 @@ export async function initDatabase(force = false) {
       ('5k',  'Citizens Run / Open (5 KM)', 'सिटीजंस रन / ओपन (5 किमी)', 5.00, 0.00, 'ACTIVE'),
       ('2k',  'Children & Senior Citizens Run (2 KM)', 'बाल एवं वरिष्ठ नागरिक रन (2 किमी)', 2.00, 0.00, 'ACTIVE');
     `);
+
+    // Repair any legacy participant rows where non-Jaipur district_id was stored with hardcoded Jaipur district_name
+    try {
+      const mismatchRes = await db.execute({
+        sql: `SELECT DISTINCT district_id
+              FROM t_participants
+              WHERE district_name = 'जयपुर (Jaipur)'
+                AND LOWER(TRIM(COALESCE(district_id, ''))) NOT IN ('', 'jaipur', 'jaipur_comm', 'jpr-comm', 'jpr', 'jp');`,
+        args: []
+      });
+      for (const row of mismatchRes.rows || []) {
+        const rawDistId = String(row.district_id || "").trim();
+        if (!rawDistId) continue;
+        const resolvedName = resolveDistrictDisplayName(rawDistId);
+        if (resolvedName && resolvedName !== "जयपुर (Jaipur)") {
+          await db.execute({
+            sql: "UPDATE t_participants SET district_name = ? WHERE district_id = ? AND district_name = 'जयपुर (Jaipur)';",
+            args: [resolvedName, rawDistId]
+          });
+        }
+      }
+    } catch {
+      // Non-fatal in read-only or restricted startup environments
+    }
 
     // 12. Bootstrap Super Admin Account: Determine whether a SUPER_ADMIN exists
     const superAdminCheck = await db.execute("SELECT count(*) as count FROM m_admin_users WHERE role = 'SUPER_ADMIN';");
