@@ -475,17 +475,31 @@ export function CertificateHub({ registrations = [] }) {
       ctx.fillText("✓ Digitally Verified", 1251, 858);
 
       // Convert Canvas to PNG and Trigger Download
-      canvas.toBlob((blob) => {
-        if (!blob) return;
+      const triggerPngDownload = (href, shouldRevoke = false) => {
         const link = document.createElement("a");
         const cleanBib = (formatBibNumber(runner.bibNumber) || "FINISHER").replace(/[^a-zA-Z0-9_-]/g, "_");
         link.download = `Rajasthan_Police_Certificate_${cleanBib}.png`;
-        link.href = URL.createObjectURL(blob);
+        link.href = href;
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
-        URL.revokeObjectURL(link.href);
+        if (shouldRevoke) {
+          setTimeout(() => URL.revokeObjectURL(href), 3000);
+        }
         setIsDownloadingCert(false);
+      };
+
+      canvas.toBlob((blob) => {
+        if (blob) {
+          triggerPngDownload(URL.createObjectURL(blob), true);
+          return;
+        }
+        try {
+          triggerPngDownload(canvas.toDataURL("image/png"), false);
+        } catch (fallbackErr) {
+          console.error("Certificate PNG fallback error:", fallbackErr);
+          setIsDownloadingCert(false);
+        }
       }, "image/png");
     } catch (err) {
       console.error("Certificate generation error:", err);

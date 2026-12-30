@@ -16,10 +16,23 @@ export function sanitizeDistrictParam(val) {
   return val.trim();
 }
 
-export function buildParticipantFilterWhere({ q = "", category = "", kit = "", tshirt = "", institution = "", prevMarathon = "", prevMarathonDetail = "", ageGroup = "" }) {
+export function buildParticipantFilterWhere({ q = "", category = "", kit = "", tshirt = "", institution = "", prevMarathon = "", prevMarathonDetail = "", ageGroup = "", district = "" }) {
   let whereClause = "WHERE 1=1";
   const args = [];
 
+  const cleanDistrict = sanitizeDistrictParam(district);
+  if (cleanDistrict) {
+    if (isJaipurDistrictId(cleanDistrict)) {
+      whereClause += " AND (LOWER(TRIM(COALESCE(district_id, ''))) IN ('jaipur_comm', 'jpr-comm', 'jpr_comm', 'jaipur', 'jpr', 'jp') OR LOWER(TRIM(COALESCE(district_name, ''))) IN ('jaipur', 'जयपुर (jaipur)', 'जयपुर पुलिस आयुक्तालय'))";
+    } else {
+      const normDist = cleanDistrict.toLowerCase().replace(/[-\s]+/g, "_");
+      const canonical = Object.prototype.hasOwnProperty.call(DISTRICT_DISPLAY_NAMES, normDist)
+        ? DISTRICT_DISPLAY_NAMES[normDist].toLowerCase()
+        : cleanDistrict.toLowerCase();
+      whereClause += " AND (LOWER(TRIM(COALESCE(district_id, ''))) = LOWER(?) OR LOWER(TRIM(COALESCE(district_name, ''))) = LOWER(?))";
+      args.push(canonical, canonical);
+    }
+  }
   if (q) {
     whereClause += " AND (bib_number LIKE ? OR full_name LIKE ? OR mobile LIKE ?)";
     args.push(`%${q}%`, `%${q}%`, `%${q}%`);

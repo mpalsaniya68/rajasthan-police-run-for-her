@@ -55,10 +55,11 @@ export function Footer({ onNavigate }) {
             </h4>
             <ul style={{ listStyle: 'none', display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '0.82rem', padding: 0, margin: 0 }}>
               <li><a href="#home" onClick={(e) => handleNav(e, 'home')} style={{ color: '#e2e8f0', textDecoration: 'none', fontWeight: 500 }}>{isHindi ? 'मुख्य पृष्ठ' : 'Home'}</a></li>
+              <li><a href="#register" onClick={(e) => handleNav(e, 'register')} style={{ color: '#fde047', textDecoration: 'none', fontWeight: 700 }}>{isHindi ? 'ऑनलाइन पंजीकरण (Register)' : 'Online Registration'}</a></li>
+              <li><a href="#find-pass" onClick={(e) => handleNav(e, 'find-pass')} style={{ color: '#e2e8f0', textDecoration: 'none', fontWeight: 500 }}>{isHindi ? 'ई-पास खोजें' : 'Find E-Pass'}</a></li>
               <li><a href="#route-schedule" onClick={(e) => handleNav(e, 'route-schedule')} style={{ color: '#e2e8f0', textDecoration: 'none', fontWeight: 500 }}>{isHindi ? 'कोर्स रूट एवं समय-सारणी' : 'Course Route & Schedule'}</a></li>
               <li><a href="#certificates" onClick={(e) => handleNav(e, 'certificates')} style={{ color: '#e2e8f0', textDecoration: 'none', fontWeight: 500 }}>{isHindi ? 'फिनिशर सर्टिफिकेट एवं सत्यापन' : 'Finisher Certificates & Verification'}</a></li>
               <li><a href="#pledge-safety" onClick={(e) => handleNav(e, 'pledge-safety')} style={{ color: '#e2e8f0', textDecoration: 'none', fontWeight: 500 }}>{isHindi ? 'नारी सुरक्षा सामूहिक संकल्प' : 'Women Safety Pledge'}</a></li>
-              <li><a href="#expo-terminal" onClick={(e) => handleNav(e, 'expo-terminal')} style={{ color: '#6ee7b7', fontWeight: 700, textDecoration: 'none' }}>{isHindi ? '📦 एक्सपो किट व गेट स्कैनर' : '📦 Expo Kit & Gate Scanner'}</a></li>
             </ul>
           </div>
 
@@ -100,7 +101,7 @@ export function Footer({ onNavigate }) {
         </div>
 
         {/* Bottom Bar */}
-        <div style={{ borderTop: '1px solid rgba(255, 255, 255, 0.12)', paddingTop: '18px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', fontSize: '0.75rem', color: '#94a3b8' }}>
+        <div style={{ borderTop: '1px solid rgba(255, 255, 255, 0.12)', paddingTop: '18px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', fontSize: '0.78rem', color: '#cbd5e1' }}>
           <div>
             {isHindi ? '© 2027 राजस्थान पुलिस, राजस्थान सरकार। सर्वाधिकार सुरक्षित।' : '© 2027 Rajasthan Police, Government of Rajasthan. All Rights Reserved.'}
           </div>

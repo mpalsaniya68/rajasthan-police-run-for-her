@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Timer, ArrowRight, Search } from 'lucide-react';
+import { Timer, ArrowRight, Search, Calendar, MapPin } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 
 const HERO_SLIDES = [
@@ -33,10 +33,10 @@ const HERO_SLIDES = [
 export function Hero({ onOpenRegister, onOpenFindPass }) {
   const { t, isHindi } = useLanguage();
   // Live Countdown logic strictly targeted to 24 January 2027, 06:00:00 AM IST
-  const TARGET_DATE = new Date(2027, 0, 24, 6, 0, 0);
+  const TARGET_TIMESTAMP = Date.parse('2027-01-24T06:00:00+05:30');
 
   const calculateTimeLeft = () => {
-    const diff = TARGET_DATE.getTime() - Date.now();
+    const diff = TARGET_TIMESTAMP - Date.now();
     if (diff <= 0) {
       return { days: 0, hours: 0, minutes: 0, seconds: 0, isPassed: true };
     }
@@ -51,6 +51,10 @@ export function Hero({ onOpenRegister, onOpenFindPass }) {
 
   const [timeLeft, setTimeLeft] = useState(calculateTimeLeft);
   const [activeSlide, setActiveSlide] = useState(0);
+  const prefersReducedMotion =
+    typeof window !== 'undefined' &&
+    window.matchMedia &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   useEffect(() => {
     setTimeLeft(calculateTimeLeft());
@@ -62,19 +66,20 @@ export function Hero({ onOpenRegister, onOpenFindPass }) {
 
   const slideCount = HERO_SLIDES.length;
 
-  // Auto-advance 5-slide cinematic background carousel every 4.5 seconds (resets cleanly on manual dot click & HMR)
+  // Auto-advance 5-slide background carousel unless reduced-motion is preferred
   useEffect(() => {
+    if (prefersReducedMotion) return undefined;
     const slideTimer = setTimeout(() => {
       setActiveSlide((prev) => (prev + 1) % slideCount);
     }, 4500);
     return () => clearTimeout(slideTimer);
-  }, [activeSlide, slideCount]);
+  }, [activeSlide, slideCount, prefersReducedMotion]);
 
   const countdownItems = [
-    { label: 'DAYS', val: String(timeLeft.days).padStart(2, '0') },
-    { label: 'HOURS', val: String(timeLeft.hours).padStart(2, '0') },
-    { label: 'MINUTES', val: String(timeLeft.minutes).padStart(2, '0') },
-    { label: 'SECONDS', val: String(timeLeft.seconds).padStart(2, '0') }
+    { key: 'days', label: t('days'), val: String(timeLeft.days).padStart(2, '0') },
+    { key: 'hours', label: t('hours'), val: String(timeLeft.hours).padStart(2, '0') },
+    { key: 'mins', label: t('mins'), val: String(timeLeft.minutes).padStart(2, '0') },
+    { key: 'secs', label: t('secs'), val: String(timeLeft.seconds).padStart(2, '0') }
   ];
 
   return (
@@ -150,39 +155,48 @@ export function Hero({ onOpenRegister, onOpenFindPass }) {
               RUN FOR HER
             </h1>
 
-            {/* Translucent Frosted Crimson-Glass Slogan Pill */}
-            <div style={{ width: '100%', display: 'flex', justifyContent: 'center', alignItems: 'center', marginBottom: '26px' }}>
+            {/* Solid Crimson Slogan Banner */}
+            <div style={{ width: '100%', display: 'flex', justifyContent: 'center', alignItems: 'center', marginBottom: '16px' }}>
               <div className="hero-slogan-wrap" style={{
-                background: 'linear-gradient(135deg, rgba(190, 18, 60, 0.76) 0%, rgba(136, 19, 55, 0.72) 100%)',
-                backdropFilter: 'blur(12px)',
-                WebkitBackdropFilter: 'blur(12px)',
+                background: '#a10f2d',
                 border: '1px solid rgba(255, 255, 255, 0.35)',
                 display: 'inline-flex',
                 alignItems: 'center',
                 justifyContent: 'center',
                 textAlign: 'center',
-                padding: '11px 26px 9px 26px',
-                borderRadius: '999px',
-                boxShadow: '0 8px 24px rgba(136, 19, 55, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.25)',
+                padding: '10px 24px',
+                borderRadius: '6px',
+                boxShadow: '0 4px 14px rgba(5, 17, 38, 0.35)',
                 maxWidth: '94%',
                 margin: '0 auto'
               }}>
                 <span style={{
-                  fontSize: 'clamp(0.88rem, 2vw, 1.18rem)',
+                  fontSize: 'clamp(0.88rem, 2vw, 1.14rem)',
                   fontWeight: 800,
                   color: '#ffffff',
                   letterSpacing: '0.02em',
-                  lineHeight: 1,
+                  lineHeight: 1.2,
                   display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  textAlign: 'center',
-                  transform: 'translateY(1px)',
-                  textShadow: '0 1px 4px rgba(0, 0, 0, 0.35)'
+                  textAlign: 'center'
                 }}>
                   {t('slogan')}
                 </span>
               </div>
+            </div>
+
+            {/* Above-the-fold Event Anchor Strip (Date & Venue) */}
+            <div className="hero-event-anchors">
+              <span className="hero-anchor-item">
+                <Calendar size={14} color="#fde68a" aria-hidden="true" />
+                <span>{isHindi ? '24 जनवरी 2027' : '24 January 2027'}</span>
+              </span>
+              <span className="hero-anchor-dot" aria-hidden="true">•</span>
+              <span className="hero-anchor-item">
+                <MapPin size={14} color="#fde68a" aria-hidden="true" />
+                <span>{isHindi ? 'अल्बर्ट हॉल, जयपुर' : 'Albert Hall, Jaipur'}</span>
+              </span>
             </div>
 
             {/* Action CTAs */}
@@ -206,7 +220,7 @@ export function Hero({ onOpenRegister, onOpenFindPass }) {
               </button>
             </div>
 
-            {/* Minimal Floating Countdown Boxes (No Outer Box, Sheer Transparent Glass) */}
+            {/* Countdown Boxes */}
             <div className="hero-countdown-card">
               <div style={{
                 display: 'flex',
@@ -217,21 +231,21 @@ export function Hero({ onOpenRegister, onOpenFindPass }) {
                 fontFamily: 'var(--font-heading)',
                 fontWeight: 800,
                 fontSize: '0.8rem',
-                letterSpacing: '0.18em',
-                textTransform: 'uppercase',
+                letterSpacing: isHindi ? '0.04em' : '0.16em',
+                textTransform: isHindi ? 'none' : 'uppercase',
                 marginBottom: '12px',
                 textShadow: '0 2px 8px rgba(0, 0, 0, 0.75)'
               }}>
-                <Timer size={15} color="#fde68a" />
-                <span>RACE DAY COUNTDOWN</span>
+                <Timer size={15} color="#fde68a" aria-hidden="true" />
+                <span>{isHindi ? 'दौड़ शुरू होने में शेष समय' : 'RACE DAY COUNTDOWN'}</span>
               </div>
 
               <div className="hero-countdown-row">
                 {countdownItems.map((item, idx) => (
-                  <React.Fragment key={item.label}>
+                  <React.Fragment key={item.key}>
                     <div className="hero-countdown-box">
                       <div className="hero-countdown-val">{item.val}</div>
-                      <div translate="no" className="hero-countdown-lbl notranslate">{item.label}</div>
+                      <div className="hero-countdown-lbl">{item.label}</div>
                     </div>
                     {idx < countdownItems.length - 1 && (
                       <span className="hero-countdown-sep" aria-hidden="true">:</span>
@@ -241,22 +255,26 @@ export function Hero({ onOpenRegister, onOpenFindPass }) {
               </div>
             </div>
 
-            {/* Minimal Cinematic Slide Indicator Dots */}
-            <div className="hero-slide-dots" role="tablist" aria-label="Hero background slides">
-              {HERO_SLIDES.map((slide, idx) => {
-                const isActive = idx === activeSlide;
-                return (
-                  <button
-                    key={slide.src}
-                    type="button"
-                    role="tab"
-                    aria-selected={isActive}
-                    aria-label={`Slide ${idx + 1}`}
-                    onClick={() => setActiveSlide(idx)}
-                    className={`hero-slide-dot ${isActive ? 'is-active' : ''}`}
-                  />
-                );
-              })}
+            {/* Slide Indicator Dots */}
+            <div className="hero-slide-controls">
+              <div className="hero-slide-dots" role="tablist" aria-label={isHindi ? "स्लाइड चुनें" : "Hero background slides"}>
+                {HERO_SLIDES.map((slide, idx) => {
+                  const isActive = idx === activeSlide;
+                  return (
+                    <button
+                      key={slide.src}
+                      type="button"
+                      role="tab"
+                      aria-selected={isActive}
+                      aria-label={isHindi ? `स्लाइड ${idx + 1}` : `Slide ${idx + 1}`}
+                      onClick={() => setActiveSlide(idx)}
+                      className={`hero-slide-dot ${isActive ? 'is-active' : ''}`}
+                    >
+                      <span className="hero-slide-dot-visual" aria-hidden="true" />
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
         </div>
@@ -321,6 +339,33 @@ export function Hero({ onOpenRegister, onOpenFindPass }) {
           margin: 0 auto !important;
         }
 
+        .hero-event-anchors {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          flex-wrap: wrap;
+          gap: 10px;
+          background: rgba(5, 17, 38, 0.84);
+          border: 1px solid rgba(253, 230, 138, 0.45);
+          border-radius: 6px;
+          padding: 8px 16px;
+          margin: 0 auto 24px auto;
+          font-size: 0.86rem;
+          font-weight: 700;
+          color: #f8fafc;
+        }
+
+        .hero-anchor-item {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+        }
+
+        .hero-anchor-dot {
+          color: #fde68a;
+          opacity: 0.8;
+        }
+
         .hero-cta-group {
           display: flex;
           justify-content: center;
@@ -331,13 +376,13 @@ export function Hero({ onOpenRegister, onOpenFindPass }) {
         }
 
         .hero-btn-primary {
-          background: linear-gradient(135deg, #e11d48 0%, #be123c 100%);
+          background: #b91c1c;
           color: #ffffff;
-          border: 1.5px solid rgba(255, 255, 255, 0.45);
+          border: 1px solid #991b1b;
           height: auto;
           min-height: 48px;
           padding: 0 28px;
-          border-radius: 999px;
+          border-radius: 6px;
           font-size: 0.98rem;
           font-weight: 800;
           display: inline-flex;
@@ -347,8 +392,8 @@ export function Hero({ onOpenRegister, onOpenFindPass }) {
           text-align: center;
           gap: 8px;
           cursor: pointer;
-          box-shadow: 0 10px 26px rgba(225, 29, 72, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.25);
-          transition: transform 0.2s ease, box-shadow 0.2s ease;
+          box-shadow: 0 2px 8px rgba(5, 17, 38, 0.32);
+          transition: background 0.2s ease, border-color 0.2s ease;
           box-sizing: border-box;
         }
 
@@ -364,20 +409,18 @@ export function Hero({ onOpenRegister, onOpenFindPass }) {
         }
 
         .hero-btn-primary:hover {
-          transform: translateY(-2px);
-          box-shadow: 0 14px 30px rgba(225, 29, 72, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+          background: #991b1b;
+          border-color: #7f1d1d;
         }
 
         .hero-btn-glass {
-          background: rgba(10, 28, 61, 0.55);
-          backdrop-filter: blur(12px);
-          -webkit-backdrop-filter: blur(12px);
+          background: #0a1c3d;
           color: #ffffff;
-          border: 1.5px solid rgba(255, 255, 255, 0.62);
+          border: 1.5px solid #fde68a;
           height: auto;
           min-height: 48px;
           padding: 0 26px;
-          border-radius: 999px;
+          border-radius: 6px;
           font-size: 0.95rem;
           font-weight: 800;
           display: inline-flex;
@@ -387,8 +430,8 @@ export function Hero({ onOpenRegister, onOpenFindPass }) {
           text-align: center;
           gap: 8px;
           cursor: pointer;
-          box-shadow: 0 8px 22px rgba(5, 17, 38, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.22);
-          transition: background 0.2s ease, transform 0.2s ease, border-color 0.2s ease;
+          box-shadow: 0 2px 8px rgba(5, 17, 38, 0.32);
+          transition: background 0.2s ease, border-color 0.2s ease;
           box-sizing: border-box;
         }
 
@@ -404,9 +447,8 @@ export function Hero({ onOpenRegister, onOpenFindPass }) {
         }
 
         .hero-btn-glass:hover {
-          background: rgba(10, 28, 61, 0.72);
-          border-color: #fde68a;
-          transform: translateY(-2px);
+          background: #0f2b5c;
+          border-color: #ffffff;
         }
 
         .hero-countdown-card {
@@ -429,13 +471,13 @@ export function Hero({ onOpenRegister, onOpenFindPass }) {
         .hero-countdown-box {
           flex: 1;
           min-width: 0;
-          background: rgba(5, 17, 38, 0.20);
-          backdrop-filter: blur(4px);
-          -webkit-backdrop-filter: blur(4px);
-          border-radius: 14px;
+          background: rgba(5, 17, 38, 0.36);
+          backdrop-filter: blur(8px);
+          -webkit-backdrop-filter: blur(8px);
+          border-radius: 10px;
           padding: 14px 8px;
-          border: 1px solid rgba(255, 255, 255, 0.34);
-          box-shadow: 0 6px 18px rgba(0, 0, 0, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+          border: 1px solid rgba(255, 255, 255, 0.24);
+          box-shadow: 0 8px 24px rgba(5, 17, 38, 0.22);
           text-align: center;
         }
 
@@ -451,12 +493,11 @@ export function Hero({ onOpenRegister, onOpenFindPass }) {
 
         .hero-countdown-lbl {
           font-family: var(--font-heading);
-          font-size: 0.73rem;
+          font-size: 0.75rem;
           color: #fde68a;
           font-weight: 800;
-          letter-spacing: 0.15em;
+          letter-spacing: 0.08em;
           margin-top: 7px;
-          text-shadow: 0 1px 6px rgba(0, 0, 0, 0.85);
         }
 
         .hero-countdown-sep {
@@ -466,39 +507,49 @@ export function Hero({ onOpenRegister, onOpenFindPass }) {
           color: rgba(253, 230, 138, 0.85);
           line-height: 1;
           margin-top: -14px;
-          text-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
-          animation: heroColonPulse 1.4s ease-in-out infinite;
         }
 
-        @keyframes heroColonPulse {
-          0%, 100% { opacity: 0.95; }
-          50% { opacity: 0.35; }
+        .hero-slide-controls {
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          gap: 12px;
+          margin-top: 18px;
+          flex-wrap: wrap;
         }
 
         .hero-slide-dots {
           display: flex;
           align-items: center;
           justify-content: center;
-          gap: 8px;
-          margin-top: 22px;
+          gap: 2px;
         }
 
         .hero-slide-dot {
-          width: 9px;
-          height: 9px;
-          border-radius: 999px;
-          background: rgba(255, 255, 255, 0.45);
-          border: 1px solid rgba(255, 255, 255, 0.6);
+          width: 44px;
+          height: 44px;
+          background: transparent;
+          border: none;
           padding: 0;
           cursor: pointer;
-          transition: all 0.3s ease;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
         }
 
-        .hero-slide-dot.is-active {
-          width: 28px;
+        .hero-slide-dot-visual {
+          width: 10px;
+          height: 10px;
+          border-radius: 9999px;
+          background: rgba(255, 255, 255, 0.55);
+          border: 1px solid rgba(255, 255, 255, 0.75);
+          transition: width 0.25s ease, background-color 0.25s ease;
+        }
+
+        .hero-slide-dot.is-active .hero-slide-dot-visual {
+          width: 26px;
           background: #fde68a;
           border-color: #fde68a;
-          box-shadow: 0 0 10px rgba(253, 230, 138, 0.75);
         }
 
         /* Mobile Specific Responsive Optimization (< 768px) */

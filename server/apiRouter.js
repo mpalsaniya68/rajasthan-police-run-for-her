@@ -58,11 +58,14 @@ import {
   sendHandoverOtpNotification,
   isLiveSmsConfigured,
   dispatchGatewaySms,
+  dispatchOutboxMessage,
   dispatchGatewayWhatsApp,
   BROADCAST_TEMPLATES,
   resolveMessagePlaceholders
 } from "./notifications.js";
 import { buildDltBroadcastSms } from "./lib/dltBroadcast.js";
+import { handleOtpAndPassRoutes } from "./routes/otpAndPassRoutes.js";
+import { handleBroadcastAndVolunteerRoutes } from "./routes/broadcastAndVolunteerRoutes.js";
 import {
   CATEGORY_NAMES,
   sanitizeDistrictParam,
@@ -81,6 +84,7 @@ export { sanitizeDistrictParam };
 // ========================================================
 export const runnerCache = {
   byMobile: new Map(), // clean10 -> Array of participant objects
+  completeMobiles: new Set(), // clean10 -> mobile queries whose full DB collection is cached
   byBib: new Map(),    // UPPERCASE bib -> participant object
   byCert: new Map(),   // UPPERCASE certId -> participant object
   byId: new Map(),     // participant id -> participant object
@@ -128,9 +132,13 @@ async function withRegistrationIdentityLock(keys, fn) {
   }
 }
 
-export function cacheParticipant(p) {
+export function cacheParticipant(p, { isComplete = true } = {}) {
   if (!p) return;
-  const runner = { ...p };
+  const existingById = p.id ? runnerCache.byId.get(p.id) : null;
+  if (!isComplete && existingById && existingById.__isComplete) {
+    return;
+  }
+  const runner = { ...p, __isComplete: Boolean(isComplete) };
   if (runner.id) runnerCache.byId.set(runner.id, runner);
   if (runner.bib_number) runnerCache.byBib.set(runner.bib_number.toUpperCase().trim(), runner);
   if (runner.bibNumber) runnerCache.byBib.set(runner.bibNumber.toUpperCase().trim(), runner);
@@ -288,6 +296,40 @@ function createAdmin2faToken(user, targetMobile, generatedOtp) {
   return `2fa.${b64Payload}.${sig}`;
 }
 
+function parseVerified2faToken(tempToken) {
+  if (!tempToken || typeof tempToken !== "string") {
+    return { valid: false, error: "अमान्य सत्र टोकन।", status: 400 };
+  }
+  if (!tempToken.startsWith("2fa.")) {
+    return { valid: false, isStateless: false };
+  }
+  const parts = tempToken.slice(4).split(".");
+  if (parts.length !== 2) return { valid: false, isStateless: true, error: "अमान्य सत्र टोकन प्रारूप।", status: 400 };
+  const [b64Payload, sig] = parts;
+  const secret = getAppSecret();
+  const expectedSig = crypto.createHmac("sha256", secret).update(`2FA:${b64Payload}`).digest("base64url");
+  const sigBuf = Buffer.from(sig, "utf8");
+  const expectedSigBuf = Buffer.from(expectedSig, "utf8");
+  if (sigBuf.length !== expectedSigBuf.length || !crypto.timingSafeEqual(sigBuf, expectedSigBuf)) {
+    return { valid: false, isStateless: true, error: "अमान्य या छेड़छाड़ किया गया सुरक्षा टोकन।", status: 401 };
+  }
+  let payload;
+  try {
+    payload = JSON.parse(Buffer.from(b64Payload, "base64url").toString("utf8"));
+  } catch {
+    return { valid: false, isStateless: true, error: "अमान्य टोकन डेटा।", status: 400 };
+  }
+  if (!payload.expiresAt || Date.now() > payload.expiresAt) {
+    return { valid: false, isStateless: true, error: "OTP की समयावधि (5 मिनट) समाप्त हो चुकी है। कृपया पुनः लॉगिन करें।", status: 401 };
+  }
+  const jtiKey = payload.jti ? `2fa_jti:${payload.jti}` : `2fa_sig:${sig.slice(0, 24)}`;
+  const jtiState = adminOtpStore.get(jtiKey);
+  if (jtiState?.consumed) {
+    return { valid: false, isStateless: true, error: "यह OTP सत्र पहले ही उपयोग या समाप्त हो चुका है। कृपया पुनः लॉगिन करें।", status: 401 };
+  }
+  return { valid: true, isStateless: true, payload, secret, jtiKey, jtiState };
+}
+
 function verifyAdmin2faToken(tempToken, enteredOtp) {
   if (!tempToken || typeof tempToken !== "string") {
     return { valid: false, error: "अमान्य सत्र टोकन।", status: 400 };
@@ -295,28 +337,9 @@ function verifyAdmin2faToken(tempToken, enteredOtp) {
 
   // 1. Check stateless cryptographic token (with per-token attempt & single-use tracking)
   if (tempToken.startsWith("2fa.")) {
-    const parts = tempToken.slice(4).split(".");
-    if (parts.length !== 2) return { valid: false, error: "अमान्य सत्र टोकन प्रारूप।", status: 400 };
-    const [b64Payload, sig] = parts;
-    const secret = getAppSecret();
-    const expectedSig = crypto.createHmac("sha256", secret).update(`2FA:${b64Payload}`).digest("base64url");
-    if (sig.length !== expectedSig.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expectedSig))) {
-      return { valid: false, error: "अमान्य या छेड़छाड़ किया गया सुरक्षा टोकन।", status: 401 };
-    }
-    let payload;
-    try {
-      payload = JSON.parse(Buffer.from(b64Payload, "base64url").toString("utf8"));
-    } catch {
-      return { valid: false, error: "अमान्य टोकन डेटा।", status: 400 };
-    }
-    if (Date.now() > payload.expiresAt) {
-      return { valid: false, error: "OTP की समयावधि (5 मिनट) समाप्त हो चुकी है। कृपया पुनः लॉगिन करें।", status: 401 };
-    }
-    const jtiKey = payload.jti ? `2fa_jti:${payload.jti}` : `2fa_sig:${sig.slice(0, 24)}`;
-    const jtiState = adminOtpStore.get(jtiKey);
-    if (jtiState?.consumed) {
-      return { valid: false, error: "यह OTP सत्र पहले ही उपयोग या समाप्त हो चुका है। कृपया पुनः लॉगिन करें।", status: 401 };
-    }
+    const parsed = parseVerified2faToken(tempToken);
+    if (!parsed.valid) return parsed;
+    const { payload, secret, jtiKey, jtiState } = parsed;
     if ((jtiState?.attempts || 0) >= 3) {
       setAdminOtpRecord(jtiKey, { consumed: true, attempts: 3, expiresAt: payload.expiresAt });
       return { valid: false, error: "3 बार गलत OTP दर्ज किया गया। कृपया पुनः लॉगिन करें।", status: 401 };
@@ -366,7 +389,11 @@ function extractAdminUser(req, parsedUrl) {
     token = parsedUrl.searchParams.get("token");
   }
   if (!token) return null;
-  return verifyAdminToken(token);
+  const user = verifyAdminToken(token);
+  if (user && user.role === "DISTRICT" && !sanitizeDistrictParam(user.districtId || user.districtName)) {
+    return null;
+  }
+  return user;
 }
 
 export async function handleApiRequest(req, res) {
@@ -662,8 +689,8 @@ export async function handleApiRequest(req, res) {
       if (!resetToken || !enteredOtp || !newPassword) {
         return error("सत्र टोकन, OTP और नया पासवर्ड आवश्यक हैं।", 400);
       }
-      if (newPassword.length < 8 || newPassword.length > 100) {
-        return error("नया पासवर्ड कम से कम 8 अक्षरों का होना आवश्यक है।", 400);
+      if (!isValidStrongPassword(newPassword)) {
+        return error("पासवर्ड मानक के अनुसार 8–64 अक्षरों का होना चाहिए जिसमें कम से कम 1 बड़ा अक्षर (A-Z), 1 छोटा अक्षर (a-z), 1 अंक (0-9) और 1 विशेष चिह्न (@#$% आदि) हो तथा कोई स्पेस न हो।", 400);
       }
 
       const tokenPayload = verifyPasswordResetToken(resetToken);
@@ -745,7 +772,7 @@ export async function handleApiRequest(req, res) {
       if (!isValidCronSecret && (!adminUser || (adminUser.role !== "PHQ" && adminUser.role !== "SUPER_ADMIN"))) {
         return error("अनधिकृत अनुरोध (401 Unauthorized)।", 401);
       }
-      const outboxResult = await processSmsOutbox(dispatchGatewaySms, 5, { maxDurationMs: 7500 });
+      const outboxResult = await processSmsOutbox(dispatchOutboxMessage, 5, { maxDurationMs: 7500 });
       return json({ success: true, ...outboxResult });
     }
 
@@ -1023,577 +1050,20 @@ export async function handleApiRequest(req, res) {
       });
     }
 
-    // 1b. Mobile Security OTP Dispatch (SMS / Verification)
-    if (pathname === "/otp/send" && method === "POST") {
-      if (isRegistrationClosedNow()) {
-        return error("पंजीकरण समय-सीमा (24 जनवरी 2027, प्रातः 07:00 बजे) समाप्त हो चुकी है। अब नए पंजीकरण बंद हैं।", 403);
-      }
-      if (otpRequestLimiter.isRateLimited(clientIp)) {
-        return error("अत्यधिक OTP अनुरोध। कृपया 1 मिनट बाद पुनः प्रयास करें (Rate limit exceeded)।", 429);
-      }
-      const body = await parseJsonBody(req);
-      const captchaCheck = verifySvgCaptcha(body.captchaToken, body.captchaText);
-      if (!captchaCheck.valid) {
-        return json({ success: false, captchaError: true, error: captchaCheck.error }, 400);
-      }
-      const mobile = (body.mobile || "").replace(/\D/g, "");
-      if (!/^[6-9]\d{9}$/.test(mobile)) {
-        return error("कृपया वैध 10-अंकीय भारतीय मोबाइल नंबर दर्ज करें (6, 7, 8 या 9 से शुरू)।", 422);
-      }
-
-      // Distributed check: If an OTP was recently sent and is still valid within 5 minutes, reuse it
-      const now = Date.now();
-      try {
-        const existingRow = await db.execute({
-          sql: "SELECT code, expires_at, sent_at FROM otp_codes WHERE mobile = ? LIMIT 1",
-          args: [mobile]
-        });
-        if (existingRow.rows.length > 0) {
-          const r = existingRow.rows[0];
-          if (now < Number(r.expires_at) && (now - Number(r.sent_at || 0) < 45000)) {
-            return json({
-              success: true,
-              message: "सुरक्षा OTP पहले ही भेजा जा चुका है।",
-              expiresIn: Math.ceil((Number(r.expires_at) - now) / 1000),
-              alreadyActive: true
-            });
-          }
-        }
-      } catch (e) {}
-
-      const result = otpManager.sendOtp(mobile);
-      if (!result.success) {
-        return error(result.message, 429);
-      }
-
-      // Persist to distributed database table (ensures multi-instance serverless sync)
-      try {
-        const nowOtpMs = Date.now();
-        await db.execute({
-          sql: `INSERT INTO otp_codes (mobile, code, expires_at, attempts, sent_at)
-                VALUES (?, ?, ?, 0, ?)
-                ON DUPLICATE KEY UPDATE code = VALUES(code), expires_at = VALUES(expires_at), attempts = 0, sent_at = VALUES(sent_at);`,
-          args: [mobile, hashOtpCode(mobile, result.code), nowOtpMs + 5 * 60 * 1000, nowOtpMs]
-        });
-      } catch (e) {
-        console.warn("[OTP] Distributed save note:", e?.message);
-      }
-
-      await sendRegistrationOtpNotification({ mobile, otp: result.code });
-
-      return json({
-        success: true,
-        message: "सुरक्षा OTP आपके पंजीकृत मोबाइल नंबर पर SMS द्वारा भेजा गया।",
-        expiresIn: result.expiresIn
-      });
-    }
-
-    // 1c. Mobile Security OTP Verification
-    if (pathname === "/otp/verify" && method === "POST") {
-      const body = await parseJsonBody(req);
-      const mobile = (body.mobile || "").replace(/\D/g, "");
-      const otp = (body.otp || "").trim();
-
-      if (!mobile || !otp) {
-        return error("मोबाइल नंबर एवं OTP दोनों दर्ज करना आवश्यक है।", 400);
-      }
-
-      let result = otpManager.verifyOtp(mobile, otp);
-
-      // Distributed DB Fallback (critical for Vercel Serverless if verify hits different container than send)
-      if (!result.success) {
-        try {
-          const otpRow = await db.execute({
-            sql: "SELECT code, expires_at, attempts FROM otp_codes WHERE mobile = ? LIMIT 1",
-            args: [mobile]
-          });
-          if (otpRow.rows.length > 0) {
-            const r = otpRow.rows[0];
-            if (Date.now() > Number(r.expires_at)) {
-              await db.execute({ sql: "DELETE FROM otp_codes WHERE mobile = ?", args: [mobile] });
-              return error("OTP की समयावधि (5 मिनट) समाप्त हो चुकी है। कृपया पुनः नया OTP भेजें।", 400);
-            } else if (Number(r.attempts) >= 3) {
-              await db.execute({ sql: "DELETE FROM otp_codes WHERE mobile = ?", args: [mobile] });
-              return error("3 बार गलत प्रयास किए गए। कृपया नया OTP प्राप्त करें।", 400);
-            } else if (!verifyOtpCodeHash(mobile, otp, r.code)) {
-              await db.execute({ sql: "UPDATE otp_codes SET attempts = attempts + 1 WHERE mobile = ?", args: [mobile] });
-              return error(`अमान्य OTP कोड! शेष प्रयास: ${2 - Number(r.attempts)}`, 400);
-            } else {
-              // Successfully verified!
-              await db.execute({ sql: "DELETE FROM otp_codes WHERE mobile = ?", args: [mobile] });
-              const token = createOtpVerificationToken(mobile);
-              result = { success: true, verificationToken: token };
-            }
-          }
-        } catch (e) {}
-      }
-
-      if (!result.success) {
-        return error(result.message, 400);
-      }
-
-      return json({
-        success: true,
-        message: "मोबाइल नंबर सफलतापूर्वक सत्यापित हुआ।",
-        verificationToken: result.verificationToken
-      });
-    }
-
-    // 1d. Privacy-Protected E-Pass Search (Sub-millisecond L1 Cache + Indexed DB)
-    if (pathname === "/pass/search" && (method === "POST" || method === "GET")) {
-      if (passSearchLimiter.isRateLimited(clientIp)) {
-        return error("अत्यधिक खोज प्रयास। कृपया 1 मिनट बाद पुनः प्रयास करें (Rate limit exceeded)।", 429);
-      }
-      const startTime = performance.now();
-      let q = "";
-      if (method === "POST") {
-        const body = await parseJsonBody(req);
-        q = (body.query || body.q || "").trim();
-      } else {
-        q = (parsedUrl.searchParams.get("q") || "").trim();
-      }
-
-      if (!q) {
-        return error("कृपया 10-अंकीय मोबाइल नंबर या बिब संख्या दर्ज करें।", 400);
-      }
-
-      const digitsOnly = q.replace(/\D/g, "");
-      const cleanDigits = digitsOnly.length >= 10 ? digitsOnly.slice(-10) : digitsOnly;
-      const qUpper = q.toUpperCase();
-
-      // 1. Instant In-Memory L1 Cache Lookup (< 1ms!)
-      let matches = [];
-      if (cleanDigits.length === 10 && runnerCache.byMobile.has(cleanDigits)) {
-        matches = runnerCache.byMobile.get(cleanDigits) || [];
-      }
-      if (matches.length === 0 && runnerCache.byBib.has(qUpper)) {
-        matches = [runnerCache.byBib.get(qUpper)];
-      }
-      if (matches.length === 0 && runnerCache.byCert.has(qUpper)) {
-        matches = [runnerCache.byCert.get(qUpper)];
-      }
-      if (matches.length === 0 && runnerCache.byId.has(q)) {
-        matches = [runnerCache.byId.get(q)];
-      }
-
-      // If L1 cache hit, return immediately (duration < 1ms)
-      if (matches.length > 0) {
-        const duration = (performance.now() - startTime).toFixed(2);
-        return json({
-          success: true,
-          found: true,
-          cached: true,
-          durationMs: Number(duration),
-          runners: matches.slice(0, 5).map(r => ({
-            passId: r.id,
-            maskedName: maskName(r.full_name || r.fullName),
-            maskedMobile: r.masked_mobile || r.maskedMobile || maskMobile(r.mobile),
-            categoryName: r.category_name || r.categoryName,
-            districtName: r.district_name || r.districtName,
-            status: r.status || "CONFIRMED"
-          }))
-        });
-      }
-
-      // 2. Fast Indexed SQL Query on Cache Miss (Exact B-Tree match)
-      let sql = "";
-      let args = [];
-      if (cleanDigits.length === 10) {
-        sql = "SELECT id, bib_number, full_name, mobile, masked_mobile, category_id, category_name, district_id, district_name, status, certificate_id, kit_collected, email, dob, gender, blood_group, tshirt_size, emergency_contact, emergency_relation, id_type, id_masked, id_last4, created_at, finish_time FROM participants WHERE mobile IN (?, ?, ?, ?) OR bib_number = ? OR certificate_id = ? LIMIT 5";
-        args = [cleanDigits, `+91${cleanDigits}`, `91${cleanDigits}`, `0${cleanDigits}`, qUpper, qUpper];
-      } else {
-        const cleanBibQ = qUpper.replace(/^RJ-[A-Z]{3,4}-/i, 'RJ-');
-        sql = "SELECT id, bib_number, full_name, mobile, masked_mobile, category_id, category_name, district_id, district_name, status, certificate_id, kit_collected, email, dob, gender, blood_group, tshirt_size, emergency_contact, emergency_relation, id_type, id_masked, id_last4, created_at, finish_time FROM participants WHERE bib_number = ? OR bib_number = ? OR certificate_id = ? OR mobile = ? OR id = ? LIMIT 5";
-        args = [qUpper, cleanBibQ, qUpper, q, q];
-      }
-
-      let resRunner = { rows: [] };
-      try {
-        resRunner = await db.execute({ sql, args });
-      } catch (dbErr) {
-        console.warn("[Pass Search DB Note]:", dbErr.message);
-      }
-
-      // If DB returned rows, populate L1 cache and return
-      if (resRunner.rows.length > 0) {
-        for (const row of resRunner.rows) {
-          cacheParticipant(row);
-        }
-        const duration = (performance.now() - startTime).toFixed(2);
-        return json({
-          success: true,
-          found: true,
-          durationMs: Number(duration),
-          runners: resRunner.rows.map(r => ({
-            passId: r.id,
-            maskedName: maskName(r.full_name),
-            maskedMobile: r.masked_mobile || maskMobile(r.mobile),
-            categoryName: r.category_name,
-            districtName: r.district_name,
-            status: r.status || "CONFIRMED"
-          }))
-        });
-      }
-
-      // 3. Fallback check for core demo roster (only when ENABLE_DEMO_SEED=true)
-      const coreRoster = process.env.ENABLE_DEMO_SEED === "true" ? [
-        {
-          id: "P-2fdfdd3a",
-          bib_number: "RJ-21K-1009",
-          full_name: "Madan Palsaniya",
-          gender: "male",
-          dob: "2000-01-01",
-          mobile: "7023233248",
-          masked_mobile: "XXXXXX3248",
-          emergency_contact: "7627002063",
-          emergency_relation: "अभिभावक (Guardian)",
-          blood_group: "B+",
-          category_id: "21k",
-          category_name: "21 KM Half Marathon",
-          district_id: "jaipur_comm",
-          district_name: "जयपुर (Jaipur)",
-          tshirt_size: "L",
-          certificate_id: "RJ-POL-2027-03ABE3",
-          qr_token: "F90E5128EED1B2AD",
-          status: "CERT_ISSUED",
-          certificate_issued: 1,
-          kit_collected: 1,
-          email: "manvi8648@gmail.com"
-        },
-        {
-          id: "P-1005",
-          bib_number: "RJ-21K-1005",
-          full_name: "Madan Palsaniya",
-          gender: "male",
-          dob: "1992-05-10",
-          mobile: "9829000001",
-          masked_mobile: "XXXXXX0001",
-          emergency_contact: "9829099887",
-          emergency_relation: "Family",
-          blood_group: "B+",
-          category_id: "21k",
-          category_name: "21 KM Half Marathon",
-          district_id: "jaipur_comm",
-          district_name: "Jaipur",
-          tshirt_size: "L",
-          certificate_id: "RJ-POL-2027-5B2A2F",
-          qr_token: "SEC-TOKEN-RJ-21K-1005",
-          status: "FINISHED",
-          certificate_issued: 1,
-          kit_collected: 1,
-          email: "madan.police@example.com"
-        },
-        {
-          id: "P-1048",
-          bib_number: "RJ-21K-1048",
-          full_name: "Pooja Choudhary",
-          gender: "female",
-          dob: "1997-04-12",
-          mobile: "9829012345",
-          masked_mobile: "XXXXXX2345",
-          emergency_contact: "9829099887",
-          emergency_relation: "Father",
-          blood_group: "B+",
-          category_id: "21k",
-          category_name: "21 KM Half Marathon",
-          district_id: "jaipur_comm",
-          district_name: "Jaipur",
-          tshirt_size: "M",
-          certificate_id: "RPM-2027-RAJ-1048",
-          qr_token: "SEC-TOKEN-RJ-21K-1048",
-          status: "CERT_ISSUED",
-          certificate_issued: 1,
-          kit_collected: 1,
-          email: "pooja.choudhary@example.com"
-        }
-      ] : [];
-
-      const fallbackMatch = coreRoster.find(r => 
-        (cleanDigits.length === 10 && r.mobile.slice(-10) === cleanDigits) ||
-        r.bib_number.toUpperCase() === qUpper ||
-        r.certificate_id.toUpperCase() === qUpper ||
-        r.certificate_id.replace("2027", "2026").toUpperCase() === qUpper ||
-        r.id === q
-      );
-
-      if (fallbackMatch) {
-        try {
-          await db.execute({
-            sql: `REPLACE INTO participants (
-              id, bib_number, full_name, gender, dob, mobile, masked_mobile, emergency_contact, emergency_relation, blood_group,
-              category_id, category_name, district_id, district_name, tshirt_size, certificate_id, qr_token, status,
-              certificate_issued, email, kit_collected, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            args: [
-              fallbackMatch.id, fallbackMatch.bib_number, fallbackMatch.full_name, fallbackMatch.gender, fallbackMatch.dob,
-              fallbackMatch.mobile, fallbackMatch.masked_mobile, fallbackMatch.emergency_contact, fallbackMatch.emergency_relation,
-              fallbackMatch.blood_group, fallbackMatch.category_id, fallbackMatch.category_name, fallbackMatch.district_id,
-              fallbackMatch.district_name, fallbackMatch.tshirt_size, fallbackMatch.certificate_id, fallbackMatch.qr_token,
-              fallbackMatch.status, fallbackMatch.certificate_issued, fallbackMatch.email, fallbackMatch.kit_collected, getIstMysqlDatetime()
-            ]
-          });
-        } catch (e) {}
-        cacheParticipant(fallbackMatch);
-        const duration = (performance.now() - startTime).toFixed(2);
-        return json({
-          success: true,
-          found: true,
-          durationMs: Number(duration),
-          runners: [{
-            passId: fallbackMatch.id,
-            maskedName: maskName(fallbackMatch.full_name),
-            maskedMobile: fallbackMatch.masked_mobile || maskMobile(fallbackMatch.mobile),
-            categoryName: fallbackMatch.category_name,
-            districtName: fallbackMatch.district_name,
-            status: fallbackMatch.status || "CONFIRMED"
-          }]
-        });
-      }
-
-      return error("दर्ज किए गए मोबाइल नंबर या बिब संख्या से कोई अधिकृत ई-पास रिकॉर्ड नहीं मिला।", 404);
-    }
-
-    // 1e. Send OTP to Registered Mobile for E-Pass Download
-    if (pathname === "/pass/send-otp" && method === "POST") {
-      if (otpRequestLimiter.isRateLimited(clientIp)) {
-        return error("अत्यधिक OTP अनुरोध। कृपया 1 मिनट बाद पुनः प्रयास करें।", 429);
-      }
-      const body = await parseJsonBody(req);
-      const captchaCheck = verifySvgCaptcha(body.captchaToken, body.captchaText);
-      if (!captchaCheck.valid) {
-        return json({ success: false, captchaError: true, error: captchaCheck.error }, 400);
-      }
-      const passId = (body.passId || "").trim();
-      const query = (body.query || "").trim();
-
-      // 1. Check L1 cache first
-      let r = null;
-      if (passId && runnerCache.byId.has(passId)) {
-        r = runnerCache.byId.get(passId);
-      }
-      if (!r && query) {
-        const digits = query.replace(/\D/g, "");
-        const clean = digits.length >= 10 ? digits.slice(-10) : digits;
-        if (clean.length === 10 && runnerCache.byMobile.has(clean)) {
-          r = runnerCache.byMobile.get(clean)[0];
-        } else if (runnerCache.byBib.has(query.toUpperCase())) {
-          r = runnerCache.byBib.get(query.toUpperCase());
-        } else if (runnerCache.byCert.has(query.toUpperCase())) {
-          r = runnerCache.byCert.get(query.toUpperCase());
-        }
-      }
-
-      // 2. Query DB on cache miss
-      if (!r && passId) {
-        const res = await db.execute({
-          sql: "SELECT id, mobile, masked_mobile, full_name, bib_number, certificate_id FROM participants WHERE id = ? LIMIT 1",
-          args: [passId]
-        });
-        if (res.rows.length > 0) {
-          r = res.rows[0];
-          cacheParticipant(r);
-        }
-      } else if (!r && query) {
-        const digitsOnly = query.replace(/\D/g, "");
-        const clean = digitsOnly.length >= 10 ? digitsOnly.slice(-10) : digitsOnly;
-        const res = await db.execute({
-          sql: "SELECT id, mobile, masked_mobile, full_name, bib_number, certificate_id FROM participants WHERE mobile IN (?, ?, ?, ?) OR bib_number = ? OR certificate_id = ? LIMIT 1",
-          args: [clean, `+91${clean}`, `91${clean}`, `0${clean}`, query.toUpperCase(), query.toUpperCase()]
-        });
-        if (res.rows.length > 0) {
-          r = res.rows[0];
-          cacheParticipant(r);
-        }
-      }
-
-      // Fallback check (only when ENABLE_DEMO_SEED=true)
-      if (process.env.ENABLE_DEMO_SEED === "true" && !r && (passId === "P-2fdfdd3a" || query.includes("7023233248") || query.toUpperCase().includes("RJ-21K-1009"))) {
-        r = { id: "P-2fdfdd3a", mobile: "7023233248", masked_mobile: "XXXXXX3248", full_name: "Madan Palsaniya" };
-        cacheParticipant(r);
-      }
-
-      if (!r || !r.mobile) {
-        return error("धावक रिकॉर्ड नहीं मिला।", 404);
-      }
-
-      const result = otpManager.sendOtp(r.mobile);
-      if (!result.success) {
-        return error(result.message, 429);
-      }
-
-      // Persist to distributed database table (ensures multi-instance serverless sync)
-      try {
-        const nowOtpMs = Date.now();
-        await db.execute({
-          sql: `INSERT INTO otp_codes (mobile, code, expires_at, attempts, sent_at)
-                VALUES (?, ?, ?, 0, ?)
-                ON DUPLICATE KEY UPDATE code = VALUES(code), expires_at = VALUES(expires_at), attempts = 0, sent_at = VALUES(sent_at);`,
-          args: [r.mobile, hashOtpCode(r.mobile, result.code), nowOtpMs + 5 * 60 * 1000, nowOtpMs]
-        });
-      } catch (e) {
-        console.warn("[Pass OTP] Distributed save note:", e?.message);
-      }
-
-      await sendPassOtpNotification({
-        mobile: r.mobile,
-        otp: result.code,
-        fullName: r.full_name || r.fullName
-      });
-
-      return json({
-        success: true,
-        message: `सुरक्षा OTP पंजीकृत मोबाइल ${maskMobile(r.mobile)} पर भेजा गया।`,
-        maskedMobile: maskMobile(r.mobile),
-        expiresIn: result.expiresIn
-      });
-    }
-
-    // 1f. Verify OTP and Unlock Full E-Pass for Download
-    if (pathname === "/pass/verify-otp" && method === "POST") {
-      const body = await parseJsonBody(req);
-      const passId = (body.passId || "").trim();
-      const query = (body.query || "").trim();
-      const otp = (body.otp || "").trim();
-
-      if (!otp) {
-        return error("कृपया 6 अंकों का OTP दर्ज करें।", 400);
-      }
-
-      // 1. Check L1 cache first
-      let r = null;
-      if (passId && runnerCache.byId.has(passId)) {
-        r = runnerCache.byId.get(passId);
-      }
-      if (!r && query) {
-        const digits = query.replace(/\D/g, "");
-        const clean = digits.length >= 10 ? digits.slice(-10) : digits;
-        if (clean.length === 10 && runnerCache.byMobile.has(clean)) {
-          r = runnerCache.byMobile.get(clean)[0];
-        } else if (runnerCache.byBib.has(query.toUpperCase())) {
-          r = runnerCache.byBib.get(query.toUpperCase());
-        } else if (runnerCache.byCert.has(query.toUpperCase())) {
-          r = runnerCache.byCert.get(query.toUpperCase());
-        }
-      }
-
-      // 2. Query DB on cache miss
-      if (!r && passId) {
-        const res = await db.execute({
-          sql: "SELECT * FROM participants WHERE id = ? LIMIT 1",
-          args: [passId]
-        });
-        if (res.rows.length > 0) {
-          r = res.rows[0];
-          cacheParticipant(r);
-        }
-      } else if (!r && query) {
-        const digitsOnly = query.replace(/\D/g, "");
-        const clean = digitsOnly.length >= 10 ? digitsOnly.slice(-10) : digitsOnly;
-        const res = await db.execute({
-          sql: "SELECT * FROM participants WHERE mobile IN (?, ?, ?, ?) OR bib_number = ? OR certificate_id = ? LIMIT 1",
-          args: [clean, `+91${clean}`, `91${clean}`, `0${clean}`, query.toUpperCase(), query.toUpperCase()]
-        });
-        if (res.rows.length > 0) {
-          r = res.rows[0];
-          cacheParticipant(r);
-        }
-      }
-
-      // Fallback check (only when ENABLE_DEMO_SEED=true)
-      if (process.env.ENABLE_DEMO_SEED === "true" && !r && (passId === "P-2fdfdd3a" || query.includes("7023233248") || query.toUpperCase().includes("RJ-21K-1009"))) {
-        r = {
-          id: "P-2fdfdd3a",
-          bib_number: "RJ-21K-1009",
-          certificate_id: "RJ-POL-2027-03ABE3",
-          full_name: "Madan Palsaniya",
-          gender: "male",
-          dob: "2000-01-01",
-          mobile: "7023233248",
-          email: "manvi8648@gmail.com",
-          id_type: "Aadhaar",
-          id_last4: "2109",
-          id_masked: "XXXX-XXXX-2109",
-          blood_group: "B+",
-          medical_condition: "None / Fully Fit",
-          medical_notes: "",
-          category_id: "21k",
-          category_name: "21 KM Half Marathon",
-          district_name: "जयपुर (Jaipur)",
-          tshirt_size: "L",
-          emergency_contact: "7627002063",
-          emergency_relation: "अभिभावक (Guardian)",
-          created_at: "2026-11-11T03:03:57.686Z",
-          kit_collected: 1,
-          status: "CERT_ISSUED"
-        };
-        cacheParticipant(r);
-      }
-
-      if (!r || !r.mobile) {
-        return error("धावक रिकॉर्ड नहीं मिला।", 404);
-      }
-
-      let result = otpManager.verifyOtp(r.mobile, otp);
-
-      // Distributed DB Fallback (critical for Vercel Serverless multi-instance sync)
-      if (!result.success) {
-        try {
-          const otpRow = await db.execute({
-            sql: "SELECT code, expires_at, attempts FROM otp_codes WHERE mobile = ? LIMIT 1",
-            args: [r.mobile]
-          });
-          if (otpRow.rows.length > 0) {
-            const row = otpRow.rows[0];
-            if (Date.now() > Number(row.expires_at)) {
-              await db.execute({ sql: "DELETE FROM otp_codes WHERE mobile = ?", args: [r.mobile] });
-              return error("OTP की समयावधि (5 मिनट) समाप्त हो चुकी है। कृपया पुनः नया OTP भेजें।", 400);
-            } else if (Number(row.attempts) >= 3) {
-              await db.execute({ sql: "DELETE FROM otp_codes WHERE mobile = ?", args: [r.mobile] });
-              return error("3 बार गलत प्रयास किए गए। कृपया नया OTP प्राप्त करें।", 400);
-            } else if (!verifyOtpCodeHash(r.mobile, otp, row.code)) {
-              await db.execute({ sql: "UPDATE otp_codes SET attempts = attempts + 1 WHERE mobile = ?", args: [r.mobile] });
-              return error(`अमान्य OTP कोड! शेष प्रयास: ${2 - Number(row.attempts)}`, 400);
-            } else {
-              await db.execute({ sql: "DELETE FROM otp_codes WHERE mobile = ?", args: [r.mobile] });
-              result = { success: true };
-            }
-          }
-        } catch (e) {}
-      }
-
-      if (!result.success) {
-        return error(result.message, 400);
-      }
-
-      return json({
-        success: true,
-        message: "सत्यापन सफल! ई-पास अनलॉक हो चुका है।",
-        participant: {
-          id: r.id,
-          bibNumber: r.bib_number || r.bibNumber,
-          physicalBibNumber: r.physical_bib_number || r.physicalBibNumber || null,
-          certificateId: r.certificate_id || r.certificateId,
-          fullName: r.full_name || r.fullName,
-          gender: r.gender,
-          dob: r.dob,
-          mobile: r.mobile,
-          email: r.email,
-          idType: r.id_type || r.idType || "Aadhaar",
-          idMasked: r.id_masked || r.idMasked || (r.id_last4 ? `XXXX-XXXX-${r.id_last4}` : 'XXXX-XXXX-1048'),
-          bloodGroup: r.blood_group || r.bloodGroup || "B+",
-          medicalCondition: r.medical_condition || r.medicalCondition || "None / Fully Fit",
-          medicalNotes: r.medical_notes || r.medicalNotes || "",
-          category: r.category_id || r.category,
-          categoryName: r.category_name || r.categoryName,
-          districtName: r.district_name || r.districtName,
-          tshirtSize: r.tshirt_size || r.tshirtSize || "M",
-          emergencyContact: `${r.emergency_contact || r.emergencyContact || 'N/A'} (${r.emergency_relation || r.emergencyRelation || 'Guardian'})`,
-          registeredAt: r.created_at || r.registeredAt,
-          status: r.status || "CONFIRMED",
-          bibCollected: r.kit_collected === 1 || r.status === "COLLECTED" || r.status === "CERT_ISSUED",
-          isCompleted: r.status === "COMPLETED" || r.status === "FINISHED" || r.status === "CERT_ISSUED"
-        }
-      });
+    if (await handleOtpAndPassRoutes({
+      req,
+      pathname,
+      method,
+      parsedUrl,
+      clientIp,
+      json,
+      error,
+      parseJsonBody,
+      runnerCache,
+      cacheParticipant,
+      isRegistrationClosedNow
+    })) {
+      return;
     }
 
     // 2. Individual Runner Registration
@@ -1784,6 +1254,33 @@ export async function handleApiRequest(req, res) {
       }
 
       invalidateAdminStatsCache();
+      cacheParticipant({
+        id: participantId,
+        bib_number: bibNumber,
+        full_name: data.fullName,
+        gender: data.gender,
+        dob: data.dob,
+        mobile: data.mobile,
+        masked_mobile: maskedMob,
+        email: data.email,
+        blood_group: data.bloodGroup,
+        id_type: data.idType,
+        id_masked: maskedId,
+        medical_condition: data.medicalCondition || "",
+        medical_notes: data.medicalNotes || "",
+        category_id: data.categoryId,
+        category_name: catName,
+        district_id: data.districtId,
+        district_name: distName,
+        tshirt_size: finalTshirtSize,
+        emergency_contact: data.emergencyContact,
+        emergency_relation: data.emergencyRelation,
+        certificate_id: certificateId,
+        qr_token: qrToken,
+        kit_collected: 0,
+        status: "CONFIRMED",
+        created_at: now
+      }, { isComplete: true });
 
       // Automated Notification Dispatch (SMS / WhatsApp / Email)
       await sendRegistrationNotification({
@@ -1833,7 +1330,7 @@ export async function handleApiRequest(req, res) {
       const body = await parseJsonBody(req);
       const categoryId = body.categoryId || "21k";
       const feeAmount = 0;
-      const orderId = `FREE-${Date.now().toString().slice(-6)}${Math.floor(1000 + Math.random() * 9000)}`;
+      const orderId = `FREE-${Date.now().toString().slice(-6)}${crypto.randomInt(1000, 10000)}`;
       const catName = CATEGORY_NAMES[categoryId] || "Rajasthan Police Marathon";
 
       return json({
@@ -1861,17 +1358,20 @@ export async function handleApiRequest(req, res) {
       return error("बल्क पंजीकरण सुविधा अक्षम कर दी गई है। कृपया व्यक्तिगत पंजीकरण पोर्टल का उपयोग करें।", 404);
     }
 
-    // 4. Live Runner Tracker Query
+    // 4. Live Runner Tracker Query (Rate-limited, Exact Bib/Cert lookup, Masked PII for public)
     if (pathname === "/tracker" && method === "GET") {
+      if (passSearchLimiter.isRateLimited(clientIp)) {
+        return error("अत्यधिक खोज प्रयास। कृपया 1 मिनट बाद पुनः प्रयास करें (Rate limit exceeded)।", 429);
+      }
       const q = parsedUrl.searchParams.get("bib") || parsedUrl.searchParams.get("q") || "";
       if (!q.trim()) {
-        return error("कृपया वैध बिब नंबर या मोबाइल नंबर प्रदान करें", 400);
+        return error("कृपया वैध बिब नंबर या प्रमाण पत्र संख्या प्रदान करें", 400);
       }
 
-      const cleanQ = q.trim();
+      const cleanQ = q.trim().toUpperCase();
       const resRunner = await db.execute({
-        sql: "SELECT * FROM participants WHERE bib_number = ? OR mobile = ? OR full_name LIKE ? LIMIT 1",
-        args: [cleanQ, cleanQ, `%${cleanQ}%`]
+        sql: "SELECT * FROM participants WHERE bib_number = ? OR physical_bib_number = ? OR certificate_id = ? LIMIT 1",
+        args: [cleanQ, cleanQ, cleanQ]
       });
 
       if (resRunner.rows.length === 0) {
@@ -1879,6 +1379,7 @@ export async function handleApiRequest(req, res) {
       }
 
       const r = resRunner.rows[0];
+      const trackerAdmin = extractAdminUser(req, parsedUrl);
 
       // Fetch checkpoint timing scans
       const cleanBib = String(r.bib_number || "").replace(/^RJ-[A-Z]{3,4}-/i, "RJ-");
@@ -1891,7 +1392,7 @@ export async function handleApiRequest(req, res) {
         success: true,
         runner: {
           bibNumber: String(r.bib_number || "").replace(/^RJ-[A-Z]{3,4}-/i, "RJ-"),
-          fullName: r.full_name,
+          fullName: trackerAdmin ? r.full_name : maskName(r.full_name),
           gender: r.gender,
           mobile: r.masked_mobile, // PII protected
           categoryName: r.category_name,
@@ -1900,7 +1401,7 @@ export async function handleApiRequest(req, res) {
           finishTime: r.finish_time,
           overallRank: r.overall_rank,
           genderRank: r.gender_rank,
-          certificateId: r.certificate_id,
+          certificateId: trackerAdmin ? r.certificate_id : undefined,
           splits: scansRes.rows.map(s => ({
             checkpointId: s.checkpoint_id,
             checkpointName: s.checkpoint_name,
@@ -2370,7 +1871,7 @@ export async function handleApiRequest(req, res) {
         finishTime: runner.finish_time || "00:48:32",
         categoryName: runner.category_name,
         districtName: runner.district_name || "राजस्थान पुलिस",
-        isJaipurTimed: runner.is_jaipur_timed || isJaipurDistrict(runner.district_id, runner.district_name)
+        isJaipurTimed: runner.is_jaipur_timed || isJaipurDistrictId(runner.district_id)
       });
 
       return json({
@@ -2463,12 +1964,13 @@ export async function handleApiRequest(req, res) {
         username: authenticatedUser.username,
         role: authenticatedUser.role
       };
-      if (process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME) {
-        await sendAdminOtpNotification(otpPayload);
-      } else {
-        sendAdminOtpNotification(otpPayload).catch((err) => {
-          console.error("[Admin OTP Dispatch Error]:", err.message);
-        });
+      const otpDispatch = await sendAdminOtpNotification(otpPayload).catch((err) => {
+        console.error("[Admin OTP Dispatch Error]:", err.message);
+        return { success: false, simulated: false };
+      });
+      if (!otpDispatch?.success || otpDispatch?.simulated) {
+        adminOtpStore.delete(tempToken);
+        return error("OTP SMS गेटवे वर्तमान में उपलब्ध नहीं है। कृपया थोड़ी देर बाद पुनः प्रयास करें।", 503);
       }
       return json({
         success: true,
@@ -2534,14 +2036,16 @@ export async function handleApiRequest(req, res) {
 
       let user = null;
       let targetMobile = "";
+      let consumedJtiPayload = null;
 
       if (tempToken.startsWith("2fa.")) {
-        try {
-          const b64 = tempToken.slice(4).split(".")[0];
-          const payload = JSON.parse(Buffer.from(b64, "base64url").toString("utf8"));
-          user = payload.user;
-          targetMobile = payload.mobile;
-        } catch (e) {}
+        const parsed = parseVerified2faToken(tempToken);
+        if (!parsed.valid) {
+          return error(parsed.error, parsed.status || 401);
+        }
+        user = parsed.payload.user;
+        targetMobile = parsed.payload.mobile;
+        consumedJtiPayload = parsed;
       }
 
       if (!user) {
@@ -2568,12 +2072,27 @@ export async function handleApiRequest(req, res) {
         expiresAt: Date.now() + 5 * 60 * 1000
       });
 
-      await sendAdminOtpNotification({
+      const otpDispatch = await sendAdminOtpNotification({
         mobile: targetMobile,
         otp: newOtp,
         username: user.username,
         role: user.role
+      }).catch((err) => {
+        console.error("[Admin Resend OTP Dispatch Error]:", err.message);
+        return { success: false, simulated: false };
       });
+      if (!otpDispatch?.success || otpDispatch?.simulated) {
+        adminOtpStore.delete(newTempToken);
+        return error("OTP SMS गेटवे वर्तमान में उपलब्ध नहीं है। कृपया थोड़ी देर बाद पुनः प्रयास करें।", 503);
+      }
+
+      if (consumedJtiPayload) {
+        setAdminOtpRecord(consumedJtiPayload.jtiKey, {
+          consumed: true,
+          attempts: consumedJtiPayload.jtiState?.attempts || 0,
+          expiresAt: consumedJtiPayload.payload.expiresAt
+        });
+      }
 
       return json({
         success: true,
@@ -2602,6 +2121,9 @@ export async function handleApiRequest(req, res) {
 
     // 7c. Dedicated Expo Counter & Gate Volunteer Login (Supports Individual PHQ-issued Credentials + Station Fallback)
     if (pathname === "/expo/login" && method === "POST") {
+      if (adminLoginLimiter.isRateLimited(clientIp)) {
+        return error("अत्यधिक लॉगिन प्रयास। कृपया 1 मिनट बाद पुनः प्रयास करें (Rate limit exceeded)।", 429);
+      }
       const body = await parseJsonBody(req);
       const loginIdentifier = (body.username || body.loginId || body.mobile || body.operatorName || "").trim();
       let inputPasscode = "";
@@ -2647,7 +2169,13 @@ export async function handleApiRequest(req, res) {
         }
 
         const rawMaster = (process.env.EXPO_PASSCODE || "").replace(/^["']|["']$/g, "").trim();
-        const isMasterMatch = Boolean(rawMaster && inputPasscode === rawMaster);
+        const inputMasterBuf = Buffer.from(inputPasscode, "utf8");
+        const rawMasterBuf = Buffer.from(rawMaster, "utf8");
+        const isMasterMatch = Boolean(
+          rawMaster &&
+          inputMasterBuf.length === rawMasterBuf.length &&
+          crypto.timingSafeEqual(inputMasterBuf, rawMasterBuf)
+        );
         const isPassValid = isMasterMatch || (await verifyPasswordAsync(inputPasscode, u.password_hash));
 
         if (!isPassValid) {
@@ -2690,12 +2218,13 @@ export async function handleApiRequest(req, res) {
           username: authenticatedUser.username,
           role: authenticatedUser.role
         };
-        if (process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME) {
-          await sendAdminOtpNotification(otpPayload);
-        } else {
-          sendAdminOtpNotification(otpPayload).catch((err) => {
-            console.error("[Expo OTP Dispatch Error]:", err.message);
-          });
+        const otpDispatch = await sendAdminOtpNotification(otpPayload).catch((err) => {
+          console.error("[Expo OTP Dispatch Error]:", err.message);
+          return { success: false, simulated: false };
+        });
+        if (!otpDispatch?.success || otpDispatch?.simulated) {
+          adminOtpStore.delete(tempToken);
+          return error("OTP SMS गेटवे वर्तमान में उपलब्ध नहीं है। कृपया थोड़ी देर बाद पुनः प्रयास करें।", 503);
         }
 
         return json({
@@ -2708,7 +2237,13 @@ export async function handleApiRequest(req, res) {
 
       // Step B: Station-Based Generic Login with Master Passcode (Fallback / Supervisor Mode)
       const rawPasscode = (process.env.EXPO_PASSCODE || "").replace(/^["']|["']$/g, "").trim();
-      const isValidMaster = Boolean(rawPasscode && inputPasscode === rawPasscode);
+      const inputPassBuf = Buffer.from(inputPasscode, "utf8");
+      const rawPassBuf = Buffer.from(rawPasscode, "utf8");
+      const isValidMaster = Boolean(
+        rawPasscode &&
+        inputPassBuf.length === rawPassBuf.length &&
+        crypto.timingSafeEqual(inputPassBuf, rawPassBuf)
+      );
 
       if (!isValidMaster) {
         return error("अमान्य क्रेडेंशियल्स! वॉलंटियर आईडी नहीं मिली या सुरक्षा पासवर्ड गलत है।", 401);
@@ -2743,12 +2278,19 @@ export async function handleApiRequest(req, res) {
         expiresAt: Date.now() + 5 * 60 * 1000
       });
 
-      await sendAdminOtpNotification({
+      const otpDispatch = await sendAdminOtpNotification({
         mobile: targetMobile,
         otp: generatedOtp,
         username: user.username,
         role: user.role
+      }).catch((err) => {
+        console.error("[Expo Station OTP Dispatch Error]:", err.message);
+        return { success: false, simulated: false };
       });
+      if (!otpDispatch?.success || otpDispatch?.simulated) {
+        adminOtpStore.delete(tempToken);
+        return error("OTP SMS गेटवे वर्तमान में उपलब्ध नहीं है। कृपया थोड़ी देर बाद पुनः प्रयास करें।", 503);
+      }
 
       return json({
         success: true,
@@ -2758,270 +2300,18 @@ export async function handleApiRequest(req, res) {
       });
     }
 
-    // 7x. Admin: Volunteer Roster & Management (PHQ Admin Exclusive)
-    if (pathname === "/admin/volunteers" && method === "GET") {
-      if (adminApiLimiter.isRateLimited(clientIp)) {
-        return error("अत्यधिक अनुरोध। कृपया 1 मिनट बाद पुनः प्रयास करें।", 429);
-      }
-      const adminUser = extractAdminUser(req, parsedUrl);
-      if (!adminUser) {
-        return error("अनधिकृत पहुंच (401 Unauthorized)।", 401);
-      }
-      if (adminUser.role !== "PHQ" && adminUser.role !== "SUPER_ADMIN") {
-        return error("अनधिकृत पहुंच (403 Forbidden)। वॉलंटियर प्रबंधन केवल राज्य पुलिस मुख्यालय (PHQ) के पास उपलब्ध है।", 403);
-      }
-
-      const resVols = await db.execute(`
-        SELECT id, username, role, full_name, designation, mobile, counter_id, counter_name, plain_passcode, status, district_id, district_name, created_at 
-        FROM admin_users 
-        WHERE role IN ('EXPO_VOLUNTEER', 'GATE_MARSHAL', 'DISTRICT') 
-        ORDER BY created_at DESC;
-      `);
-
-      // Fetch distribution stats grouped by counter/operator
-      let kitMap = {};
-      try {
-        const distStatsRes = await db.execute(`
-          SELECT collected_by, count(*) as count 
-          FROM participants 
-          WHERE kit_collected = 1 
-          GROUP BY collected_by;
-        `);
-        for (const row of distStatsRes.rows) {
-          const key = String(row.collected_by || "");
-          kitMap[key] = Number(row.count) || 0;
-        }
-      } catch (e) {}
-
-      const enriched = resVols.rows.map(v => {
-        let kitCount = 0;
-        for (const [colKey, cnt] of Object.entries(kitMap)) {
-          if (
-            (v.counter_name && colKey.includes(v.counter_name)) ||
-            (v.counter_id && colKey.includes(v.counter_id)) ||
-            (v.full_name && colKey.includes(v.full_name)) ||
-            (v.username && colKey.includes(v.username))
-          ) {
-            kitCount += cnt;
-          }
-        }
-        return {
-          id: v.id,
-          username: v.username,
-          role: v.role,
-          fullName: v.full_name,
-          designation: v.designation || 'वॉलंटियर',
-          mobile: v.mobile || '',
-          counterId: v.counter_id || '',
-          counterName: v.counter_name || '',
-          status: v.status || 'ACTIVE',
-          districtId: v.district_id || 'jaipur_comm',
-          districtName: v.district_name || 'जयपुर पुलिस आयुक्तालय',
-          createdAt: v.created_at,
-          kitsDistributed: kitCount
-        };
-      });
-
-      return json({
-        success: true,
-        volunteers: enriched,
-        total: enriched.length
-      });
-    }
-
-    // Register / Create New Volunteer & Assign Duty Station
-    if (pathname === "/admin/volunteers" && method === "POST") {
-      const adminUser = extractAdminUser(req, parsedUrl);
-      if (!adminUser) {
-        return error("अनधिकृत पहुंच (401 Unauthorized)।", 401);
-      }
-      if (adminUser.role !== "PHQ" && adminUser.role !== "SUPER_ADMIN") {
-        return error("अनधिकृत पहुंच (403 Forbidden)। केवल PHQ एडमिन नया वॉलंटियर बना सकते हैं।", 403);
-      }
-
-      const body = await parseJsonBody(req);
-      const fullName = (body.fullName || "").trim();
-      const designation = (body.designation || "वॉलंटियर / पुलिस स्टाफ").trim();
-      const mobile = (body.mobile || "").trim();
-      let username = (body.username || "").trim().toLowerCase();
-      const password = (body.password || body.passcode || "").trim();
-      const stationType = body.stationType || (body.counterId?.startsWith("gate_") ? "gate" : (body.role === "DISTRICT" ? "district" : "counter"));
-      const isDistrict = stationType === "district" || body.role === "DISTRICT";
-      const isGate = !isDistrict && (stationType === "gate" || body.role === "GATE_MARSHAL");
-      const role = isDistrict ? "DISTRICT" : (isGate ? "GATE_MARSHAL" : "EXPO_VOLUNTEER");
-      const districtId = isDistrict ? (body.districtId || "jaipur_comm") : (body.districtId || "jaipur_comm");
-      const districtName = body.districtName || "जयपुर पुलिस आयुक्तालय";
-      const counterId = isDistrict ? "" : (body.counterId || (role === "GATE_MARSHAL" ? "gate_01" : "counter_01")).trim();
-      const counterName = isDistrict ? "जिला कमान डेस्क" : (body.counterName || counterId).trim();
-
-      if (!fullName) {
-        return error("वॉलंटियर / अधिकारी का पूरा नाम आवश्यक है।", 400);
-      }
-      if (mobile && !/^[6-9]\d{9}$/.test(mobile)) {
-        return error("कृपया वैध 10-अंकीय भारतीय मोबाइल नंबर दर्ज करें (6-9 से शुरू)।", 400);
-      }
-      if (!isValidStrongPassword(password)) {
-        return error("पासवर्ड मानक के अनुसार 8–64 अक्षरों का होना चाहिए जिसमें कम से कम 1 बड़ा अक्षर (A-Z), 1 छोटा अक्षर (a-z), 1 अंक (0-9) और 1 विशेष चिह्न (@#$% आदि) हो तथा कोई स्पेस न हो।", 400);
-      }
-
-      // Generate username if not provided
-      if (!username) {
-        const cleanName = fullName.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 8);
-        const rand = Math.floor(100 + Math.random() * 900);
-        const prefix = isDistrict ? `sp_${districtId.slice(0, 4)}` : 'vol';
-        username = `${prefix}_${cleanName || 'staff'}_${rand}`;
-      }
-
-      if (!isValidUsername(username)) {
-        return error("अमान्य यूजरनेम! यूजरनेम 3–32 अक्षरों का होना चाहिए (केवल छोटे अंग्रेज़ी अक्षर a-z, अंक 0-9, '_', '-', '.' अनुमत हैं और शुरुआत/अंत अक्षर या अंक से होना चाहिए)।", 400);
-      }
-
-      // Check for collision
-      const checkRes = await db.execute({
-        sql: "SELECT id FROM admin_users WHERE lower(username) = ? LIMIT 1",
-        args: [username]
-      });
-      if (checkRes.rows.length > 0) {
-        return error(`यूजरनेम '${username}' पहले से उपयोग में है। कृपया दूसरा यूजरनेम चुनें।`, 409);
-      }
-
-      const newId = `${isDistrict ? 'dist' : 'vol'}-${Date.now().toString(36)}-${Math.floor(1000 + Math.random() * 9000)}`;
-      const now = getIstMysqlDatetime();
-      const hashed = hashPassword(password);
-
-      await db.execute({
-        sql: `INSERT INTO admin_users (
-          id, username, password_hash, plain_passcode, role, full_name, designation, mobile, counter_id, counter_name, status, district_id, district_name, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?, ?)`,
-        args: [
-          newId, username, hashed, password, role, fullName, designation, mobile, counterId, counterName, districtId, districtName, now
-        ]
-      });
-
-      // Audit Log
-      try {
-        await db.execute({
-          sql: "INSERT INTO audit_logs (actor, action, details, ip, created_at) VALUES (?, ?, ?, ?, ?)",
-          args: [
-            adminUser.username,
-            "VOLUNTEER_REGISTERED",
-            `Created: ${fullName} (${designation}) | Station: ${counterName} | User: ${username}`,
-            clientIp,
-            now
-          ]
-        });
-      } catch (e) {}
-
-      return json({
-        success: true,
-        message: `वॉलंटियर ${fullName} सफलतापूर्वक पंजीकृत एवं ${counterName} पर तैनात किया गया!`,
-        volunteer: {
-          id: newId,
-          username,
-          role,
-          fullName,
-          designation,
-          mobile,
-          counterId,
-          counterName,
-          plainPasscode: password,
-          status: 'ACTIVE',
-          createdAt: now
-        }
-      });
-    }
-
-    // Toggle Volunteer Status or Update Assignment / Password
-    if ((pathname === "/admin/volunteers/update" && method === "POST") || (pathname === "/admin/volunteers" && method === "PUT")) {
-      const adminUser = extractAdminUser(req, parsedUrl);
-      if (!adminUser) {
-        return error("अनधिकृत पहुंच (401 Unauthorized)।", 401);
-      }
-      if (adminUser.role !== "PHQ" && adminUser.role !== "SUPER_ADMIN") {
-        return error("अनधिकृत पहुंच (403 Forbidden)।", 403);
-      }
-
-      const body = await parseJsonBody(req);
-      const id = (body.id || "").trim();
-      if (!id) {
-        return error("वॉलंटियर आईडी आवश्यक है।", 400);
-      }
-
-      const existRes = await db.execute({
-        sql: "SELECT * FROM admin_users WHERE id = ? AND role IN ('EXPO_VOLUNTEER', 'GATE_MARSHAL', 'DISTRICT') LIMIT 1",
-        args: [id]
-      });
-      if (existRes.rows.length === 0) {
-        return error("वॉलंटियर रिकॉर्ड नहीं मिला।", 404);
-      }
-
-      const curr = existRes.rows[0];
-      const newStatus = body.status !== undefined ? body.status : curr.status;
-      const newCounterId = body.counterId !== undefined ? body.counterId : curr.counter_id;
-      const newCounterName = body.counterName !== undefined ? body.counterName : curr.counter_name;
-      const newDesignation = body.designation !== undefined ? body.designation : curr.designation;
-      const hasSuppliedMobile = body.mobile !== undefined;
-      const newMobile = hasSuppliedMobile ? String(body.mobile || "").trim() : curr.mobile;
-      if (hasSuppliedMobile && newMobile && !/^[6-9]\d{9}$/.test(newMobile)) {
-        return error("कृपया वैध 10-अंकीय भारतीय मोबाइल नंबर दर्ज करें (6-9 से शुरू)।", 400);
-      }
-      const newRole = newCounterId?.startsWith('gate_') ? 'GATE_MARSHAL' : (body.role || curr.role);
-
-      let newPassHash = curr.password_hash;
-      if (body.password && body.password.trim()) {
-        const password = body.password.trim();
-        if (!isValidStrongPassword(password)) {
-          return error("पासवर्ड मानक के अनुसार 8–64 अक्षरों का होना चाहिए जिसमें कम से कम 1 बड़ा अक्षर (A-Z), 1 छोटा अक्षर (a-z), 1 अंक (0-9) और 1 विशेष चिह्न (@#$% आदि) हो तथा कोई स्पेस न हो।", 400);
-        }
-        newPassHash = hashPassword(password);
-      }
-
-      await db.execute({
-        sql: `UPDATE admin_users SET 
-                status = ?, 
-                counter_id = ?, 
-                counter_name = ?, 
-                designation = ?, 
-                mobile = ?, 
-                role = ?,
-                password_hash = ?,
-                plain_passcode = ''
-              WHERE id = ?`,
-        args: [newStatus, newCounterId, newCounterName, newDesignation, newMobile, newRole, newPassHash, id]
-      });
-
-      return json({
-        success: true,
-        message: "वॉलंटियर विवरण सफलतापूर्वक अपडेट किया गया।"
-      });
-    }
-
-    // Delete Volunteer
-    if ((pathname === "/admin/volunteers/delete" && method === "POST") || (pathname === "/admin/volunteers" && method === "DELETE")) {
-      const adminUser = extractAdminUser(req, parsedUrl);
-      if (!adminUser) {
-        return error("अनधिकृत पहुंच (401 Unauthorized)।", 401);
-      }
-      if (adminUser.role !== "PHQ" && adminUser.role !== "SUPER_ADMIN") {
-        return error("अनधिकृत पहुंच (403 Forbidden)।", 403);
-      }
-
-      const body = method === "POST" ? await parseJsonBody(req) : {};
-      const id = (body.id || parsedUrl.searchParams.get("id") || "").trim();
-
-      if (!id) {
-        return error("हटाने हेतु वॉलंटियर आईडी आवश्यक है।", 400);
-      }
-
-      await db.execute({
-        sql: "DELETE FROM admin_users WHERE id = ? AND role IN ('EXPO_VOLUNTEER', 'GATE_MARSHAL', 'DISTRICT')",
-        args: [id]
-      });
-
-      return json({
-        success: true,
-        message: "वॉलंटियर को ड्यूटी रोस्टर से सफलतापूर्वक हटा दिया गया।"
-      });
+    if (await handleBroadcastAndVolunteerRoutes({
+      req,
+      pathname,
+      method,
+      parsedUrl,
+      clientIp,
+      json,
+      error,
+      parseJsonBody,
+      extractAdminUser
+    })) {
+      return;
     }
 
     // 7d. Expo Runner Lookup & Verification (Intelligent QR/Barcode parsing)
@@ -3370,6 +2660,14 @@ export async function handleApiRequest(req, res) {
         args: [now, tag, physicalBibNumber, collectorRecord, runner.id]
       });
       registerRfidMapping(tag, runner.bib_number);
+      cacheParticipant({
+        ...runner,
+        kit_collected: 1,
+        kit_collected_at: now,
+        rfid_tag_id: tag,
+        physical_bib_number: physicalBibNumber,
+        collected_by: collectorRecord
+      }, { isComplete: true });
 
       // Immutable Audit Log with Verification Mode & Details
       const sizeNote = (runner.tshirt_size && runner.tshirt_size !== 'N/A') ? `, Size: ${runner.tshirt_size}` : '';
@@ -3773,7 +3071,10 @@ export async function handleApiRequest(req, res) {
         return error("केवल PHQ एडमिन ही आधिकारिक रेस क्लॉक प्रारंभ कर सकते हैं।", 403);
       }
       const body = await parseJsonBody(req);
-      const categoryId = String(body?.categoryId || "all").toLowerCase();
+      const categoryId = String(body?.categoryId || "all").toLowerCase().trim();
+      if (!["all", "21k", "10k", "5k", "2k"].includes(categoryId)) {
+        return error("अमान्य रेस श्रेणी। केवल all, 21k, 10k, 5k या 2k अनुमत हैं।", 400);
+      }
       const actor = adminUser.fullName || adminUser.username || "phq_admin";
       if (body?.action === "clear") {
         return await withRaceClockMutationLock(async () => {
@@ -3790,7 +3091,13 @@ export async function handleApiRequest(req, res) {
           return json({ success: true, categoryId, cleared: true, clocks: getRaceFlagOffState() });
         });
       }
-      const gunStartAtMs = Number(body?.gunStartAtMs) || Date.now();
+      const rawGunStart = body?.gunStartAtMs;
+      const gunStartAtMs = rawGunStart === undefined || rawGunStart === null || rawGunStart === ""
+        ? Date.now()
+        : Number(rawGunStart);
+      if (!Number.isFinite(gunStartAtMs) || gunStartAtMs <= 0) {
+        return error("अमान्य रेस प्रारंभ समय (gunStartAtMs)।", 400);
+      }
       const pendingEntry = {
         gunStartAtMs,
         gunStartIso: new Date(gunStartAtMs).toISOString(),
@@ -4551,6 +3858,16 @@ export async function handleApiRequest(req, res) {
       if (!adminUser) {
         return error("अनधिकृत पहुंच (401 Unauthorized)। किट वितरण हेतु अधिकृत लॉगिन आवश्यक है।", 401);
       }
+      if (adminUser.role !== "PHQ" && adminUser.role !== "SUPER_ADMIN" && adminUser.role !== "DISTRICT") {
+        return error("अनधिकृत पहुंच (403 Forbidden)।", 403);
+      }
+      let scopedDistrict = "";
+      if (adminUser.role === "DISTRICT") {
+        scopedDistrict = sanitizeDistrictParam(adminUser.districtId || adminUser.districtName);
+        if (!scopedDistrict || scopedDistrict === "all") {
+          return error("अनधिकृत पहुंच (403 Forbidden)। जिला असाइनमेंट अनुपस्थित है।", 403);
+        }
+      }
 
       const body = await parseJsonBody(req);
       const runnerIdentifier = (body.bibNumber || body.query || "").trim();
@@ -4563,9 +3880,15 @@ export async function handleApiRequest(req, res) {
       }
 
       const q = runnerIdentifier;
+      const findSql = scopedDistrict
+        ? "SELECT * FROM participants WHERE (bib_number = ? OR physical_bib_number = ? OR mobile = ? OR certificate_id = ? OR qr_token = ?) AND (LOWER(TRIM(COALESCE(district_id, ''))) = LOWER(?) OR LOWER(TRIM(COALESCE(district_name, ''))) = LOWER(?)) LIMIT 1"
+        : "SELECT * FROM participants WHERE bib_number = ? OR physical_bib_number = ? OR mobile = ? OR certificate_id = ? OR qr_token = ? LIMIT 1";
+      const findArgs = scopedDistrict
+        ? [q, q.toUpperCase(), q, q, q, scopedDistrict, scopedDistrict]
+        : [q, q.toUpperCase(), q, q, q];
       const findRes = await db.execute({
-        sql: "SELECT * FROM participants WHERE bib_number = ? OR physical_bib_number = ? OR mobile = ? OR certificate_id = ? OR qr_token = ? LIMIT 1",
-        args: [q, q.toUpperCase(), q, q, q]
+        sql: findSql,
+        args: findArgs
       });
 
       if (findRes.rows.length === 0) {
@@ -4599,6 +3922,14 @@ export async function handleApiRequest(req, res) {
         args: [now, tag, physicalBibNumber, counter, runner.id]
       });
       registerRfidMapping(tag, runner.bib_number);
+      cacheParticipant({
+        ...runner,
+        kit_collected: 1,
+        kit_collected_at: now,
+        rfid_tag_id: tag,
+        physical_bib_number: physicalBibNumber,
+        collected_by: counter
+      }, { isComplete: true });
 
       // Audit Log
       await db.execute({
@@ -4787,6 +4118,9 @@ export async function handleApiRequest(req, res) {
       if (!adminUser) {
         return error("अनधिकृत पहुंच (401 Unauthorized)।", 401);
       }
+      if (adminUser.role !== "PHQ" && adminUser.role !== "SUPER_ADMIN" && adminUser.role !== "DISTRICT") {
+        return error("अनधिकृत पहुंच (403 Forbidden)।", 403);
+      }
 
       let district = sanitizeDistrictParam(parsedUrl.searchParams.get("district"));
       if (adminUser.role === "DISTRICT") {
@@ -4796,8 +4130,12 @@ export async function handleApiRequest(req, res) {
         }
       }
 
-      const whereClause = "";
+      let whereClause = "";
       const args = [];
+      if (district) {
+        whereClause = "WHERE (LOWER(TRIM(COALESCE(district_id, ''))) = LOWER(?) OR LOWER(TRIM(COALESCE(district_name, ''))) = LOWER(?))";
+        args.push(district, district);
+      }
 
       const totalRes = await db.execute({ sql: `SELECT count(*) as count FROM participants ${whereClause};`, args });
       const gateRes = await db.execute({ 
@@ -4815,9 +4153,14 @@ export async function handleApiRequest(req, res) {
 
       let recentLogs = [];
       try {
-        const logsRes = await db.execute({
-          sql: "SELECT actor, action, details, created_at FROM audit_logs WHERE action IN ('CERTIFICATES_BATCH_GENERATED', 'CERTIFICATE_SENT', 'CERTIFICATE_NOTIFY_SENT') ORDER BY id DESC LIMIT 6"
-        });
+        const logsRes = adminUser.role === "DISTRICT"
+          ? await db.execute({
+            sql: "SELECT actor, action, details, created_at FROM audit_logs WHERE action IN ('CERTIFICATES_BATCH_GENERATED', 'CERTIFICATE_SENT', 'CERTIFICATE_NOTIFY_SENT') AND (actor = ? OR LOWER(details) LIKE LOWER(?)) ORDER BY id DESC LIMIT 6",
+            args: [adminUser.username || "", `%${district}%`]
+          })
+          : await db.execute({
+            sql: "SELECT actor, action, details, created_at FROM audit_logs WHERE action IN ('CERTIFICATES_BATCH_GENERATED', 'CERTIFICATE_SENT', 'CERTIFICATE_NOTIFY_SENT') ORDER BY id DESC LIMIT 6"
+          });
         recentLogs = logsRes.rows;
       } catch (e) {}
 
@@ -4839,6 +4182,9 @@ export async function handleApiRequest(req, res) {
       const adminUser = extractAdminUser(req, parsedUrl);
       if (!adminUser) {
         return error("अनधिकृत पहुंच (401 Unauthorized)।", 401);
+      }
+      if (adminUser.role !== "PHQ" && adminUser.role !== "SUPER_ADMIN" && adminUser.role !== "DISTRICT") {
+        return error("अनधिकृत पहुंच (403 Forbidden)।", 403);
       }
 
       const body = await parseJsonBody(req);
@@ -4885,16 +4231,24 @@ export async function handleApiRequest(req, res) {
         });
       }
 
-      // 2. Perform mass DB update in one transaction
+      // 2. Perform mass DB update scoped strictly to targetRunners (chunked within MySQL 65,535-param limit)
       const now = getIstMysqlDatetime();
-      const updateSql = `
-        UPDATE participants 
-        SET certificate_issued = 1, 
-            certificate_issued_at = ?, 
-            status = CASE WHEN status = 'FINISHED' THEN 'FINISHED' ELSE 'CERT_ISSUED' END 
-        ${whereClause};
-      `;
-      await db.execute({ sql: updateSql, args: [now, ...args] });
+      const targetIds = targetRunners.map(r => r.id).filter(Boolean);
+      const UPDATE_BATCH_SIZE = 5000;
+      for (let i = 0; i < targetIds.length; i += UPDATE_BATCH_SIZE) {
+        const batchIds = targetIds.slice(i, i + UPDATE_BATCH_SIZE);
+        const idPlaceholders = batchIds.map(() => "?").join(", ");
+        await db.execute({
+          sql: `
+            UPDATE participants 
+            SET certificate_issued = 1, 
+                certificate_issued_at = ?, 
+                status = CASE WHEN status = 'FINISHED' THEN 'FINISHED' ELSE 'CERT_ISSUED' END 
+            WHERE id IN (${idPlaceholders});
+          `,
+          args: [now, ...batchIds]
+        });
+      }
 
       // 3. Immutable Police Audit Log
       await db.execute({
@@ -4930,6 +4284,7 @@ export async function handleApiRequest(req, res) {
       return json({
         success: true,
         count: targetRunners.length,
+        issuedIds: targetRunners.map(r => r.id),
         eligibilityMode,
         districtId: districtId || "ALL",
         message: `✅ कुल ${targetRunners.length} प्रमाण पत्र सफलतापूर्वक जारी किए गए! अधिकृत SMS एवं ईमेल बैकग्राउंड कतार में प्रेषित कर दिए गए हैं।`
@@ -4967,9 +4322,9 @@ export async function handleApiRequest(req, res) {
       `;
       let args = [];
       if (adminUser.role === "DISTRICT") {
-        const distName = adminUser.districtName || adminUser.districtId;
-        sql += " AND (details LIKE ? OR actor LIKE ?)";
-        args.push(`%${distName}%`, `%${adminUser.username}%`);
+        const distName = String(adminUser.districtName || adminUser.districtId || "").replace(/[%_\\]/g, "\\$&");
+        sql += " AND (LOWER(details) LIKE LOWER(?) ESCAPE '\\\\' OR actor = ?)";
+        args.push(`%${distName}%`, adminUser.username || "");
       }
       sql += " ORDER BY id DESC LIMIT ?;";
       args.push(limit);
@@ -4979,225 +4334,6 @@ export async function handleApiRequest(req, res) {
         success: true,
         count: rowsRes.rows.length,
         logs: rowsRes.rows
-      });
-    }
-
-    // 16. Admin Mass Communication / WhatsApp & SMS Broadcast Command Center
-    if (pathname === "/admin/broadcast" && method === "POST") {
-      const adminUser = extractAdminUser(req, parsedUrl);
-      if (!adminUser) {
-        return error("अनधिकृत पहुंच (401 Unauthorized)।", 401);
-      }
-      const isCommandUser = adminUser.role === "PHQ" || adminUser.role === "SUPER_ADMIN" || adminUser.role === "DISTRICT";
-      if (!isCommandUser) {
-        return error("अनधिकृत पहुंच (403 Forbidden)।", 403);
-      }
-      const body = await parseJsonBody(req);
-      const templateType = (body.templateType || body.campaignType || "CUSTOM").toUpperCase();
-      const rawChannel = (body.channel || "SMS").trim();
-      const targetChannel = rawChannel.toUpperCase(); // "SMS", "WHATSAPP", "BOTH"
-      const targetAudience = (body.targetAudience || body.audience || "all").toLowerCase(); // "all", "kit_pending", "kit_collected", "single"
-      const targetCategory = (body.targetCategory || body.category || "all").toLowerCase();
-      const targetDistrict = (body.targetDistrict || body.district || "all").trim();
-      const searchQuery = (body.searchQuery || body.q || "").trim();
-
-      const baseTemplate = BROADCAST_TEMPLATES[templateType] || BROADCAST_TEMPLATES.CUSTOM;
-      const title = (body.title || baseTemplate.title || "प्रसारण संदेश").trim();
-      const message = (body.message || baseTemplate.text || "").trim();
-
-      if (!title || !message) {
-        return error("शीर्षक एवं संदेश दोनों दर्ज करना आवश्यक है।", 400);
-      }
-
-      let whereClause = "WHERE 1=1";
-      const args = [];
-
-      if (targetCategory && targetCategory !== "all") {
-        whereClause += " AND category_id = ?";
-        args.push(targetCategory);
-      }
-
-      if (targetAudience === "kit_pending") {
-        whereClause += " AND (kit_collected = 0 OR kit_collected IS NULL)";
-      } else if (targetAudience === "kit_collected") {
-        whereClause += " AND kit_collected = 1";
-      } else if (targetAudience === "single" && searchQuery) {
-        whereClause += " AND (bib_number = ? OR physical_bib_number = ? OR mobile = ? OR masked_mobile = ?)";
-        args.push(searchQuery, searchQuery.toUpperCase(), searchQuery, searchQuery);
-      }
-
-      const BATCH_SIZE = 2000;
-      const runners = [];
-      let lastId = null;
-      while (true) {
-        const batchWhere = lastId !== null
-          ? `${whereClause ? whereClause + " AND" : "WHERE"} id > ?`
-          : whereClause;
-        const batchArgs = lastId !== null ? [...args, lastId, BATCH_SIZE] : [...args, BATCH_SIZE];
-        const batchRes = await db.execute({
-          sql: `SELECT id, bib_number, full_name, mobile, category_name, district_name, tshirt_size, certificate_id, kit_collected FROM participants ${batchWhere} ORDER BY id ASC LIMIT ?;`,
-          args: batchArgs
-        });
-        const rows = batchRes.rows || [];
-        if (rows.length === 0) break;
-        runners.push(...rows);
-        if (rows.length < BATCH_SIZE) break;
-        lastId = rows[rows.length - 1].id;
-      }
-      const recipientsCount = runners.length;
-
-      const isDistrict = adminUser.role === "DISTRICT";
-      const sampleRunner = runners[0] || (isDistrict ? {
-        fullName: "Kavita Meena",
-        bibNumber: `RJ-${getDistrictCode(adminUser.districtId || adminUser.districtName || 'alwar')}-05K-3042`,
-        categoryName: "5 KM Community Run",
-        districtName: adminUser.districtName || "Alwar",
-        tshirtSize: "N/A",
-        certificateId: `RJ-POL-2027-${adminUser.districtId || '3042'}`
-      } : {
-        fullName: "Sunita Choudhary",
-        bibNumber: "RJ-21K-1009",
-        categoryName: "21 KM Half Marathon",
-        districtName: "Jaipur",
-        tshirtSize: "L (Large)",
-        certificateId: "RPM-2027-CONF-8821"
-      });
-      const samplePreview = resolveMessagePlaceholders(message, sampleRunner);
-      const now = getIstMysqlDatetime();
-
-      try {
-        await db.execute({
-          sql: "INSERT INTO audit_logs (actor, action, details, ip, created_at) VALUES (?, ?, ?, ?, ?)",
-          args: [
-            adminUser.username || "COMMAND_ADMIN",
-            "MASS_BROADCAST_SENT",
-            `Campaign: ${templateType} | Channel: ${rawChannel} | Target: ${targetAudience}/${targetCategory} | Count: ${recipientsCount} | Title: ${title}`,
-            clientIp,
-            now
-          ]
-        });
-      } catch (e) {}
-
-      const broadcastDltId = (process.env.SMS_DLT_TEMPLATE_ID || "").trim();
-
-      const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
-      const dispatchAllRunners = async () => {
-        const CHUNK_SIZE = isServerless ? 10 : 4;
-        const CHUNK_DELAY_MS = isServerless ? 0 : 250;
-        let sentCount = 0;
-        let partialCount = 0;
-        let failedCount = 0;
-        let smsSent = 0;
-        let smsFailed = 0;
-        let waSent = 0;
-        let waFailed = 0;
-        for (let i = 0; i < runners.length; i += CHUNK_SIZE) {
-          if (i > 0 && CHUNK_DELAY_MS > 0) {
-            await new Promise((r) => setTimeout(r, CHUNK_DELAY_MS));
-          }
-          const chunk = runners.slice(i, i + CHUNK_SIZE);
-          const outcomes = await Promise.allSettled(
-            chunk.map(async (r) => {
-              const personalMsg = resolveMessagePlaceholders(message, r);
-              let waOk = null;
-              let smsOk = null;
-              if (targetChannel === "WHATSAPP" || targetChannel === "BOTH") {
-                const waRes = await dispatchGatewayWhatsApp({ mobile: r.mobile, message: personalMsg });
-                waOk = Boolean(waRes && waRes.success !== false);
-              }
-              if (targetChannel === "SMS" || targetChannel === "BOTH") {
-                let smsPayloadMsg = personalMsg;
-                if (broadcastDltId) {
-                  smsPayloadMsg = buildDltBroadcastSms(r.full_name || r.fullName, personalMsg);
-                }
-                const smsRes = await dispatchGatewaySms({ mobile: r.mobile, message: smsPayloadMsg, templateId: broadcastDltId, kind: "broadcast" });
-                smsOk = Boolean(smsRes && smsRes.success !== false);
-              }
-              return { waOk, smsOk };
-            })
-          );
-          for (const outcome of outcomes) {
-            if (outcome.status === "fulfilled" && outcome.value) {
-              const { waOk, smsOk } = outcome.value;
-              if (waOk === true) waSent += 1;
-              else if (waOk === false) waFailed += 1;
-              if (smsOk === true) smsSent += 1;
-              else if (smsOk === false) smsFailed += 1;
-
-              const anyOk = waOk === true || smsOk === true;
-              const anyFailed = waOk === false || smsOk === false;
-              if (anyOk) {
-                sentCount += 1;
-                if (anyFailed) partialCount += 1;
-              } else {
-                failedCount += 1;
-              }
-            } else {
-              if (targetChannel === "WHATSAPP" || targetChannel === "BOTH") waFailed += 1;
-              if (targetChannel === "SMS" || targetChannel === "BOTH") smsFailed += 1;
-              failedCount += 1;
-            }
-          }
-        }
-        console.log(`[Mass Broadcast Complete]: total=${runners.length}, sent=${sentCount}, partial=${partialCount}, failed=${failedCount}, smsSent=${smsSent}, smsFailed=${smsFailed}`);
-        return { sentCount, partialCount, failedCount, smsSent, smsFailed, waSent, waFailed };
-      };
-
-      if (isServerless || runners.length <= 250) {
-        const { sentCount, partialCount, failedCount, smsSent, smsFailed, waSent, waFailed } = await dispatchAllRunners();
-        const allFailed = recipientsCount > 0 && sentCount === 0 && smsSent === 0 && waSent === 0;
-        return json({
-          success: !allFailed,
-          partialDelivery: partialCount > 0 || (sentCount > 0 && failedCount > 0),
-          message: allFailed
-            ? "संदेश प्रेषण विफल रहा। कृपया SMS/WhatsApp गेटवे सेटिंग्स जांचें।"
-            : (failedCount > 0 || partialCount > 0)
-              ? `संदेश ${sentCount}/${recipientsCount} धावकों को प्रेषित हुआ (${partialCount} आंशिक, ${failedCount} विफल)।`
-              : `संदेश सफलतापूर्वक ${sentCount} पंजीकृत धावकों को प्रेषित किया गया।`,
-          recipientsCount,
-          sentCount,
-          partialCount,
-          failedCount,
-          channelBreakdown: {
-            sms: { sent: smsSent, failed: smsFailed },
-            whatsapp: { sent: waSent, failed: waFailed }
-          },
-          channel: rawChannel,
-          templateType,
-          samplePreview,
-          dispatchedAt: now
-        }, allFailed ? 502 : 200);
-      }
-
-      dispatchAllRunners().catch((err) => {
-        console.error("[Mass Broadcast Dispatch Error]:", err?.message || err);
-      });
-
-      return json({
-        success: true,
-        message: `संदेश ${recipientsCount} पंजीकृत धावकों के लिए कतारबद्ध कर दिया गया है।`,
-        recipientsCount,
-        queuedInBackground: true,
-        channel: rawChannel,
-        templateType,
-        samplePreview,
-        dispatchedAt: now
-      });
-    }
-
-    // 16b. Admin Broadcast History Logs
-    if (pathname === "/admin/broadcast-history" && method === "GET") {
-      const adminUser = extractAdminUser(req, parsedUrl);
-      if (!adminUser) {
-        return error("अनधिकृत पहुंच (401 Unauthorized)।", 401);
-      }
-      const logsRes = await db.execute({
-        sql: `SELECT id, actor, action, details, ip, created_at FROM audit_logs WHERE action = 'MASS_BROADCAST_SENT' ORDER BY id DESC LIMIT 50;`
-      });
-
-      return json({
-        success: true,
-        logs: logsRes.rows || []
       });
     }
 

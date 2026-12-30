@@ -104,7 +104,7 @@ export function AdminDashboard({
 
 
 
-  const isDistrictRole = false;
+  const isDistrictRole = adminUser?.role === 'DISTRICT';
   const { language, isHindi } = useLanguage();
 
   const [adminTab, setAdminTab] = useState("registrations"); // "registrations" | "kit_counter" | "leaderboard" | "certificates" | "broadcast"
@@ -757,21 +757,36 @@ export function AdminDashboard({
       if (res && res.success) {
         setCertFeedback({ type: 'success', message: res.message });
 
-        // Instantly update table state in React so all matching participants immediately show "✓ जारी (Issued)"
-        setDbParticipants(prev => (prev || []).map(p => ({
-          ...p,
-          certificate_issued: 1,
-          status: p.status === 'FINISHED' ? 'FINISHED' : 'CERT_ISSUED'
-        })));
-
-        if (typeof onUpdateRegistration === 'function' && Array.isArray(registrations)) {
-          registrations.forEach(r => {
-            onUpdateRegistration({
-              ...r,
-              certificateIssued: true,
-              status: r.status === 'FINISHED' ? 'FINISHED' : 'CERT_ISSUED'
+        const issuedAllStatewide = !isDistrictRole && (!certDistrict || certDistrict === 'all') && activeMode === 'ALL_REGISTERED';
+        const issuedIdSet = Array.isArray(res.issuedIds) ? new Set(res.issuedIds.map(String)) : null;
+        if (issuedAllStatewide) {
+          setDbParticipants(prev => (prev || []).map(p => ({
+            ...p,
+            certificate_issued: 1,
+            status: p.status === 'FINISHED' ? 'FINISHED' : 'CERT_ISSUED'
+          })));
+          if (typeof onUpdateRegistration === 'function' && Array.isArray(registrations)) {
+            registrations.forEach(r => {
+              onUpdateRegistration({
+                ...r,
+                certificateIssued: true,
+                status: r.status === 'FINISHED' ? 'FINISHED' : 'CERT_ISSUED'
+              });
             });
-          });
+          }
+        } else {
+          if (issuedIdSet && issuedIdSet.size > 0 && typeof onUpdateRegistration === 'function' && Array.isArray(registrations)) {
+            registrations.forEach(r => {
+              if (issuedIdSet.has(String(r.id))) {
+                onUpdateRegistration({
+                  ...r,
+                  certificateIssued: true,
+                  status: r.status === 'FINISHED' ? 'FINISHED' : 'CERT_ISSUED'
+                });
+              }
+            });
+          }
+          loadParticipantsPage(currentPage, pageSize, isDistrictRole ? (adminUser?.districtId || adminUser?.districtName) : districtFilter);
         }
 
         loadCertificateStats();
@@ -1950,6 +1965,7 @@ export function AdminDashboard({
               </button>
 
               {/* Point 3: Volunteer & Gate Duty Roster Management */}
+              {!isDistrictRole && (
               <button
                 onClick={() => setAdminTab("volunteers")}
                 style={{
@@ -1970,6 +1986,7 @@ export function AdminDashboard({
                 <Users size={16} color={adminTab === "volunteers" ? "#16a34a" : "#64748b"} />
                 <span>{isHindi ? 'वॉलंटियर व रोस्टर' : 'Volunteer & Roster'}</span>
               </button>
+              )}
 
               {/* Point 4: Statewide & District Certificate Management Hub */}
               <button
@@ -2016,6 +2033,7 @@ export function AdminDashboard({
               </button>
 
               {/* Point 6: Home Page Dynamic Popup Notice Manager */}
+              {!isDistrictRole && (
               <button
                 onClick={() => setAdminTab("home_notice")}
                 style={{
@@ -2036,6 +2054,7 @@ export function AdminDashboard({
                 <Bell size={15} color={adminTab === "home_notice" ? "#dc2626" : "#64748b"} />
                 <span>{isHindi ? 'होम पॉपअप सूचना' : 'Home Popup Notice'}</span>
               </button>
+              )}
 
           {/* Analytics Tab (Visible to all Command & District Admins) */}
           <button
@@ -4612,7 +4631,7 @@ export function AdminDashboard({
                     }}
                     style={{
                       alignSelf: 'flex-start',
-                      background: 'linear-gradient(135deg, #d97706 0%, #b45309 100%)',
+                      background: '#b45309',
                       color: '#ffffff',
                       border: 'none',
                       padding: '8px 16px',
@@ -4626,7 +4645,7 @@ export function AdminDashboard({
                       boxShadow: '0 2px 6px rgba(180, 83, 9, 0.25)'
                     }}
                   >
-                    ⚡ 'समस्त पंजीकृत धावक (All Registered)' मोड में अभी जारी करें (1-Click Issue)
+                    {isHindi ? 'सभी पंजीकृत धावकों के लिए अभी प्रमाण पत्र जारी करें' : 'Issue Certificates for All Registered Runners'}
                   </button>
                 )}
               </div>

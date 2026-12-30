@@ -472,27 +472,16 @@ export function verifyAdminToken(token) {
   if (parts.length !== 2) return null;
   const [b64Payload, signature] = parts;
 
-  const candidateSecrets = Array.from(new Set([
-    getAppSecret(),
-    "rajpol_marathon_2026_super_secure_salt_jaipur",
-    "rajpol_marathon_2027_super_secure_salt_jaipur"
-  ])).filter(Boolean);
+  const expectedSig = crypto
+    .createHmac("sha256", getAppSecret())
+    .update(b64Payload)
+    .digest("base64url");
 
   let verified = false;
-  for (const secret of candidateSecrets) {
-    const expectedSig = crypto
-      .createHmac("sha256", secret)
-      .update(b64Payload)
-      .digest("base64url");
-
-    if (signature.length === expectedSig.length) {
-      try {
-        if (crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expectedSig))) {
-          verified = true;
-          break;
-        }
-      } catch { }
-    }
+  if (signature.length === expectedSig.length) {
+    try {
+      verified = crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expectedSig));
+    } catch { }
   }
 
   if (!verified) return null;
@@ -650,7 +639,7 @@ export function verifyHandoverVerificationToken(token, expectedBib) {
  */
 class OtpManager {
   constructor(maxEntries = 10000) {
-    this.store = new Map(); // mobile -> { code, exp, attempts, sentAt }
+    this.store = new Map(); // mobile -> { code, exp, attempts, sentAt, generationId }
     this.maxEntries = maxEntries;
   }
 
@@ -673,6 +662,9 @@ class OtpManager {
         success: true,
         code: existing.code,
         expiresIn: Math.ceil((existing.exp - now) / 1000),
+        sentAt: existing.sentAt,
+        exp: existing.exp,
+        generationId: existing.generationId,
         alreadyActive: true
       };
     }
@@ -689,17 +681,23 @@ class OtpManager {
 
     // Cryptographically secure 6-digit OTP
     const code = crypto.randomInt(100000, 999999).toString();
+    const exp = now + 5 * 60 * 1000; // 5 min expiry
+    const generationId = `${now}${crypto.randomInt(100, 1000)}`;
     this.store.set(clean, {
       code,
-      exp: now + 5 * 60 * 1000, // 5 min expiry
+      exp,
       attempts: 0,
-      sentAt: now
+      sentAt: now,
+      generationId
     });
 
     return {
       success: true,
-      code, // Available for SMS gateway dispatch / verification toast
-      expiresIn: 300
+      code, // Available for SMS gateway dispatch
+      expiresIn: 300,
+      sentAt: now,
+      exp,
+      generationId
     };
   }
 
@@ -707,29 +705,34 @@ class OtpManager {
     const clean = mobile.replace(/\D/g, "");
     const record = this.store.get(clean);
     if (!record) {
-      return { success: false, message: "OTP नहीं मिला या समय समाप्त हो चुका है। कृपया नया OTP भेजें।" };
+      return { success: false, notFound: true, message: "OTP नहीं मिला या समय समाप्त हो चुका है। कृपया नया OTP भेजें।" };
     }
 
     if (Date.now() > record.exp) {
       this.store.delete(clean);
-      return { success: false, message: "OTP की वैधता (5 मिनट) समाप्त हो चुकी है। कृपया पुनः भेजें।" };
+      return { success: false, expired: true, sentAt: record.sentAt, generationId: record.generationId, message: "OTP की वैधता (5 मिनट) समाप्त हो चुकी है। कृपया पुनः भेजें।" };
     }
 
     if (record.attempts >= 3) {
       this.store.delete(clean);
-      return { success: false, message: "3 बार गलत प्रयास किए गए। कृपया नया OTP प्राप्त करें।" };
+      return { success: false, exhausted: true, sentAt: record.sentAt, generationId: record.generationId, message: "3 बार गलत प्रयास किए गए। कृपया नया OTP प्राप्त करें।" };
     }
 
     const trimmedInput = (enteredCode || "").trim();
     if (record.code !== trimmedInput) {
       record.attempts += 1;
-      return { success: false, message: `अमान्य OTP कोड! शेष प्रयास: ${3 - record.attempts}` };
+      const exhausted = record.attempts >= 3;
+      if (exhausted) {
+        this.store.delete(clean);
+        return { success: false, exhausted: true, wrongCode: true, sentAt: record.sentAt, generationId: record.generationId, message: "3 बार गलत प्रयास किए गए। कृपया नया OTP प्राप्त करें।" };
+      }
+      return { success: false, wrongCode: true, sentAt: record.sentAt, generationId: record.generationId, message: `अमान्य OTP कोड! शेष प्रयास: ${3 - record.attempts}` };
     }
 
     // Successfully verified!
     this.store.delete(clean);
     const token = createOtpVerificationToken(clean);
-    return { success: true, verificationToken: token };
+    return { success: true, sentAt: record.sentAt, generationId: record.generationId, verificationToken: token };
   }
 }
 

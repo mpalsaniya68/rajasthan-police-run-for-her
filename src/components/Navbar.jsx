@@ -9,7 +9,8 @@ export function Navbar({
   activePage = 'home', 
   onNavigate, 
   isAdminAuthenticated = false,
-  adminUser = null
+  adminUser = null,
+  onLogout = null
 }) {
   const { language, toggleLanguage, isHindi, t } = useLanguage();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -99,22 +100,60 @@ export function Navbar({
 
             {/* Accessibility Font Size Controls (WCAG 1.4.4) */}
             <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }} className="d-tablet-inline">
-              <span style={{ color: '#94a3b8', fontSize: '0.72rem' }}>Font:</span>
+              <span style={{ color: '#cbd5e1', fontSize: '0.75rem' }}>Font:</span>
               <button 
+                type="button"
                 onClick={() => handleFontChange("normal")}
-                aria-label="सामान्य फ़ॉन्ट आकार (Normal font size)"
-                style={{ background: fontSize === "normal" ? '#1e3a8a' : 'transparent', color: '#fff', border: '1px solid #3b82f6', borderRadius: '2px', padding: '1px 5px', fontSize: '0.68rem', cursor: 'pointer' }}
+                aria-pressed={fontSize === "normal"}
+                aria-label={isHindi ? "सामान्य फ़ॉन्ट आकार" : "Normal font size"}
+                style={{ background: fontSize === "normal" ? '#1e3a8a' : 'transparent', color: '#fff', border: '1px solid #3b82f6', borderRadius: '2px', padding: '1px 6px', fontSize: '0.75rem', cursor: 'pointer' }}
               >
                 A
               </button>
               <button 
+                type="button"
                 onClick={() => handleFontChange("large")}
-                aria-label="बड़ा फ़ॉन्ट आकार (Large font size)"
-                style={{ background: fontSize === "large" ? '#1e3a8a' : 'transparent', color: '#fff', border: '1px solid #3b82f6', borderRadius: '2px', padding: '1px 5px', fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer' }}
+                aria-pressed={fontSize === "large"}
+                aria-label={isHindi ? "बड़ा फ़ॉन्ट आकार" : "Large font size"}
+                style={{ background: fontSize === "large" ? '#1e3a8a' : 'transparent', color: '#fff', border: '1px solid #3b82f6', borderRadius: '2px', padding: '1px 6px', fontSize: '0.78rem', fontWeight: 700, cursor: 'pointer' }}
               >
                 A+
               </button>
+              <button 
+                type="button"
+                onClick={() => handleFontChange("xlarge")}
+                aria-pressed={fontSize === "xlarge"}
+                aria-label={isHindi ? "सबसे बड़ा फ़ॉन्ट आकार" : "Extra large font size"}
+                style={{ background: fontSize === "xlarge" ? '#1e3a8a' : 'transparent', color: '#fff', border: '1px solid #3b82f6', borderRadius: '2px', padding: '1px 6px', fontSize: '0.82rem', fontWeight: 800, cursor: 'pointer' }}
+              >
+                A++
+              </button>
             </div>
+
+            {!isAdminAuthenticated && (
+              <button
+                type="button"
+                id="btn-nav-admin-login"
+                onClick={() => handleNav(navAdminTarget)}
+                style={{
+                  background: 'transparent',
+                  color: '#cbd5e1',
+                  border: '1px solid rgba(203, 213, 225, 0.35)',
+                  borderRadius: '4px',
+                  padding: '2px 8px',
+                  fontSize: '0.75rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px'
+                }}
+                title={isHindi ? "स्टाफ व प्रशासनिक लॉगिन" : "Staff & Admin Login"}
+              >
+                <Shield size={11} color="#fde68a" aria-hidden="true" />
+                <span>{navAdminLabel}</span>
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -127,7 +166,21 @@ export function Navbar({
         <div className="container-fluid" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
           
           {/* Official Rajasthan Police Crest + Headings */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', cursor: 'pointer' }} onClick={() => handleNav('home')}>
+          <button
+            type="button"
+            onClick={() => handleNav('home')}
+            aria-label={isHindi ? 'मुख्य पृष्ठ पर जाएं' : 'Go to home page'}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '12px',
+              cursor: 'pointer',
+              background: 'transparent',
+              border: 'none',
+              padding: 0,
+              textAlign: 'left'
+            }}
+          >
             {/* Official Rajasthan Police Emblem with Vijay Stambh */}
             <PoliceEmblem size={52} className="navbar-police-logo" />
 
@@ -163,7 +216,7 @@ export function Navbar({
                 </span>
               </div>
             </div>
-          </div>
+          </button>
 
           {/* Right Header: Official Event Logo, Language Switch & Mobile Toggle */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
@@ -196,6 +249,7 @@ export function Navbar({
 
             {/* Mobile / Tablet Toggle Hamburger */}
             <button 
+              type="button"
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
               style={{
                 background: 'var(--police-navy-50)',
@@ -209,7 +263,8 @@ export function Navbar({
                 cursor: 'pointer'
               }}
               className="mobile-toggle"
-              aria-label="Toggle navigation menu"
+              aria-expanded={mobileMenuOpen}
+              aria-label={isHindi ? (mobileMenuOpen ? "मेन्यू बंद करें" : "मेन्यू खोलें") : (mobileMenuOpen ? "Close navigation menu" : "Open navigation menu")}
             >
               {mobileMenuOpen ? <X size={22} /> : <Menu size={22} />}
             </button>
@@ -287,52 +342,56 @@ export function Navbar({
             })}
           </nav>
 
-          {/* Right Nav Utilities: Admin / Expo Station Button */}
-          <div style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-            marginLeft: 'auto'
-          }}>
-            <button
-              id="btn-nav-admin-login"
-              onClick={() => handleNav(navAdminTarget)}
-              style={{
-                background: navAdminBg,
-                color: '#ffffff',
-                border: '1.5px solid var(--police-gold-500)',
-                padding: '6px 14px',
-                borderRadius: '4px',
-                fontSize: '0.8rem',
-                fontWeight: 800,
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                cursor: 'pointer',
-                whiteSpace: 'nowrap',
-                boxShadow: '0 1px 3px rgba(0,0,0,0.3)',
-                transition: 'background 0.2s ease'
-              }}
-              title={isAdminAuthenticated ? `लॉगिन: ${adminUser?.fullName || 'अधिकृत अधिकारी'}` : "अधिकृत प्रशासनिक एवं एक्सपो लॉगिन"}
-            >
-              {isExpoRole ? (
-                <PackageCheck size={14} color="#fde68a" />
-              ) : (
-                <Shield size={13} color="#fde68a" />
-              )}
-              <span>{navAdminLabel}</span>
-            </button>
+          {/* Right Nav Utilities: Authenticated Admin / Expo Station Button */}
+          {isAdminAuthenticated && (
+            <div style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              marginLeft: 'auto'
+            }}>
+              <button
+                id="btn-nav-admin-login"
+                onClick={() => handleNav(navAdminTarget)}
+                style={{
+                  background: navAdminBg,
+                  color: '#ffffff',
+                  border: '1.5px solid var(--police-gold-500)',
+                  padding: '6px 14px',
+                  borderRadius: '4px',
+                  fontSize: '0.8rem',
+                  fontWeight: 800,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                  boxShadow: '0 1px 3px rgba(0,0,0,0.3)',
+                  transition: 'background 0.2s ease'
+                }}
+                title={`लॉगिन: ${adminUser?.fullName || 'अधिकृत अधिकारी'}`}
+              >
+                {isExpoRole ? (
+                  <PackageCheck size={14} color="#fde68a" />
+                ) : (
+                  <Shield size={13} color="#fde68a" />
+                )}
+                <span>{navAdminLabel}</span>
+              </button>
 
-            {isAdminAuthenticated && (
               <button
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
                   if (window.confirm(isHindi ? "क्या आप वर्तमान सत्र से लॉगआउट करना चाहते हैं?" : "Are you sure you want to log out of the current session?")) {
-                    sessionStorage.removeItem('rajpol_admin_auth');
-                    sessionStorage.removeItem('rajpol_admin_token');
-                    sessionStorage.removeItem('rajpol_admin_user');
-                    window.location.reload();
+                    if (onLogout) {
+                      onLogout();
+                    } else {
+                      sessionStorage.removeItem('rajpol_admin_auth');
+                      sessionStorage.removeItem('rajpol_admin_token');
+                      sessionStorage.removeItem('rajpol_admin_user');
+                      window.location.reload();
+                    }
                   }
                 }}
                 style={{
@@ -353,8 +412,8 @@ export function Navbar({
                 <LogOut size={12} color="#fca5a5" />
                 <span>{isHindi ? 'लॉगआउट' : 'Logout'}</span>
               </button>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       </div>
 
@@ -475,16 +534,20 @@ export function Navbar({
               onClick={() => {
                 setMobileMenuOpen(false);
                 if (window.confirm(isHindi ? "क्या आप वर्तमान सत्र से लॉगआउट करना चाहते हैं?" : "Are you sure you want to log out of the current session?")) {
-                  sessionStorage.removeItem('rajpol_admin_auth');
-                  sessionStorage.removeItem('rajpol_admin_token');
-                  sessionStorage.removeItem('rajpol_admin_user');
-                  window.location.reload();
+                  if (onLogout) {
+                    onLogout();
+                  } else {
+                    sessionStorage.removeItem('rajpol_admin_auth');
+                    sessionStorage.removeItem('rajpol_admin_token');
+                    sessionStorage.removeItem('rajpol_admin_user');
+                    window.location.reload();
+                  }
                 }
               }}
               style={{
                 background: 'rgba(239, 68, 68, 0.12)',
                 border: '1px solid #ef4444',
-                color: '#dc2626',
+                color: '#991b1b',
                 padding: '11px 14px',
                 borderRadius: '6px',
                 textAlign: 'center',
@@ -531,10 +594,6 @@ export function Navbar({
           .navbar-police-logo {
             width: 40px !important;
             height: 40px !important;
-          }
-          .btn-primary {
-            padding: 6px 12px !important;
-            font-size: 0.8rem !important;
           }
         }
 

@@ -61,14 +61,15 @@ export function PatronDesk() {
                 borderRadius: '12px',
                 border: '1px solid var(--border-medium)',
                 boxShadow: 'inset 0 1px 3px rgba(10, 28, 61, 0.03)',
-                padding: '28px clamp(20px, 3vw, 40px)',
+                padding: '24px clamp(20px, 3vw, 36px)',
                 margin: '14px 0',
                 position: 'relative',
-                lineHeight: 1.85,
+                lineHeight: 1.75,
                 color: 'var(--text-main)',
-                fontSize: 'clamp(0.96rem, 1.05vw, 1.05rem)'
+                fontSize: 'clamp(0.96rem, 1.05vw, 1.05rem)',
+                width: '100%'
               }}>
-                <Quote size={32} style={{ color: 'var(--police-gold-500)', opacity: 0.25, position: 'absolute', top: '16px', right: '16px' }} />
+                <Quote size={32} style={{ color: 'var(--police-gold-500)', opacity: 0.25, position: 'absolute', top: '16px', right: '16px' }} aria-hidden="true" />
                 {isHindi ? (
                   <>
                     <p style={{ margin: '0 0 14px 0', textIndent: '16px' }}>

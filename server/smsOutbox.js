@@ -57,6 +57,78 @@ export async function enqueueFailedSms({ mobile, message, templateId = "", kind 
   return { queued: false };
 }
 
+export async function enqueueFailedSmsBatch(items = []) {
+  const valid = [];
+  const nextRetryAt = nextRetryTimestamp(0);
+  const createdAt = getIstMysqlDatetime();
+  for (const item of items) {
+    const cleanMobile = String(item?.mobile || "").replace(/\D/g, "").slice(-10);
+    if (cleanMobile.length !== 10 || !item?.message || item?.kind === "otp") {
+      valid.push(null);
+      continue;
+    }
+    valid.push({
+      mobile: cleanMobile,
+      message: item.message,
+      templateId: String(item.templateId || ""),
+      kind: String(item.kind || "general").slice(0, 40),
+      lastError: String(item.error || "").slice(0, 480)
+    });
+  }
+
+  const results = valid.map((v) => Boolean(v));
+  const dbEntries = [];
+  for (let idx = 0; idx < valid.length; idx += 1) {
+    if (valid[idx]) dbEntries.push({ idx, row: valid[idx] });
+  }
+  if (dbEntries.length === 0) return results;
+
+  const storedInDb = new Array(valid.length).fill(false);
+  if (!dbTableMissing && getDbStatus().isInitialized) {
+    const BATCH_LIMIT = 200;
+    try {
+      for (let i = 0; i < dbEntries.length; i += BATCH_LIMIT) {
+        const slice = dbEntries.slice(i, i + BATCH_LIMIT);
+        const placeholders = slice.map(() => "(?, ?, ?, ?, 'PENDING', 0, ?, ?, ?, ?)").join(", ");
+        const args = [];
+        for (const { row: r } of slice) {
+          args.push(r.mobile, r.message, r.templateId, r.kind, MAX_ATTEMPTS, r.lastError, nextRetryAt, createdAt);
+        }
+        await db.execute({
+          sql: `INSERT INTO t_sms_outbox (mobile, message, template_id, kind, status, attempts, max_attempts, last_error, next_retry_at, created_at) VALUES ${placeholders}`,
+          args
+        });
+        for (const { idx } of slice) {
+          storedInDb[idx] = true;
+        }
+      }
+      return results;
+    } catch (err) {
+      if (err && (err.errno === 1146 || err.code === "ER_NO_SUCH_TABLE" || err.errno === 1142)) {
+        dbTableMissing = true;
+      } else {
+        console.warn("[SMS Outbox] DB batch enqueue failed, using memory queue for remaining items:", err?.message);
+      }
+    }
+  }
+
+  return valid.map((v, idx) => {
+    if (storedInDb[idx]) return true;
+    if (!v || memOutbox.length >= MAX_MEM_QUEUE) return false;
+    memOutbox.push({
+      mobile: v.mobile,
+      message: v.message,
+      templateId: v.templateId,
+      kind: v.kind,
+      attempts: 0,
+      maxAttempts: MAX_ATTEMPTS,
+      lastError: v.lastError,
+      nextRetryAt
+    });
+    return true;
+  });
+}
+
 export async function processSmsOutbox(dispatchFn, batchSize = 10, options = {}) {
   if (activeProcessPromise || typeof dispatchFn !== "function") {
     return { processed: 0, sent: 0, failed: 0 };

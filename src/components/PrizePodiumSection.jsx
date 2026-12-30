@@ -1,5 +1,5 @@
 import React from 'react';
-import { Trophy, Medal, Award, Shirt, UtensilsCrossed } from 'lucide-react';
+import { Trophy, Medal, Award, Shirt, UtensilsCrossed, ArrowRight } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 
 function DivisionPills({ isHindi }) {
@@ -10,16 +10,16 @@ function DivisionPills({ isHindi }) {
   ];
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
-      <span style={{ fontSize: '0.68rem', fontWeight: 700, color: '#64748b', whiteSpace: 'nowrap' }}>
+      <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#475569', whiteSpace: 'nowrap' }}>
         {isHindi ? 'प्रति वर्ग:' : 'Per category:'}
       </span>
       {pills.map((p) => (
         <span
           key={p.label}
           style={{
-            fontSize: '0.68rem',
+            fontSize: '0.75rem',
             fontWeight: 800,
-            padding: '2px 7px',
+            padding: '2px 8px',
             borderRadius: '999px',
             background: p.bg,
             color: p.color,
@@ -141,7 +141,19 @@ export function PrizePodiumSection({ onOpenRegister }) {
                   </span>
                 </div>
               </div>
+              <p style={{ margin: '12px 0 0 0', fontSize: '0.82rem', color: '#475569', fontWeight: 600 }}>
+                {isHindi ? 'शामिल: ड्राई-फिट टी-शर्ट, RFID बिब, फिनिशर मेडल और रिफ्रेशमेंट' : 'Includes: Dry-Fit T-shirt, RFID bib, finisher medal & refreshments'}
+              </p>
             </div>
+            <button
+              type="button"
+              onClick={() => onOpenRegister && onOpenRegister('21k')}
+              className="btn-navy"
+              style={{ width: '100%', marginTop: '16px', justifyContent: 'center' }}
+            >
+              <span>{isHindi ? '21 KM के लिए रजिस्टर करें' : 'Register for 21 KM'}</span>
+              <ArrowRight size={16} aria-hidden="true" />
+            </button>
           </div>
 
           {/* CARD 2: 10 KM Speed Run */}
@@ -221,7 +233,19 @@ export function PrizePodiumSection({ onOpenRegister }) {
                   </span>
                 </div>
               </div>
+              <p style={{ margin: '12px 0 0 0', fontSize: '0.82rem', color: '#475569', fontWeight: 600 }}>
+                {isHindi ? 'शामिल: ड्राई-फिट टी-शर्ट, RFID बिब, फिनिशर मेडल और रिफ्रेशमेंट' : 'Includes: Dry-Fit T-shirt, RFID bib, finisher medal & refreshments'}
+              </p>
             </div>
+            <button
+              type="button"
+              onClick={() => onOpenRegister && onOpenRegister('10k')}
+              className="btn-navy"
+              style={{ width: '100%', marginTop: '16px', justifyContent: 'center' }}
+            >
+              <span>{isHindi ? '10 KM के लिए रजिस्टर करें' : 'Register for 10 KM'}</span>
+              <ArrowRight size={16} aria-hidden="true" />
+            </button>
           </div>
 
           {/* CARD 3: 5K & 2K Fun Run */}
@@ -257,7 +281,7 @@ export function PrizePodiumSection({ onOpenRegister }) {
                 }}>
                   <Medal size={18} color="#d4af37" strokeWidth={2.2} />
                   <div style={{ fontWeight: 700, color: 'var(--police-navy-900)', fontSize: '0.92rem' }}>
-                    {isHindi ? 'आधिकारिक फिनिशर मेडल' : 'Official Finisher Medal'}
+                    {isHindi ? 'फिनिशर मेडल' : 'Finisher Medal'}
                   </div>
                 </div>
 
@@ -292,6 +316,15 @@ export function PrizePodiumSection({ onOpenRegister }) {
                 </div>
               </div>
             </div>
+            <button
+              type="button"
+              onClick={() => onOpenRegister && onOpenRegister('5k')}
+              className="btn-primary"
+              style={{ width: '100%', marginTop: '16px', justifyContent: 'center' }}
+            >
+              <span>{isHindi ? '5 KM / 2 KM के लिए रजिस्टर करें' : 'Register for 5K / 2K'}</span>
+              <ArrowRight size={16} aria-hidden="true" />
+            </button>
           </div>
 
         </div>

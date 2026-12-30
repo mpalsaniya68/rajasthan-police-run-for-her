@@ -19,13 +19,16 @@ function getAdminAuthHeaders() {
  * Retries up to 2 times on network errors before bubbling up.
  */
 async function fetchWithRetry(url, options = {}, maxRetries = 2, delayMs = 600) {
+  const reqMethod = options?.method || (typeof Request !== "undefined" && url instanceof Request ? url.method : "GET");
+  const method = String(reqMethod || "GET").toUpperCase();
+  const effectiveMaxRetries = (method === "GET" || method === "HEAD") ? maxRetries : 0;
   let lastError;
-  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+  for (let attempt = 0; attempt <= effectiveMaxRetries; attempt++) {
     try {
       return await fetch(url, options);
     } catch (networkErr) {
       lastError = networkErr;
-      if (attempt < maxRetries) {
+      if (attempt < effectiveMaxRetries) {
         await new Promise(res => setTimeout(res, delayMs * (attempt + 1)));
       }
     }
@@ -453,10 +456,6 @@ export function apiGetExportUrl(district = "", extraFilters = {}) {
     if (v !== undefined && v !== null && v !== "" && v !== "all" && v !== "ALL") {
       params.set(k, String(v));
     }
-  }
-  const token = typeof sessionStorage !== "undefined" ? (sessionStorage.getItem("rajpol_admin_token") || "") : "";
-  if (token) {
-    params.set("token", token);
   }
   const qs = params.toString();
   return qs ? `${API_BASE}/admin/export?${qs}` : `${API_BASE}/admin/export`;

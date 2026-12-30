@@ -39,6 +39,7 @@ const generateSecureSuffix = () => {
 
 export function VolunteerRosterManager() {
   const [volunteers, setVolunteers] = useState([]);
+  const [apiTotalKitsDistributed, setApiTotalKitsDistributed] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
   const [filterType, setFilterType] = useState("all"); // "all" | "counter" | "gate" | "active"
@@ -76,6 +77,9 @@ export function VolunteerRosterManager() {
       const res = await apiGetVolunteers();
       if (res && res.success) {
         setVolunteers(res.volunteers || []);
+        setApiTotalKitsDistributed(
+          typeof res.totalKitsDistributed === "number" ? res.totalKitsDistributed : null
+        );
       }
     } catch (err) {
       console.error("Failed to load volunteers:", err);
@@ -242,13 +246,23 @@ export function VolunteerRosterManager() {
       const res = await apiDeleteVolunteer(vol.id);
       if (res && res.success) {
         setVolunteers(prev => prev.filter(v => v.id !== vol.id));
+        await loadVolunteers();
         setStatusMessage({
           type: "success",
           text: `वॉलंटियर "${vol.fullName}" को रोस्टर से सफलतापूर्वक हटा दिया गया।`
         });
+      } else {
+        setStatusMessage({
+          type: "error",
+          text: res?.error || "वॉलंटियर को हटाने में त्रुटि हुई। कृपया पुनः प्रयास करें।"
+        });
       }
     } catch (err) {
       console.error("Delete volunteer error:", err);
+      setStatusMessage({
+        type: "error",
+        text: "सर्वर से संपर्क नहीं हो सका। कृपया पुनः प्रयास करें।"
+      });
     } finally {
       setActionLoadingId(null);
     }
@@ -335,7 +349,9 @@ export function VolunteerRosterManager() {
   const counterCount = volunteers.filter(v => v.role === "EXPO_VOLUNTEER" && v.status === "ACTIVE").length;
   const gateCount = volunteers.filter(v => v.role === "GATE_MARSHAL" && v.status === "ACTIVE").length;
   const districtCount = volunteers.filter(v => v.role === "DISTRICT" && v.status === "ACTIVE").length;
-  const totalKitsDistributed = volunteers.reduce((acc, v) => acc + (Number(v.kitsDistributed) || 0), 0);
+  const totalKitsDistributed = apiTotalKitsDistributed !== null
+    ? apiTotalKitsDistributed
+    : volunteers.reduce((acc, v) => acc + (Number(v.kitsDistributed) || 0), 0);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>

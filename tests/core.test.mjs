@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import fs from "node:fs";
 import {
   selectResponseEncoding,
   sanitizeCsvCell,
@@ -11,7 +13,7 @@ import {
   SlidingRateLimiter,
   otpManager
 } from "../server/security.js";
-import { resolveMessagePlaceholders } from "../server/notifications.js";
+import { resolveMessagePlaceholders, dispatchGatewaySms } from "../server/notifications.js";
 import { buildParticipantFilterWhere, sanitizeDistrictParam, resolveDistrictDisplayName } from "../server/lib/participantFilters.js";
 import { splitDltBody, buildDltBroadcastSms } from "../server/lib/dltBroadcast.js";
 import { enqueueFailedSms, processSmsOutbox, getSmsOutboxMemoryCount, stopSmsOutboxWorker } from "../server/smsOutbox.js";
@@ -178,6 +180,67 @@ test("getAppSecret requires strong APP_SECRET in production", () => {
     if (prevSecret === undefined) delete process.env.APP_SECRET;
     else process.env.APP_SECRET = prevSecret;
   }
+});
+
+test("verifyAdminToken rejects hardcoded fallback secrets", () => {
+  const prevSecret = process.env.APP_SECRET;
+  process.env.APP_SECRET = "test_only_strong_app_secret_at_least_32_chars";
+  try {
+    const payload = Buffer.from(JSON.stringify({
+      username: "forged_phq",
+      role: "PHQ",
+      exp: Date.now() + 60000
+    }), "utf8").toString("base64url");
+
+    for (const fallback of [
+      "rajpol_marathon_2026_super_secure_salt_jaipur",
+      "rajpol_marathon_2027_super_secure_salt_jaipur"
+    ]) {
+      const sig = crypto.createHmac("sha256", fallback).update(payload).digest("base64url");
+      assert.equal(verifyAdminToken(`${payload}.${sig}`), null);
+    }
+  } finally {
+    if (prevSecret === undefined) delete process.env.APP_SECRET;
+    else process.env.APP_SECRET = prevSecret;
+  }
+});
+
+test("buildParticipantFilterWhere enforces district filter when supplied", () => {
+  const filtered = buildParticipantFilterWhere({ district: "udaipur", category: "10k" });
+  assert.match(filtered.whereClause, /district_id/);
+  assert.deepEqual(filtered.args, ["udaipur", "udaipur", "10k"]);
+});
+
+test("dispatchGatewaySms marks invalid mobile failure as simulated: false", async () => {
+  const res = await dispatchGatewaySms({ mobile: "123", message: "test" });
+  assert.equal(res.success, false);
+  assert.equal(res.simulated, false);
+});
+
+test("PatronDesk DGP message card spans full width without 65ch cap", () => {
+  const src = fs.readFileSync(new URL("../src/components/PatronDesk.jsx", import.meta.url), "utf8");
+  assert.doesNotMatch(src, /maxWidth:\s*['"]65ch['"]/);
+  assert.match(src, /DGP Official Written Message Area[\s\S]*?width:\s*['"]100%['"]/);
+});
+
+test("AdminDashboard and VolunteerRosterManager avoid AI-tell button gradients and silent delete failures", () => {
+  const adminSrc = fs.readFileSync(new URL("../src/components/AdminDashboard.jsx", import.meta.url), "utf8");
+  assert.doesNotMatch(adminSrc, /⚡ 'समस्त पंजीकृत धावक/);
+  const volSrc = fs.readFileSync(new URL("../src/components/VolunteerRosterManager.jsx", import.meta.url), "utf8");
+  assert.match(volSrc, /वॉलंटियर को हटाने में त्रुटि हुई/);
+});
+
+test("OTP, AdminLogin, and Verification UI avoid decorative emojis in controls and labels", () => {
+  const loginSrc = fs.readFileSync(new URL("../src/components/AdminLoginPage.jsx", import.meta.url), "utf8");
+  assert.doesNotMatch(loginSrc, /✨ प्रोफ़ाइल/);
+
+  const expoSrc = fs.readFileSync(new URL("../src/components/ExpoScannerTerminal.jsx", import.meta.url), "utf8");
+  assert.doesNotMatch(expoSrc, /📲 OTP भेजें/);
+  assert.doesNotMatch(expoSrc, /⚡ गेट एंट्री मोड|📦 एक्सपो किट मोड/);
+
+  const regSrc = fs.readFileSync(new URL("../src/components/RegistrationPage.jsx", import.meta.url), "utf8");
+  assert.doesNotMatch(regSrc, /✅ ई-पास आपकी डिवाइस/);
+  assert.doesNotMatch(regSrc, /💡 सुझाव:|🔍 ई-पास रिकॉर्ड/);
 });
 
 test.after(async () => {

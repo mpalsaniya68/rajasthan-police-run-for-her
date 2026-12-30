@@ -1,4 +1,4 @@
-import React, { useState, useEffect, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
 
 import { Shield, AlertTriangle } from 'lucide-react';
 
@@ -52,19 +52,23 @@ class ErrorBoundary extends React.Component {
   }
   render() {
     if (this.state.hasError) {
+      let isHi = true;
+      try {
+        isHi = localStorage.getItem('rpm_lang') !== 'en';
+      } catch (e) {}
       return (
         <div style={{ padding: '40px 20px', textAlign: 'center', background: '#f8fafc', minHeight: '60vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
           <div style={{ maxWidth: '480px', width: '100%', background: '#ffffff', padding: '24px', borderRadius: '8px', border: '1px solid #cbd5e1', boxShadow: '0 2px 8px rgba(0,0,0,0.06)' }}>
             <h3 style={{ color: '#dc2626', marginBottom: '10px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
               <AlertTriangle size={18} strokeWidth={1.75} aria-hidden="true" />
-              <span>स्क्रीन लोड करने में समस्या आई</span>
+              <span>{isHi ? 'स्क्रीन लोड करने में समस्या आई' : 'Unable to load screen'}</span>
             </h3>
             <p style={{ color: '#475569', fontSize: '0.88rem', marginBottom: '18px' }}>
-              कृपया पुनः प्रयास करें अथवा मुख्य पृष्ठ पर जाएं।
+              {isHi ? 'कृपया पुनः प्रयास करें या मुख्य पृष्ठ पर जाएं।' : 'Please try again or return to the home page.'}
             </p>
             <div style={{ display: 'flex', gap: '10px', justifyContent: 'center', flexWrap: 'wrap' }}>
               <button onClick={() => window.location.reload()} style={{ background: '#0b3a75', color: '#fff', border: 'none', padding: '8px 16px', borderRadius: '4px', cursor: 'pointer', fontWeight: 700, fontSize: '0.85rem' }}>
-                पेज रिफ्रेश करें
+                {isHi ? 'पेज रिफ्रेश करें' : 'Refresh Page'}
               </button>
               <button 
                 onClick={() => {
@@ -74,7 +78,7 @@ class ErrorBoundary extends React.Component {
                 }} 
                 style={{ background: '#f1f5f9', color: '#1e293b', border: '1px solid #cbd5e1', padding: '8px 16px', borderRadius: '4px', cursor: 'pointer', fontWeight: 700, fontSize: '0.85rem' }}
               >
-                🏠 मुख्य पृष्ठ पर जाएं
+                {isHi ? 'मुख्य पृष्ठ पर जाएं' : 'Go to Home Page'}
               </button>
             </div>
           </div>
@@ -171,12 +175,51 @@ export default function App() {
     });
   }, [activePage]);
 
-  const handleDismissHomePopup = () => {
+  const popupCloseBtnRef = useRef(null);
+  const popupPreviousFocusRef = useRef(null);
+  const mainContentRef = useRef(null);
+  const handleDismissHomePopup = (options = { restoreFocus: true }) => {
     if (homeAnnouncement && typeof sessionStorage !== 'undefined') {
       sessionStorage.setItem(`rajpol_notice_dismissed_${homeAnnouncement.updatedAt || 'v1'}`, '1');
     }
     setIsPopupDismissed(true);
+    if (options?.restoreFocus !== false) {
+      const prev = popupPreviousFocusRef.current;
+      popupPreviousFocusRef.current = null;
+      if (prev && prev.isConnected) {
+        requestAnimationFrame(() => prev.focus());
+      }
+    } else {
+      popupPreviousFocusRef.current = null;
+    }
   };
+
+  const wasPopupOpenRef = useRef(false);
+
+  useEffect(() => {
+    const isPopupOpen = activePage === 'home' && Boolean(homeAnnouncement?.isActive) && !isPopupDismissed;
+    if (!isPopupOpen) {
+      wasPopupOpenRef.current = false;
+      popupPreviousFocusRef.current = null;
+      return undefined;
+    }
+    if (!wasPopupOpenRef.current) {
+      wasPopupOpenRef.current = true;
+      const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+      popupPreviousFocusRef.current = activeEl instanceof HTMLElement && activeEl !== popupCloseBtnRef.current
+        ? activeEl
+        : null;
+      popupCloseBtnRef.current?.focus();
+    }
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        handleDismissHomePopup({ restoreFocus: true });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activePage, homeAnnouncement, isPopupDismissed]);
 
   const [adminUser, setAdminUser] = useState(() => {
     try {
@@ -269,42 +312,22 @@ export default function App() {
 
   };
 
-  const handleAdminLogout = async () => {
-
+  const handleAdminLogout = () => {
     const token = sessionStorage.getItem('rajpol_admin_token');
 
-    if (token) {
-
-      try {
-
-        await fetch('/api/admin/logout', {
-
-          method: 'POST',
-
-          headers: { 'Authorization': `Bearer ${token}` }
-
-        });
-
-      } catch (e) {
-
-        // Continue logout locally
-
-      }
-
-    }
-
     sessionStorage.removeItem('rajpol_admin_auth');
-
     sessionStorage.removeItem('rajpol_admin_user');
-
     sessionStorage.removeItem('rajpol_admin_token');
-
     setIsAdminAuthenticated(false);
-
     setAdminUser(null);
-
     navigateToPage('home');
 
+    if (token) {
+      fetch('/api/admin/logout', {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${token}` }
+      }).catch(() => {});
+    }
   };
 
   // Sync with LocalStorage
@@ -370,11 +393,12 @@ export default function App() {
         onNavigate={navigateToPage}
         isAdminAuthenticated={isAdminAuthenticated}
         adminUser={adminUser}
+        onLogout={handleAdminLogout}
       />
 
       {/* Main Content View Container */}
 
-      <main id="main-content" tabIndex="-1" style={{ flex: 1 }}>
+      <main id="main-content" ref={mainContentRef} tabIndex="-1" style={{ flex: 1, outline: 'none' }}>
         <ErrorBoundary>
           <Suspense fallback={<RouteFallback />}>
 
@@ -433,7 +457,7 @@ export default function App() {
 
             <PrizePodiumSection
 
-              onOpenRegister={() => openRegisterModalWithCat(selectedCategoryForModal)}
+              onOpenRegister={(catId) => openRegisterModalWithCat(catId || selectedCategoryForModal)}
 
             />
 
@@ -619,10 +643,12 @@ export default function App() {
                       <Shield size={30} color="#dc2626" />
                     </div>
                     <h2 style={{ fontSize: '1.25rem', fontWeight: 800, color: '#991b1b', margin: '0 0 8px' }}>
-                      अनधिकृत प्रशासनिक पहुंच (403 Access Denied)
+                      {isHindi ? 'अनधिकृत प्रशासनिक पहुंच (403 Access Denied)' : 'Unauthorized Admin Access (403)'}
                     </h2>
                     <p style={{ fontSize: '0.88rem', color: '#475569', lineHeight: 1.5, margin: '0 0 20px' }}>
-                      आप वर्तमान में <strong>एक्सपो स्टेशन ऑपरेटर ({adminUser?.fullName || 'वॉलंटियर'})</strong> के रूप में अधिकृत हैं। आपके पास <strong>राज्य स्तरीय पुलिस कमान (PHQ)</strong> का प्रशासनिक डेटा देखने का अधिकार नहीं है।
+                      {isHindi
+                        ? <>आप वर्तमान में <strong>एक्सपो स्टेशन ऑपरेटर ({adminUser?.fullName || 'वॉलंटियर'})</strong> के रूप में लॉगिन हैं। आपके पास <strong>राज्य स्तरीय पुलिस कमान (PHQ)</strong> का प्रशासनिक डेटा देखने का अधिकार नहीं है।</>
+                        : <>You are signed in as an <strong>Expo Station Operator ({adminUser?.fullName || 'Volunteer'})</strong> and do not have permission to access <strong>State Police Command (PHQ)</strong> admin data.</>}
                     </p>
                     <div style={{ display: 'flex', gap: '10px', justifyContent: 'center' }}>
                       <button
@@ -727,6 +753,7 @@ export default function App() {
         <div
           role="dialog"
           aria-modal="true"
+          aria-labelledby="home-announcement-title"
           onClick={(e) => {
             if (e.target === e.currentTarget) handleDismissHomePopup();
           }}
@@ -776,21 +803,25 @@ export default function App() {
                   gap: '12px',
                   flexShrink: 0
                 }}>
-                  <span style={{
-                    color: '#ffffff',
-                    fontSize: '0.84rem',
-                    fontWeight: 700,
-                    letterSpacing: '0.01em',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap'
-                  }}>
+                  <span
+                    id={!title ? 'home-announcement-title' : undefined}
+                    style={{
+                      color: '#ffffff',
+                      fontSize: '0.84rem',
+                      fontWeight: 700,
+                      letterSpacing: '0.01em',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap'
+                    }}
+                  >
                     {title || (isHindi ? 'राजस्थान पुलिस मैराथन 2027 • सूचना' : 'Rajasthan Police Marathon 2027 • Notice')}
                   </span>
                   <button
+                    ref={popupCloseBtnRef}
                     type="button"
                     onClick={handleDismissHomePopup}
-                    aria-label="Close"
+                    aria-label={isHindi ? 'बंद करें' : 'Close'}
                     style={{
                       background: '#ffffff',
                       border: 'none',
@@ -839,13 +870,16 @@ export default function App() {
                     />
                   )}
                   {title && (
-                    <h3 style={{
-                      margin: 0,
-                      fontSize: 'clamp(1.02rem, 2.2vw, 1.25rem)',
-                      fontWeight: 800,
-                      color: '#0f172a',
-                      lineHeight: 1.35
-                    }}>
+                    <h3
+                      id="home-announcement-title"
+                      style={{
+                        margin: 0,
+                        fontSize: 'clamp(1.02rem, 2.2vw, 1.25rem)',
+                        fontWeight: 800,
+                        color: '#0f172a',
+                        lineHeight: 1.35
+                      }}
+                    >
                       {title}
                     </h3>
                   )}
@@ -869,8 +903,9 @@ export default function App() {
                           type="button"
                           onClick={() => {
                             const target = homeAnnouncement.ctaPage;
-                            handleDismissHomePopup();
+                            handleDismissHomePopup({ restoreFocus: false });
                             navigateToPage(target);
+                            requestAnimationFrame(() => mainContentRef.current?.focus());
                           }}
                           style={{
                             background: topBarBg,

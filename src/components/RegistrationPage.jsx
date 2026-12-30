@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   CheckCircle2,
   AlertCircle,
@@ -118,11 +118,15 @@ export function RegistrationPage({
   // Mobile Security OTP Verification States
   const [isMobileVerified, setIsMobileVerified] = useState(false);
   const [otpSent, setOtpSent] = useState(false);
+  const [isSendingOtp, setIsSendingOtp] = useState(false);
+  const otpRequestSeqRef = useRef(0);
+  const currentMobileRef = useRef('');
+  useEffect(() => {
+    currentMobileRef.current = (formData.mobile || '').replace(/\D/g, '');
+  }, [formData.mobile]);
   const [enteredOtp, setEnteredOtp] = useState('');
   const [otpTimer, setOtpTimer] = useState(0);
   const [otpError, setOtpError] = useState('');
-  const [otpToast, setOtpToast] = useState(null);
-  const [serverOtp, setServerOtp] = useState('');
   const [otpVerificationToken, setOtpVerificationToken] = useState('');
   const [regCaptchaToken, setRegCaptchaToken] = useState('');
   const [regCaptchaText, setRegCaptchaText] = useState('');
@@ -166,7 +170,6 @@ export function RegistrationPage({
   const [isSendingPassOtp, setIsSendingPassOtp] = useState(false);
   const [isVerifyingPassOtp, setIsVerifyingPassOtp] = useState(false);
   const [passOtpError, setPassOtpError] = useState("");
-  const [passOtpToast, setPassOtpToast] = useState(null);
 
   const handleFindPass = async (e) => {
     if (e) e.preventDefault();
@@ -183,7 +186,6 @@ export function RegistrationPage({
     setPassOtpSent(false);
     setPassEnteredOtp("");
     setPassOtpError("");
-    setPassOtpToast(null);
 
     const cleanQ = q.replace(/\D/g, "");
     const clean10 = cleanQ.length >= 10 ? cleanQ.slice(-10) : cleanQ;
@@ -561,14 +563,20 @@ export function RegistrationPage({
       return;
     }
 
+    if (isSendingOtp) return;
+    const reqSeq = ++otpRequestSeqRef.current;
+    const requestedMobile = clean;
     setOtpError('');
-    setOtpTimer(45);
-    setOtpSent(true);
+    setIsSendingOtp(true);
 
     try {
       const res = await apiSendOtp(clean, regCaptchaToken, regCaptchaText.trim());
+      if (otpRequestSeqRef.current !== reqSeq || currentMobileRef.current !== requestedMobile) {
+        return;
+      }
       if (res && res.success) {
-        // Success
+        setOtpSent(true);
+        setOtpTimer(45);
       } else {
         setOtpSent(false);
         setOtpTimer(0);
@@ -585,11 +593,18 @@ export function RegistrationPage({
         }
       }
     } catch (err) {
+      if (otpRequestSeqRef.current !== reqSeq || currentMobileRef.current !== requestedMobile) {
+        return;
+      }
       console.warn("apiSendOtp error:", err);
       setOtpSent(false);
       setOtpTimer(0);
       setRegCaptchaRefresh((k) => k + 1);
       setOtpError(isHindi ? "नेटवर्क त्रुटि। कृपया पुनः प्रयास करें।" : "Network error. Please try again.");
+    } finally {
+      if (otpRequestSeqRef.current === reqSeq) {
+        setIsSendingOtp(false);
+      }
     }
   };
 
@@ -616,44 +631,23 @@ export function RegistrationPage({
         }
         setOtpSent(false);
         setOtpError('');
-        setOtpToast(null);
-        return;
-      }
-
-      // Seamless fallback verification for sandbox / simulation
-      if (serverOtp && enteredOtp.trim() === String(serverOtp).trim()) {
-        setIsMobileVerified(true);
-        setFormStep(1);
-        setStepError('');
-        setOtpSent(false);
-        setOtpError('');
-        setOtpToast(null);
         return;
       }
 
       setOtpError(res?.error || res?.message || (isHindi ? "गलत OTP। कृपया सही OTP दर्ज करें।" : "Invalid OTP. Please try again."));
-    } catch (err) {
-      if (serverOtp && enteredOtp.trim() === String(serverOtp).trim()) {
-        setIsMobileVerified(true);
-        setFormStep(1);
-        setStepError('');
-        setOtpSent(false);
-        setOtpError('');
-        setOtpToast(null);
-        return;
-      }
+    } catch {
       setOtpError(isHindi ? "ओटीपी सत्यापन में त्रुटि हुई। कृपया पुनः प्रयास करें।" : "Error during OTP verification. Please try again.");
     }
   };
 
   const handleChangeMobileNumber = () => {
+    otpRequestSeqRef.current += 1;
     setIsMobileVerified(false);
     setFormStep(1);
     setStepError('');
     setOtpSent(false);
+    setIsSendingOtp(false);
     setEnteredOtp('');
-    setServerOtp('');
-    setOtpToast(null);
     setOtpError('');
     setOtpTimer(0);
     setOtpVerificationToken('');
@@ -1161,7 +1155,7 @@ export function RegistrationPage({
       ctx.strokeStyle = "#d4af37";
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.roundRect(qrBoxX, 165, 250, 380, 12);
+      drawRRect(qrBoxX, 165, 250, 380, 12);
       ctx.fill();
       ctx.stroke();
 
@@ -1677,14 +1671,14 @@ export function RegistrationPage({
                 marginBottom: '22px'
               }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                  <span style={{ fontSize: '1.5rem' }}>📲</span>
+                  <CheckCircle2 size={22} color="#166534" style={{ flexShrink: 0 }} aria-hidden="true" />
                   <div>
                     <div style={{ fontWeight: 800, color: '#166534', fontSize: '0.92rem' }}>
                       {autoSaveStatus === 'saved'
-                        ? (isHindi ? '✅ ई-पास आपकी डिवाइस (Downloads) में स्वतः सुरक्षित हो गया है!' : '✅ E-Pass automatically saved to your Downloads!')
+                        ? (isHindi ? 'ई-पास आपकी डिवाइस (Downloads) में सुरक्षित हो गया है।' : 'E-Pass saved to your Downloads.')
                         : (autoSaveStatus === 'saving' || isDownloadingPass)
-                          ? (isHindi ? '⏳ ई-पास आपकी डिवाइस (Downloads) में स्वतः सुरक्षित किया जा रहा है...' : '⏳ Saving E-Pass to your Downloads...')
-                          : (isHindi ? '🎫 आपका डिजिटल ई-पास डाउनलोड के लिए तैयार है!' : '🎫 Your Digital E-Pass is ready for download!')}
+                          ? (isHindi ? 'ई-पास आपकी डिवाइस (Downloads) में सुरक्षित किया जा रहा है...' : 'Saving E-Pass to your Downloads...')
+                          : (isHindi ? 'आपका डिजिटल ई-पास डाउनलोड के लिए तैयार है।' : 'Your Digital E-Pass is ready for download.')}
                     </div>
                     <div style={{ fontSize: '0.8rem', color: '#15803d' }}>
                       {isHindi ? 'अपने पंजीकृत मोबाइल ' : 'Save receipt to WhatsApp of registered mobile '}<strong>+91 {registeredParticipant.mobile}</strong>{isHindi ? ' के व्हाट्सएप पर 1-क्लिक में रसीद सुरक्षित करें:' : ':'}
@@ -1778,13 +1772,13 @@ export function RegistrationPage({
 
                 <button
                   onClick={() => {
+                    otpRequestSeqRef.current += 1;
                     setIsSuccess(false);
                     setRegisteredParticipant(null);
                     setIsMobileVerified(false);
                     setOtpSent(false);
+                    setIsSendingOtp(false);
                     setEnteredOtp('');
-                    setServerOtp('');
-                    setOtpToast(null);
                     setOtpError('');
                     setOtpTimer(0);
                     setOtpVerificationToken('');
@@ -1955,7 +1949,7 @@ export function RegistrationPage({
                   </button>
                 </div>
                 <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginTop: '6px' }}>
-                  {isHindi ? '💡 सुझाव: फॉर्म भरते समय दिया गया 10 अंकों का मोबाइल नंबर दर्ज करें।' : '💡 Tip: Enter the 10-digit mobile number provided during registration.'}
+                  {isHindi ? 'फॉर्म भरते समय दिया गया 10 अंकों का मोबाइल नंबर दर्ज करें।' : 'Enter the 10-digit mobile number provided during registration.'}
                 </div>
               </form>
 
@@ -1970,9 +1964,14 @@ export function RegistrationPage({
                   marginBottom: '20px',
                   color: '#0f172a',
                   fontWeight: 800,
-                  fontSize: '0.94rem'
+                  fontSize: '0.94rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '8px'
                 }}>
-                  {isHindi ? '🔍 ई-पास रिकॉर्ड खोजा जा रहा है, कृपया प्रतीक्षा करें...' : '🔍 Searching E-Pass records, please wait...'}
+                  <Search size={16} aria-hidden="true" />
+                  <span>{isHindi ? 'ई-पास रिकॉर्ड खोजा जा रहा है, कृपया प्रतीक्षा करें...' : 'Searching E-Pass records, please wait...'}</span>
                 </div>
               )}
 
@@ -2127,41 +2126,6 @@ export function RegistrationPage({
                             padding: '16px',
                             boxShadow: '0 2px 8px rgba(15, 23, 42, 0.08)'
                           }}>
-                            {/* Demo Toast */}
-                            {passOtpToast && (
-                              <div style={{
-                                background: '#ecfdf5',
-                                border: '1px solid #86efac',
-                                borderRadius: '6px',
-                                padding: '8px 12px',
-                                marginBottom: '12px',
-                                fontSize: '0.8rem',
-                                color: '#166534',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'space-between',
-                                flexWrap: 'wrap',
-                                gap: '6px'
-                              }}>
-                                <div>
-                                  {isHindi ? `📩 सैंडबॉक्स SMS: ${passOtpToast.mobile} पर भेजा गया OTP:` : `📩 Sandbox SMS: OTP sent to ${passOtpToast.mobile}:`}
-                                </div>
-                                <div style={{
-                                  background: '#ffffff',
-                                  border: '1px solid #22c55e',
-                                  padding: '2px 8px',
-                                  borderRadius: '4px',
-                                  fontFamily: 'monospace',
-                                  fontWeight: 900,
-                                  fontSize: '1rem',
-                                  letterSpacing: '2px',
-                                  color: '#15803d'
-                                }}>
-                                  {passOtpToast.otp}
-                                </div>
-                              </div>
-                            )}
-
                             <div style={{ fontSize: '0.86rem', fontWeight: 800, color: '#0f172a', marginBottom: '8px' }}>
                               {isHindi ? `${r.maskedMobile} पर भेजा गया OTP दर्ज करें:` : `Enter OTP sent to ${r.maskedMobile}:`}
                             </div>
@@ -2325,7 +2289,7 @@ export function RegistrationPage({
               <div style={{ display: 'flex', justifyContent: 'center', gap: '12px', flexWrap: 'wrap' }}>
                 <button
                   type="button"
-                  onClick={() => handleTabSwitch('find')}
+                  onClick={() => handleSwitchTab('find')}
                   style={{
                     background: 'var(--police-navy-900)',
                     color: '#ffffff',
@@ -2456,15 +2420,17 @@ export function RegistrationPage({
                   <input
                     type="tel"
                     maxLength={10}
-                    disabled={otpSent}
+                    disabled={otpSent || isSendingOtp}
                     placeholder={isHindi ? "उदा. 9829012345" : "e.g. 9829012345"}
                     value={formData.mobile}
                     onChange={(e) => {
-                      setFormData(prev => ({ ...prev, mobile: e.target.value.replace(/\D/g, '') }));
+                      const nextMobile = e.target.value.replace(/\D/g, '');
+                      currentMobileRef.current = nextMobile;
+                      setFormData(prev => ({ ...prev, mobile: nextMobile }));
                       setOtpError('');
                     }}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !(otpSent || otpTimer > 0) && /^[6-9]\d{9}$/.test(formData.mobile.replace(/\D/g, ''))) {
+                      if (e.key === 'Enter' && !(otpSent || otpTimer > 0 || isSendingOtp) && /^[6-9]\d{9}$/.test(formData.mobile.replace(/\D/g, ''))) {
                         e.preventDefault();
                         handleSendOtp();
                       }
@@ -2479,7 +2445,7 @@ export function RegistrationPage({
                       fontWeight: 700,
                       letterSpacing: '0.04em',
                       outline: 'none',
-                      background: (otpSent || otpTimer > 0) ? '#f8fafc' : '#ffffff'
+                      background: (otpSent || otpTimer > 0 || isSendingOtp) ? '#f8fafc' : '#ffffff'
                     }}
                   />
                   {!(otpSent || otpTimer > 0) && (
@@ -2519,7 +2485,8 @@ export function RegistrationPage({
                             /^[6-9]\d{9}$/.test(formData.mobile.replace(/\D/g, '')) &&
                             regCaptchaText.trim().length >= 5 &&
                             Boolean(regCaptchaToken) &&
-                            otpTimer === 0;
+                            otpTimer === 0 &&
+                            !isSendingOtp;
                           return (
                             <button
                               type="button"
@@ -2545,7 +2512,7 @@ export function RegistrationPage({
                               }}
                             >
                               <Shield size={16} color="#fde68a" />
-                              <span>{otpTimer > 0 ? (isHindi ? `प्रतीक्षा (${otpTimer}s)` : `Wait (${otpTimer}s)`) : (isHindi ? 'ओटीपी भेजें' : 'Send OTP')}</span>
+                              <span>{isSendingOtp ? (isHindi ? 'भेजा जा रहा है...' : 'Sending...') : (otpTimer > 0 ? (isHindi ? `प्रतीक्षा (${otpTimer}s)` : `Wait (${otpTimer}s)`) : (isHindi ? 'ओटीपी भेजें' : 'Send OTP'))}</span>
                             </button>
                           );
                         })()}
@@ -2588,63 +2555,26 @@ export function RegistrationPage({
                       </button>
                     </div>
 
-                    {/* Sandbox / Dev Mode OTP Toast notice */}
-                    {(otpToast?.otp || serverOtp) ? (
-                      <div style={{
-                        background: '#ecfdf5',
-                        border: '1.5px solid #86efac',
-                        borderRadius: '8px',
-                        padding: '10px 14px',
-                        marginBottom: '14px',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        flexWrap: 'wrap',
-                        gap: '8px'
-                      }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#166534', fontSize: '0.84rem' }}>
-                          <CheckCircle2 size={16} color="#16a34a" />
-                          <span>{isHindi ? 'डेमो OTP: ' : 'Demo OTP: '}<strong style={{ fontSize: '1rem', letterSpacing: '1px' }}>{otpToast?.otp || serverOtp}</strong></span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setEnteredOtp(otpToast?.otp || serverOtp)}
-                          style={{
-                            background: '#16a34a',
-                            color: '#ffffff',
-                            border: 'none',
-                            padding: '5px 12px',
-                            borderRadius: '5px',
-                            fontSize: '0.78rem',
-                            fontWeight: 800,
-                            cursor: 'pointer'
-                          }}
-                        >
-                          {isHindi ? 'ऑटो-भरें' : 'Auto-Fill'}
-                        </button>
-                      </div>
-                    ) : (
-                      <div style={{
-                        background: '#ecfdf5',
-                        border: '1.5px solid #86efac',
-                        borderRadius: '8px',
-                        padding: '8px 12px',
-                        marginBottom: '12px',
-                        fontSize: '0.82rem',
-                        color: '#166534',
-                        fontWeight: 700,
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '8px'
-                      }}>
-                        <CheckCircle2 size={16} color="#16a34a" style={{ flexShrink: 0 }} />
-                        <span>
-                          {isHindi
-                            ? 'OTP भेजा गया, कृपया दर्ज करें।'
-                            : 'OTP sent successfully.'}
-                        </span>
-                      </div>
-                    )}
+                    <div style={{
+                      background: '#ecfdf5',
+                      border: '1.5px solid #86efac',
+                      borderRadius: '8px',
+                      padding: '8px 12px',
+                      marginBottom: '12px',
+                      fontSize: '0.82rem',
+                      color: '#166534',
+                      fontWeight: 700,
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px'
+                    }}>
+                      <CheckCircle2 size={16} color="#16a34a" style={{ flexShrink: 0 }} />
+                      <span>
+                        {isHindi
+                          ? 'OTP भेजा गया, कृपया दर्ज करें।'
+                          : 'OTP sent successfully.'}
+                      </span>
+                    </div>
 
                     <div style={{ display: 'flex', gap: '10px', alignItems: 'stretch', flexWrap: 'wrap' }}>
                       <input
@@ -2719,16 +2649,18 @@ export function RegistrationPage({
                         <button
                           type="button"
                           onClick={handleSendOtp}
+                          disabled={isSendingOtp}
                           style={{
                             background: 'none',
                             border: 'none',
-                            color: 'var(--police-navy-900)',
+                            color: isSendingOtp ? '#64748b' : 'var(--police-navy-900)',
                             fontWeight: 800,
-                            cursor: 'pointer',
-                            textDecoration: 'underline'
+                            cursor: isSendingOtp ? 'not-allowed' : 'pointer',
+                            textDecoration: 'underline',
+                            opacity: isSendingOtp ? 0.7 : 1
                           }}
                         >
-                          {isHindi ? 'OTP पुनः भेजें' : 'Resend OTP'}
+                          {isSendingOtp ? (isHindi ? 'भेजा जा रहा है...' : 'Sending...') : (isHindi ? 'OTP पुनः भेजें' : 'Resend OTP')}
                         </button>
                       )}
                     </div>
@@ -3383,13 +3315,13 @@ export function RegistrationPage({
                               }}
                             />
                             {isEmailInvalid ? (
-                              <div style={{ fontSize: '0.78rem', color: '#dc2626', fontWeight: 600, marginTop: '5px' }}>
-                                ⚠️ {isHindi ? 'अमान्य ईमेल प्रारूप! कृपया सही ईमेल दर्ज करें (उदा. name@gmail.com)।' : 'Invalid email format! Please enter a valid email (e.g. name@gmail.com).'}
+                              <div style={{ fontSize: '0.78rem', color: '#dc2626', fontWeight: 600, marginTop: '5px', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                <AlertCircle size={13} aria-hidden="true" />
+                                <span>{isHindi ? 'अमान्य ईमेल प्रारूप। कृपया सही ईमेल दर्ज करें (उदा. name@gmail.com)।' : 'Invalid email format. Please enter a valid email (e.g. name@gmail.com).'}</span>
                               </div>
                             ) : (
-                              <div style={{ fontSize: '0.78rem', color: '#64748b', marginTop: '5px', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                <span>ℹ️</span>
-                                <span>{isHindi ? 'ई-प्रमाण पत्र एवं रेस सूचना इसी ईमेल पर भेजी जाएगी।' : 'E-Certificate and race updates will be sent to this email.'}</span>
+                              <div style={{ fontSize: '0.78rem', color: '#64748b', marginTop: '5px' }}>
+                                {isHindi ? 'ई-प्रमाण पत्र एवं रेस सूचना इसी ईमेल पर भेजी जाएगी।' : 'E-Certificate and race updates will be sent to this email.'}
                               </div>
                             )}
                           </>
@@ -3496,8 +3428,9 @@ export function RegistrationPage({
                           }}
                         />
                         {formData.emergencyContactPhone && formData.emergencyContactPhone === formData.mobile && (
-                          <div style={{ color: '#dc2626', fontSize: '0.78rem', marginTop: '4px', fontWeight: 700 }}>
-                            {isHindi ? '⚠️ कृपया किसी परिजन, अभिभावक या मित्र का नंबर दें (स्वयं का नहीं)।' : '⚠️ Please provide a number of a family member or friend (not your own).'}
+                          <div style={{ color: '#dc2626', fontSize: '0.78rem', marginTop: '4px', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '4px' }}>
+                            <AlertCircle size={13} aria-hidden="true" />
+                            <span>{isHindi ? 'कृपया किसी परिजन, अभिभावक या मित्र का नंबर दें (स्वयं का नहीं)।' : 'Please provide a number of a family member or friend (not your own).'}</span>
                           </div>
                         )}
                       </div>

@@ -46,7 +46,7 @@ async function fetchSmsWithRetry(url, options, { timeoutMs = 12000, maxAttempts 
 export async function dispatchGatewaySms({ mobile, message, templateId = "", kind = "general", skipOutbox = false, timeoutMs = 12000, maxAttempts = 3 }) {
   const cleanMobile = String(mobile || "").replace(/\D/g, "").slice(-10);
   if (cleanMobile.length !== 10) {
-    return { success: false, error: "Invalid 10-digit mobile number", simulated: true };
+    return { success: false, error: "Invalid 10-digit mobile number", simulated: false };
   }
 
   const gatewayUrl = (process.env.SMS_GATEWAY_URL || "").trim();
@@ -153,44 +153,58 @@ export async function dispatchGatewaySms({ mobile, message, templateId = "", kin
         )
       );
       const isSuccess = res.ok && !gatewayRejected;
+      let outboxQueued = false;
       if (!isSuccess && !skipOutbox && kind !== "otp") {
         try {
-          await enqueueFailedSms({
+          const enqRes = await enqueueFailedSms({
             mobile: cleanMobile,
             message,
             templateId: dltTemplateId,
             kind,
             error: `HTTP ${res.status}: ${gatewayRespStr}`
           });
+          outboxQueued = Boolean(enqRes?.queued);
         } catch {}
       }
       return {
         success: isSuccess,
         simulated: false,
+        outboxQueued,
         gatewayResponse: gatewayRespStr
       };
     } catch (err) {
       console.error(`[SMS Gateway Error]:`, err.message);
+      let outboxQueued = false;
       if (!skipOutbox && kind !== "otp") {
         try {
-          await enqueueFailedSms({
+          const enqRes = await enqueueFailedSms({
             mobile: cleanMobile,
             message,
             templateId: dltTemplateId,
             kind,
             error: err.message
           });
+          outboxQueued = Boolean(enqRes?.queued);
         } catch {}
       }
       return {
         success: false,
-        simulated: true,
+        simulated: false,
+        outboxQueued,
         gatewayResponse: `ERROR: ${err.message}`
       };
     }
   }
 
   // Fallback to local secure simulated mode (Zero cost / Dev mode)
+  // OTPs must never succeed in simulated mode because no SMS was actually delivered.
+  if (kind === "otp") {
+    return {
+      success: false,
+      simulated: true,
+      gatewayResponse: `OTP_SIMULATED_UNCONFIGURED: Live SMS gateway not configured for +91-${cleanMobile}`
+    };
+  }
   return {
     success: true,
     simulated: true,
@@ -380,7 +394,7 @@ export async function sendAdminOtpNotification({ mobile, otp, username, role }) 
     kind: "otp"
   });
 
-  if (dispatchResult.simulated) {
+  if (dispatchResult.simulated && process.env.ALLOW_DEV_OTP_LOG === "true") {
     console.log(`[ADMIN 2FA OTP] For ${username} (${role}): ${otp} to +91-${cleanMobile}`);
   }
 
@@ -433,7 +447,7 @@ export async function sendRegistrationOtpNotification({ mobile, otp }) {
     kind: "otp"
   });
 
-  if (dispatchResult.simulated) {
+  if (dispatchResult.simulated && process.env.ALLOW_DEV_OTP_LOG === "true") {
     console.log(`[REGISTRATION OTP SIMULATION] For +91-${cleanMobile}: ${otp}`);
   }
 
@@ -454,7 +468,7 @@ export async function sendPassOtpNotification({ mobile, otp, fullName = "धा�
     kind: "otp"
   });
 
-  if (dispatchResult.simulated) {
+  if (dispatchResult.simulated && process.env.ALLOW_DEV_OTP_LOG === "true") {
     console.log(`[PASS OTP SIMULATION] For ${fullName} (+91-${cleanMobile}): ${otp}`);
   }
 
@@ -475,7 +489,7 @@ export async function sendHandoverOtpNotification({ mobile, otp, fullName = "ध
     kind: "otp"
   });
 
-  if (dispatchResult.simulated) {
+  if (dispatchResult.simulated && process.env.ALLOW_DEV_OTP_LOG === "true") {
     console.log(`[EXPO HANDOVER OTP] For ${fullName} (${bibNumber || "N/A"}): ${otp} to +91-${cleanMobile || "N/A"}`);
   }
 
@@ -502,7 +516,7 @@ export function isLiveWhatsAppConfigured() {
 export async function dispatchGatewayWhatsApp({ mobile, message, templateName: _templateName = "" }) {
   const cleanMobile = String(mobile || "").replace(/\D/g, "").slice(-10);
   if (cleanMobile.length !== 10) {
-    return { success: false, error: "Invalid 10-digit mobile number", simulated: true };
+    return { success: false, error: "Invalid 10-digit mobile number", simulated: false };
   }
 
   const waUrl = (process.env.WHATSAPP_API_URL || "").trim();
@@ -521,9 +535,15 @@ export async function dispatchGatewayWhatsApp({ mobile, message, templateName: _
           to: `91${cleanMobile}`,
           type: "text",
           text: { body: message }
-        })
+        }),
+        signal: AbortSignal.timeout(12000)
       });
-      const data = await res.json().catch(() => ({}));
+      const data = await res.json().catch((err) => {
+        if (err && (err.name === "TimeoutError" || err.name === "AbortError")) {
+          throw err;
+        }
+        return {};
+      });
       console.log(`[WHATSAPP Gateway (Live)]: Sent to +91-${cleanMobile} | Status: ${res.status}`);
       return {
         success: res.ok,
@@ -534,7 +554,7 @@ export async function dispatchGatewayWhatsApp({ mobile, message, templateName: _
       console.error(`[WHATSAPP Gateway Error]:`, err.message);
       return {
         success: false,
-        simulated: true,
+        simulated: false,
         gatewayResponse: `ERROR: ${err.message}`
       };
     }
@@ -547,6 +567,13 @@ export async function dispatchGatewayWhatsApp({ mobile, message, templateName: _
     simulated: true,
     gatewayResponse: `SUCCESS_SIMULATED: WhatsApp to +91-${cleanMobile}`
   };
+}
+
+export async function dispatchOutboxMessage(payload) {
+  if (payload?.kind === "whatsapp_broadcast") {
+    return dispatchGatewayWhatsApp({ mobile: payload.mobile, message: payload.message });
+  }
+  return dispatchGatewaySms(payload);
 }
 
 /**

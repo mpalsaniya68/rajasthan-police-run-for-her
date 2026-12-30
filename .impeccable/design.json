@@ -1,0 +1,163 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-21T10:26:00.000Z",
+  "title": "Design System: Rajasthan Police Marathon 2027 — Run for Her",
+  "extensions": {
+    "colorMeta": {
+      "command-navy": {
+        "role": "primary",
+        "displayName": "Command Navy",
+        "canonical": "#0a1c3d",
+        "tonalRamp": ["#051126", "#0a1c3d", "#0f2b5c", "#183b75", "#244d94", "#6482b8", "#c2d2eb", "#f0f4fa"]
+      },
+      "signal-red": {
+        "role": "secondary",
+        "displayName": "Signal Red",
+        "canonical": "#b91c1c",
+        "tonalRamp": ["#450a0a", "#7f1d1d", "#991b1b", "#b91c1c", "#dc2626", "#ef4444", "#fca5a5", "#fef2f2"]
+      },
+      "run-for-her-crimson": {
+        "role": "secondary",
+        "displayName": "Run for Her Crimson",
+        "canonical": "#c9184a",
+        "tonalRamp": ["#4a061b", "#7a0a28", "#a10f2d", "#c9184a", "#e03e68", "#ec7493", "#f7bccb", "#fdf2f4"]
+      },
+      "khaki-gold": {
+        "role": "tertiary",
+        "displayName": "Khaki Gold",
+        "canonical": "#c69214",
+        "tonalRamp": ["#3d2c02", "#634804", "#8a6405", "#ab7c08", "#c69214", "#deb038", "#f4de9c", "#fef7e6"]
+      },
+      "canvas-slate": {
+        "role": "neutral",
+        "displayName": "Canvas Slate",
+        "canonical": "#f4f6fa",
+        "tonalRamp": ["#0f172a", "#1e293b", "#334155", "#475569", "#64748b", "#94a3b8", "#cbd5e1", "#f4f6fa"]
+      }
+    },
+    "typographyMeta": {
+      "display": { "displayName": "Display / Section Headline", "purpose": "Section headings in Command Navy." },
+      "body": { "displayName": "Body", "purpose": "Default Hindi and English prose." },
+      "lead": { "displayName": "Lead Description", "purpose": "Centered descriptions below section titles." },
+      "button": { "displayName": "Button Label", "purpose": "Solid primary, navy, secondary, and gold buttons." },
+      "badge": { "displayName": "Badge Pill", "purpose": "Compact status, category, and official tags." },
+      "ticker": { "displayName": "Notice Ticker", "purpose": "Scrolling announcement bar text." }
+    },
+    "shadows": [
+      { "name": "xs", "value": "0 1px 3px rgba(15, 23, 42, 0.05)", "purpose": "Subtle micro-separation." },
+      { "name": "sm", "value": "0 2px 8px rgba(15, 23, 42, 0.06)", "purpose": "Resting .gov-card surface." },
+      { "name": "md", "value": "0 6px 18px -2px rgba(15, 23, 42, 0.08), 0 2px 6px -1px rgba(15, 23, 42, 0.04)", "purpose": "Hovered .gov-card surface." },
+      { "name": "lg", "value": "0 14px 30px -4px rgba(15, 23, 42, 0.1), 0 4px 10px -2px rgba(15, 23, 42, 0.05)", "purpose": "Elevated skip-link and floating controls." },
+      { "name": "modal", "value": "0 25px 60px -10px rgba(10, 28, 61, 0.3)", "purpose": "Modal dialog card over navy scrim." }
+    ],
+    "motion": [
+      { "name": "control-transition", "value": "0.2s ease", "purpose": "Button color and border state changes; no transform lift." },
+      { "name": "card-transition", "value": "0.25s ease", "purpose": "Card shadow and border hover transitions." },
+      { "name": "ticker-marquee", "value": "38s linear infinite", "purpose": "Continuous right-to-left notice ticker (pauses on hover)." },
+      { "name": "pulse-dot", "value": "1.4s ease-in-out infinite", "purpose": "Subtle live status dot opacity pulse." }
+    ],
+    "breakpoints": [
+      { "name": "xs", "value": "360px" },
+      { "name": "phone-lg", "value": "480px" },
+      { "name": "sm", "value": "640px" },
+      { "name": "md", "value": "768px" },
+      { "name": "lg", "value": "992px" },
+      { "name": "desktop", "value": "1024px" },
+      { "name": "xl", "value": "1280px" },
+      { "name": "2xl", "value": "1600px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Primary action button for registration and key submissions.",
+      "html": "<button class=\"ds-btn-primary\">Register Free</button>",
+      "css": ".ds-btn-primary { font-family: 'Roboto', sans-serif; background: #b91c1c; color: #ffffff; padding: 11px 24px; border-radius: 6px; font-weight: 700; font-size: 0.94rem; border: 1px solid #991b1b; box-shadow: 0 1px 3px rgba(0,0,0,0.12); cursor: pointer; transition: background 0.2s ease, border-color 0.2s ease; } .ds-btn-primary:hover { background: #991b1b; border-color: #7f1d1d; box-shadow: 0 2px 6px rgba(185,28,28,0.25); } .ds-btn-primary:active { background: #7f1d1d; } .ds-btn-primary:focus-visible { outline: 2.5px solid #183b75; outline-offset: 2.5px; } @media (max-width: 768px) { .ds-btn-primary { min-height: 44px; } }"
+    },
+    {
+      "name": "Navy Button",
+      "kind": "button",
+      "refersTo": "button-navy",
+      "description": "Institutional action button for admin, download, and navigation actions.",
+      "html": "<button class=\"ds-btn-navy\">Open Admin Panel</button>",
+      "css": ".ds-btn-navy { font-family: 'Roboto', sans-serif; background: #0a1c3d; color: #ffffff; padding: 11px 22px; border-radius: 6px; font-weight: 700; font-size: 0.94rem; border: 1px solid #061226; box-shadow: 0 1px 3px rgba(0,0,0,0.15); cursor: pointer; transition: background 0.2s ease, border-color 0.2s ease; } .ds-btn-navy:hover { background: #112a59; border-color: #0a1c3d; } .ds-btn-navy:active { background: #061226; } .ds-btn-navy:focus-visible { outline: 2.5px solid #183b75; outline-offset: 2.5px; } @media (max-width: 768px) { .ds-btn-navy { min-height: 44px; } }"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Outlined secondary action on light surfaces.",
+      "html": "<button class=\"ds-btn-secondary\">View Route</button>",
+      "css": ".ds-btn-secondary { font-family: 'Roboto', sans-serif; background: #ffffff; color: #0a1c3d; padding: 11px 22px; border-radius: 6px; font-weight: 700; font-size: 0.94rem; border: 1.5px solid #0a1c3d; box-shadow: 0 1px 2px rgba(0,0,0,0.05); cursor: pointer; transition: background 0.2s ease; } .ds-btn-secondary:hover { background: #f1f5f9; } .ds-btn-secondary:active { background: #e2e8f0; } .ds-btn-secondary:focus-visible { outline: 2.5px solid #183b75; outline-offset: 2.5px; } @media (max-width: 768px) { .ds-btn-secondary { min-height: 44px; } }"
+    },
+    {
+      "name": "Status Badges",
+      "kind": "chip",
+      "refersTo": "badge-gov",
+      "description": "Compact pill labels for navy, gold, and crimson categories.",
+      "html": "<div class=\"ds-badge-row\"><span class=\"ds-badge-gov\">21 KM</span><span class=\"ds-badge-gold\">24 Jan 2027</span><span class=\"ds-badge-pink\">Run for Her</span></div>",
+      "css": ".ds-badge-row { display: inline-flex; gap: 8px; flex-wrap: wrap; font-family: 'Roboto', sans-serif; } .ds-badge-gov { background: #f0f4fa; color: #0f2b5c; border: 1px solid rgba(15,43,92,0.2); padding: 4px 10px; border-radius: 9999px; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.04em; } .ds-badge-gold { background: #fef7e6; color: #8a6405; border: 1px solid #deb038; padding: 4px 12px; border-radius: 9999px; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.04em; } .ds-badge-pink { background: #fdf2f4; color: #c9184a; border: 1px solid rgba(201,24,74,0.3); padding: 4px 12px; border-radius: 9999px; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.04em; }"
+    },
+    {
+      "name": "Government Card",
+      "kind": "card",
+      "refersTo": "gov-card",
+      "description": "Standard light container with crisp 1px border and subtle shadow.",
+      "html": "<div class=\"ds-gov-card\"><h4 class=\"ds-gov-card-title\">Albert Hall, Jaipur</h4><p class=\"ds-gov-card-text\">Reporting starts at 05:30 IST. Free entry for all registered runners.</p></div>",
+      "css": ".ds-gov-card { font-family: 'Roboto', sans-serif; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 16px; box-shadow: 0 2px 8px rgba(15,23,42,0.06); transition: box-shadow 0.25s ease, border-color 0.25s ease; } .ds-gov-card:hover { box-shadow: 0 6px 18px -2px rgba(15,23,42,0.08), 0 2px 6px -1px rgba(15,23,42,0.04); border-color: #cbd5e1; } .ds-gov-card-title { color: #0a1c3d; font-size: 1rem; font-weight: 700; margin: 0 0 6px 0; } .ds-gov-card-text { color: #475569; font-size: 0.9rem; line-height: 1.5; margin: 0; }"
+    },
+    {
+      "name": "Validation Alerts",
+      "kind": "custom",
+      "description": "Accessible inline error and success feedback bars with 5px left accent.",
+      "html": "<div class=\"ds-alerts\"><div class=\"ds-alert-error\">Please enter a valid 10-digit mobile number.</div><div class=\"ds-alert-success\">OTP verified successfully.</div></div>",
+      "css": ".ds-alerts { display: flex; flex-direction: column; gap: 10px; font-family: 'Roboto', sans-serif; } .ds-alert-error { background: #fef2f2; border: 1.5px solid #ef4444; border-left: 5px solid #dc2626; color: #991b1b; padding: 12px 16px; border-radius: 6px; font-size: 0.88rem; } .ds-alert-success { background: #f0fdf4; border: 1.5px solid #22c55e; border-left: 5px solid #16a34a; color: #166534; padding: 12px 16px; border-radius: 6px; font-size: 0.88rem; }"
+    },
+    {
+      "name": "Notice Ticker",
+      "kind": "custom",
+      "description": "Signature gold-bordered announcement bar with solid left badge.",
+      "html": "<div class=\"ds-ticker\"><span class=\"ds-ticker-badge\">NOTICE</span><span class=\"ds-ticker-text\">Registration is free • 24 January 2027 • Albert Hall, Jaipur</span></div>",
+      "css": ".ds-ticker { font-family: 'Roboto', sans-serif; background: linear-gradient(135deg, rgba(254,247,230,0.96) 0%, rgba(255,252,245,0.98) 100%); border: 1px solid #deb038; border-radius: 10px; display: flex; align-items: stretch; overflow: hidden; min-height: 44px; height: auto; box-shadow: 0 4px 16px -2px rgba(198,146,20,0.18); } .ds-ticker-badge { background: #8a6405; color: #ffffff; padding: 10px 16px; align-self: stretch; display: inline-flex; align-items: center; font-weight: 700; font-size: 0.78rem; letter-spacing: 0.02em; text-transform: uppercase; flex-shrink: 0; } .ds-ticker-text { padding: 10px 14px; flex: 1; font-size: 0.86rem; font-weight: 600; color: #0a1c3d; white-space: normal; word-break: break-word; line-height: 1.4; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Civic Command Ledger",
+    "overview": "The portal is a calm, dependable ledger serving two equal jobs: helping citizens register and download verified passes with zero friction, and letting Rajasthan Police Headquarters and district staff run live race-day operations without visual noise. Every visual decision favors legibility, solid contrast, and instant state recognition over decoration.\n\nThe incumbent system in src/index.css explicitly rejects glassmorphism, shiny button sweeps, floating or bouncing animations, and neon glows. Copy and chrome follow the same restraint: simple, clear Hindi and English instead of stiff bureaucratic or AI-sounding phrasing.",
+    "keyCharacteristics": [
+      "Light civic canvas (#f4f6fa) with a subtle dot-grid backdrop and crisp white card surfaces (#ffffff).",
+      "Solid, authoritative button fills (#b91c1c, #0a1c3d, #b45309) with zero animated sweeps, lifts, or blur effects.",
+      "Uniform Roboto, sans-serif typography across English and Hindi views for predictable bilingual alignment.",
+      "Crisp 1px structural borders (#e2e8f0, #cbd5e1) paired with restrained ambient shadows.",
+      "Explicit tricolor identity ribbon (4px height) and dedicated print engines for A4 Landscape finisher certificates and A4 Portrait E-Passes."
+    ],
+    "rules": [
+      {
+        "name": "The Solid Authority Rule",
+        "body": "Action buttons always use opaque, solid fills with a matching 1px darker border and zero glassmorphism, glossy sweeps, or vertical lift on hover.",
+        "section": "colors"
+      },
+      {
+        "name": "The Reserve-Color Rule",
+        "body": "Tricolor saffron and green belong only in the 4px .tiranga-line ribbon; neon glows and decorative gradients never enter data tables or operational dashboards.",
+        "section": "colors"
+      }
+    ],
+    "dos": [
+      "Do use solid, high-contrast button variants (#b91c1c, #0a1c3d, #b45309, or white outlined #0a1c3d) with 6px radius and matching 1px borders.",
+      "Do keep 44px minimum button/tab height on mobile (<=768px) and preserve the global 2.5px solid #183b75 :focus-visible ring.",
+      "Do pair aria-invalid=\"true\" with .ux-alert-error (#fef2f2 / #991b1b) so validation states are unmistakable.",
+      "Do respect prefers-reduced-motion: reduce across all animations and smooth scrolling.",
+      "Do keep Hindi and English copy simple, clear, and human without stiff bureaucratic phrasing."
+    ],
+    "donts": [
+      "Don't add glassmorphism, frosted blur cards, shiny sweep overlays, or vertical hover lifts to buttons or cards.",
+      "Don't use neon glows, bouncing/floating animations, or decorative gradients inside data tables or admin dashboards.",
+      "Don't place tricolor saffron (#ff9933) or green (#138808) outside the 4px .tiranga-line ribbon.",
+      "Don't introduce heavy bureaucratic or AI-sounding Hindi/English labels when plain wording works.",
+      "Don't break the isolated A4 print rules (.printable-certificate and .print-pass-card) when adding global layout or header styles."
+    ]
+  }
+}

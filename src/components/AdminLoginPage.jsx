@@ -8,7 +8,7 @@ import { useLanguage } from '../context/LanguageContext';
 import SvgCaptcha from './SvgCaptcha';
 
 export const EXPO_COUNTERS = [
-  { id: "auto", name: "✨ प्रोफ़ाइल के अनुसार स्वतः निर्धारित (Auto Detect Station)" },
+  { id: "auto", name: "स्वतः निर्धारित (प्रोफ़ाइल के अनुसार)" },
   { id: "counter_01", name: "काउंटर-01 (21KM हाफ मैराथन - पुरुष)" },
   { id: "counter_02", name: "काउंटर-02 (21KM हाफ मैराथन - महिला)" },
   { id: "counter_03", name: "काउंटर-03 (10KM स्पीड चैलेंज - पुरुष)" },

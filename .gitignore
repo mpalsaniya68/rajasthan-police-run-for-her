@@ -25,6 +25,7 @@ node_modules
 /data/
 .env
 .env*.local
+.impeccable/live/server.json
 __pycache__/
 *.pyc
 

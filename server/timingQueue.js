@@ -198,7 +198,8 @@ export async function flushTimingQueue() {
       const batch = scanBuffer.splice(0, MAX_BATCH_SIZE);
       if (batch.length === 0) break;
 
-      // Deduplicate within this batch by (bibNumber, checkpointId), keeping the earliest scan
+      try {
+        // Deduplicate within this batch by (bibNumber, checkpointId), keeping the earliest scan
       const dedupedBatchMap = new Map();
       for (const item of batch) {
         const key = `${item.bibNumber}::${item.checkpointId}`;
@@ -290,7 +291,6 @@ export async function flushTimingQueue() {
         });
       }
 
-      try {
         let attempt = 0;
         while (true) {
           try {
@@ -455,7 +455,7 @@ async function resolveCategoryForBib(bibNumber) {
   if (m) return { ok: true, category: m[1].toLowerCase().replace(/^0/, "") };
   try {
     const res = await db.execute({
-      sql: "SELECT category_id FROM t_participants WHERE UPPER(bib_number) = ? LIMIT 1",
+      sql: "SELECT category_id FROM t_participants WHERE bib_number = ? LIMIT 1",
       args: [upperBib]
     });
     const cat = String(res.rows?.[0]?.category_id || "").trim().toLowerCase();

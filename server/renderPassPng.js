@@ -77,6 +77,24 @@ export async function generateEPassPngBuffer({
     }
   } catch {}
 
+  const escapeHtml = (val) => String(val ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+
+  const safeBibNumber = escapeHtml(bibNumber);
+  const safeCategory = escapeHtml(category);
+  const safeBloodGroup = escapeHtml(bloodGroup);
+  const safeTshirtSize = escapeHtml(tshirtSize);
+  const safeEventDate = escapeHtml(eventDate);
+  const safeFullName = escapeHtml(fullName);
+  const safeVenue = escapeHtml(venue);
+  const safeMobile = escapeHtml(mobile);
+  const safeEmail = escapeHtml(email);
+  const safeEmergencyContact = escapeHtml(emergencyContact);
+
   const html = `<!DOCTYPE html>
 <html>
 <head>
@@ -274,30 +292,30 @@ export async function generateEPassPngBuffer({
       <div class="bib-box">
         <div class="title">REGISTRATION NO.</div>
         <div class="bib-inner">
-          <div class="bib-no">${bibNumber}</div>
+          <div class="bib-no">${safeBibNumber}</div>
         </div>
-        <div class="cat-pill">${category}</div>
-        <div class="meta-text">Blood Group: ${bloodGroup} ${tshirtSize !== 'N/A' ? ` | Size: ${tshirtSize}` : ''}</div>
+        <div class="cat-pill">${safeCategory}</div>
+        <div class="meta-text">Blood Group: ${safeBloodGroup} ${tshirtSize !== 'N/A' ? ` | Size: ${safeTshirtSize}` : ''}</div>
         <div style="height: 1px; background: #e2e8f0; margin: 6px 0;"></div>
-        <div class="meta-text" style="font-size: 13px;">Reporting: ${eventDate}</div>
+        <div class="meta-text" style="font-size: 13px;">Reporting: ${safeEventDate}</div>
         <div style="font-size: 12px; color: #64748b; font-weight: 700;">Gate No. 2 • Albert Hall, Jaipur</div>
       </div>
       <div class="details-box">
         <div class="field">
           <div class="lbl">RUNNER FULL NAME:</div>
-          <div class="val" style="font-size: 26px;">${fullName}</div>
+          <div class="val" style="font-size: 26px;">${safeFullName}</div>
         </div>
         <div class="field">
           <div class="lbl">REPORTING VENUE:</div>
-          <div class="val" style="font-size: 19px;">📍 ${venue}</div>
+          <div class="val" style="font-size: 19px;">📍 ${safeVenue}</div>
         </div>
         <div class="field">
           <div class="lbl">REGISTERED MOBILE & EMAIL:</div>
-          <div class="val" style="font-size: 17px;">📞 +91 ${mobile}  •  ✉️ ${email}</div>
+          <div class="val" style="font-size: 17px;">📞 +91 ${safeMobile}  •  ✉️ ${safeEmail}</div>
         </div>
         <div class="field">
           <div class="lbl">EMERGENCY CONTACT:</div>
-          <div class="val" style="color: #991b1b; font-size: 16px;">${emergencyContact}</div>
+          <div class="val" style="color: #991b1b; font-size: 16px;">${safeEmergencyContact}</div>
         </div>
       </div>
       <div class="qr-box">
@@ -322,6 +340,15 @@ export async function generateEPassPngBuffer({
 
   try {
     const page = await browser.newPage();
+    await page.setRequestInterception(true);
+    page.on("request", (req) => {
+      const url = req.url();
+      if (url.startsWith("data:") || url === "about:blank") {
+        req.continue();
+      } else {
+        req.abort();
+      }
+    });
     await page.setViewport({ width: 1200, height: 660, deviceScaleFactor: 2 });
     await page.setContent(html, { waitUntil: "domcontentloaded" });
     const buffer = await page.screenshot({ type: "png" });

@@ -2,13 +2,15 @@ import http from "http";
 import fs from "fs";
 import path from "path";
 import zlib from "zlib";
+import { pipeline } from "stream/promises";
 import { fileURLToPath } from "url";
 import { handleApiRequest } from "./apiRouter.js";
 import { initDatabase, getDbStatus } from "./db.js";
 import { flushTimingQueue } from "./timingQueue.js";
 import { selectResponseEncoding } from "./security.js";
-import { dispatchGatewaySms } from "./notifications.js";
+import { dispatchOutboxMessage } from "./notifications.js";
 import { startSmsOutboxWorker, stopSmsOutboxWorker } from "./smsOutbox.js";
+import { drainActiveBroadcasts, signalBroadcastShutdown } from "./routes/broadcastAndVolunteerRoutes.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -115,12 +117,18 @@ function serveStaticFile(req, res, pathname) {
   }
 
   const stream = fs.createReadStream(filePath);
+  const cleanupStreamErr = (err) => {
+    if (err && err.code !== "ERR_STREAM_PREMATURE_CLOSE") {
+      console.warn("[Static Stream Error]:", err.message);
+    }
+    if (!res.destroyed) res.destroy();
+  };
   if (encoding === "br") {
-    stream.pipe(zlib.createBrotliCompress({ params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } })).pipe(res);
+    pipeline(stream, zlib.createBrotliCompress({ params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } }), res).catch(cleanupStreamErr);
   } else if (encoding === "gzip") {
-    stream.pipe(zlib.createGzip({ level: 6 })).pipe(res);
+    pipeline(stream, zlib.createGzip({ level: 6 }), res).catch(cleanupStreamErr);
   } else {
-    stream.pipe(res);
+    pipeline(stream, res).catch(cleanupStreamErr);
   }
 }
 
@@ -185,7 +193,14 @@ async function startServer() {
   // 2. Create HTTP Server
   const server = http.createServer((req, res) => {
     const method = (req.method || "GET").toUpperCase();
-    const parsedUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(req.url || "/", "http://localhost");
+    } catch {
+      res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify({ success: false, error: "Invalid request URL" }));
+      return;
+    }
     const pathname = parsedUrl.pathname;
 
     // Public lightweight health probe for Load Balancers & Uptime Monitors (GET/HEAD)
@@ -235,7 +250,7 @@ async function startServer() {
   });
 
   server.listen(PORT, HOST, () => {
-    startSmsOutboxWorker(dispatchGatewaySms);
+    startSmsOutboxWorker(dispatchOutboxMessage);
     console.log(`
 ╔════════════════════════════════════════════════════════════════════════╗
 ║  🏛️  RAJASTHAN POLICE MARATHON 2027 - PRODUCTION SERVER ONLINE          ║
@@ -251,7 +266,7 @@ async function startServer() {
 
   // Graceful shutdown
   const shutdown = () => {
-    const outboxDrainPromise = stopSmsOutboxWorker();
+    signalBroadcastShutdown();
     if (retryTimeout) {
       clearTimeout(retryTimeout);
       retryTimeout = null;
@@ -259,17 +274,22 @@ async function startServer() {
     console.log("\n[Server] Shutting down Rajasthan Police Marathon Server gracefully...");
     server.close(async () => {
       try {
-        await outboxDrainPromise;
-      } catch (err) {
-        console.error("[SMS Outbox] Error draining on shutdown:", err.message);
-      }
-      try {
         const flushed = await flushTimingQueue();
         if (flushed?.flushed > 0) {
           console.log(`[TimingQueue] Flushed ${flushed.flushed} buffered timing scans before exit.`);
         }
       } catch (err) {
         console.error("[TimingQueue] Error flushing on shutdown:", err.message);
+      }
+      try {
+        await drainActiveBroadcasts();
+      } catch (err) {
+        console.error("[Broadcast] Error draining on shutdown:", err.message);
+      }
+      try {
+        await stopSmsOutboxWorker();
+      } catch (err) {
+        console.error("[SMS Outbox] Error draining on shutdown:", err.message);
       }
       console.log("[Server] Closed all active connections. Safe exit.");
       process.exit(0);

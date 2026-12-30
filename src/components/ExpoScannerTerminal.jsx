@@ -1682,16 +1682,20 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
     setScannedRunner(selectedRunnerObj);
     setSearchQuery(runner.bibNumber);
     if (terminalMode === 'gate') {
+      const existingFlight = targetBibUpper ? inFlightGateBibsRef.current.get(targetBibUpper) : null;
       const localMarker = getLocalGateAdmitted(targetBibUpper);
       const cachedAdmitted = !localMarker && getCachedGateAdmitted(targetBibUpper);
-      if (selectedRunnerObj.gate_entered || localMarker || cachedAdmitted) {
+      if (existingFlight) {
+        existingFlight.latestReqId = reqId;
+        setScanStatus('GATE_PENDING');
+        setStatusMessage(`प्रवेश स्वीकृति प्रगति पर है (${runner.fullName}) — कृपया प्रतीक्षा करें...`);
+      } else if (selectedRunnerObj.gate_entered || localMarker || cachedAdmitted) {
         if (soundEnabled) playSound('duplicate');
         setScanStatus('GATE_ALREADY_ENTERED');
         setStatusMessage(`⚠️ पूर्व में प्रवेशित! Bib ${runner.bibNumber} पहले ही प्रवेश ले चुका है।`);
       } else {
-        setScanStatus('GATE_PENDING');
-        setStatusMessage(`गेट प्रवेश सत्यापन जारी (${runner.fullName})...`);
-        void handleApproveGateEntry(selectedRunnerObj, reqId);
+        setScanStatus('GATE_READY');
+        setStatusMessage(`धावक चयनित (${runner.fullName}) — प्रवेश की पुष्टि के लिए "प्रवेश स्वीकृत करें" दबाएं।`);
       }
     } else if (isCollected) {
       if (soundEnabled) playSound('duplicate');
@@ -1737,6 +1741,10 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
             : `⚠️ पूर्व में प्रवेशित (ऑफलाइन कैश)! Bib ${target.bibNumber} पहले ही प्रवेश ले चुका है।`);
         }
         return;
+      }
+      if (isCurrentCard()) {
+        setScanStatus('GATE_PENDING');
+        setStatusMessage(`प्रवेश स्वीकृति जारी है (${target.fullName}) — कृपया प्रतीक्षा करें...`);
       }
       const token = sessionStorage.getItem('rajpol_admin_token');
 
@@ -1936,6 +1944,13 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
                 lastError: errMsg || (isTokenIssue
                   ? 'OTP सत्यापन टोकन की समय-सीमा समाप्त हो गई (403)। कृपया पुनः OTP सत्यापित करें।'
                   : 'अधिकार अस्वीकृत (403 Forbidden)।')
+              });
+            } else if (res.status >= 400 && res.status < 500 && res.status !== 429 && res.status !== 401 && res.status !== 408) {
+              const errData = await res.json().catch(() => ({}));
+              itemMetaUpdates.set(itemId, {
+                needsCorrection: true,
+                conflictType: 'VALIDATION_ERROR',
+                lastError: errData.error || errData.message || `अमान्य अनुरोध (HTTP ${res.status})। कृपया विवरण सुधारें।`
               });
             }
           } catch {}
@@ -2214,7 +2229,7 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
                   borderRadius: '12px',
                   fontWeight: 800
                 }}>
-                  {terminalMode === 'gate' ? '⚡ गेट एंट्री मोड' : '📦 एक्सपो किट मोड'}
+                  {terminalMode === 'gate' ? 'गेट एंट्री मोड' : 'एक्सपो किट मोड'}
                 </span>
               </div>
               <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>
@@ -3151,7 +3166,7 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
                           }}
                         >
                           <KeyRound size={16} />
-                          <span>{isSendingHandoverOtp ? 'भेजा जा रहा है...' : '📲 OTP भेजें (Send OTP)'}</span>
+                          <span>{isSendingHandoverOtp ? 'भेजा जा रहा है...' : 'OTP भेजें'}</span>
                         </button>
                         </div>
                       ) : (
@@ -3531,7 +3546,7 @@ export function ExpoScannerTerminal({ currentUser, onLogout, onNavigate }) {
               </div>
 
               <div style={{ display: 'flex', gap: '10px', justifyContent: 'center', flexWrap: 'wrap' }}>
-                {scanStatus === 'GATE_UNKNOWN' && (
+                {(scanStatus === 'GATE_UNKNOWN' || scanStatus === 'GATE_READY') && (
                   <button
                     type="button"
                     onClick={() => handleApproveGateEntry(scannedRunner, verifyReqIdRef.current)}
